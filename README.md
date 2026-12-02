@@ -17,7 +17,7 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000).
 
 - **Recommended Voice Setup (`ELEVENLABS_API_KEY`)**: Uses **ElevenLabs `eleven_v3`** with inline Thai acting tags (`[whispers]`, `[nervous]`, `[gasps]`, `[sighs]`, `[pauses]`, `...`) and parallel segment prefetching.
-- **Recommended Story Setup (`GEMINI_API_KEY`)**: Uses **Gemini 2.5 Flash** as a 2-Stage Thai Horror Screenwriter constrained by the deterministic `inkjs` plot skeleton (plus Gemini TTS fallback if `ELEVENLABS_API_KEY` is unset).
+- **Recommended Story Setup (`GEMINI_API_KEY`)**: Uses **Gemini 3.5 Flash-Lite** as a 2-Stage Thai Horror Screenwriter constrained by the deterministic `inkjs` plot skeleton (plus Gemini TTS fallback if `ELEVENLABS_API_KEY` is unset).
 - **Without API Keys**: Runs in **Ink Demo Mode** with browser Thai speech synthesis (`th-TH`) and the full Web Audio procedural horror soundscape.
 
 ---

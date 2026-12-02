@@ -35,6 +35,15 @@ const SegmentSchema = z.object({
 
 const ScreenwriterOutputSchema = z.object({
   segments: z.array(SegmentSchema).min(1).max(4),
+  choices: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        label: z.string().min(1),
+      })
+    )
+    .max(3)
+    .optional(),
 });
 
 function buildScreenwriterPrompt(blueprint: StoryBlueprint): string {
@@ -49,13 +58,15 @@ function buildScreenwriterPrompt(blueprint: StoryBlueprint): string {
 ${castLines}
 
 กติกาการเขียนบท (สำคัญมาก):
-1. โครงเรื่อง ความจริงของคดี และฉากจบถูกกำหนดโดย Story Engine (Ink) แล้ว — ห้ามแต่งเรื่องขัดแย้งกับ Canon Fact ที่ได้รับเด็ดขาด
-2. เขียนเฉพาะบทพูด/บทบรรยาย 2–4 ท่อนสั้นๆ (ท่อนละ 1–2 ประโยค) ที่ฟังเป็น **ภาษาไทยพูดจริง** สไตล์ละครวิทยุ/หนังผีไทย (เช่น ใช้จังหวะหายใจ คำอุทานธรรมชาติ ห้ามใช้สำนวนแปลภาษาอังกฤษแข็งๆ)
-3. แยก 2 ฟิลด์ต่อ 1 ท่อน:
+1. ท่อนแรก (segments[0]) **ต้องตอบสนองต่อคำพูดหรือการกระทำล่าสุดของผู้เล่นโดยตรง** (เช่น ถ้าผู้เล่นตะโกน, พูดเล่น, ขว้างของ, ถามจี้, หรือทำสิ่งนอกสคริปต์ ตัวละครหรือผู้บรรยายต้องพูดถึง/โต้ตอบการกระทำนั้นจริงๆ ก่อน แล้วค่อยเชื่อมเข้าสู่ Canon Fact ของฉากนี้)
+2. โครงเรื่อง ความจริงของคดี และฉากจบถูกกำหนดโดย Story Engine (Ink) แล้ว — ห้ามแต่งเรื่องขัดแย้งกับ Canon Fact ที่ได้รับเด็ดขาด
+3. เขียนบทพูด/บทบรรยาย 2–4 ท่อนสั้นๆ (ท่อนละ 1–2 ประโยค) ที่ฟังเป็น **ภาษาไทยพูดจริง** สไตล์ละครวิทยุ/หนังผีไทย (ห้ามใช้สำนวนแปลภาษาอังกฤษแข็งๆ)
+4. แยก 2 ฟิลด์ต่อ 1 ท่อน:
    - "text": ข้อความซับไตเติลสะอาด (ห้ามมีแท็ก [whispers] ฯลฯ)
    - "spokenText": ข้อความสำหรับระบบพากย์ AI โดยแทรกแท็กอารมณ์ [whispers], [nervous], [gasps], [sighs], [pauses] และจุดไข่ปลา ... เพื่อคุมจังหวะหยุดหายใจให้หลอนและเป็นธรรมชาติ
-4. ใส่ pauseMs (350–900) และ sfx ให้เข้ากับจังหวะเรื่อง
-5. ตอบเป็น JSON รูปแบบ { "segments": [...] } เท่านั้น`;
+5. ใส่ pauseMs (350–900) และ sfx ให้เข้ากับจังหวะเรื่อง
+6. ถ้าเรื่องยังไม่จบ ให้สร้าง "choices" 3 ข้อสั้นๆ ที่ต่อยอดจากสิ่งที่ผู้เล่นเพิ่งทำด้วย
+7. ตอบเป็น JSON รูปแบบ { "segments": [...], "choices": [...] } เท่านั้น`;
 }
 
 async function classifyFreeformIntent(
@@ -97,7 +108,7 @@ export async function generateNextTurn(
   choiceIndex?: number
 ): Promise<DirectorTurnResponse> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.IVOICE_LLM_MODEL || 'gemini-2.5-flash';
+  const model = process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
 
   let resolvedChoiceIndex = choiceIndex;
   if (typeof resolvedChoiceIndex !== 'number' && apiKey) {
@@ -185,7 +196,10 @@ ${recentHistory}
       trustDelta,
       newClues: ink.newClues,
       segments: parsed.segments,
-      choices: ink.choices,
+      choices:
+        !ink.ended && parsed.choices && parsed.choices.length > 0
+          ? parsed.choices
+          : ink.choices,
       inkStateJson: ink.inkStateJson,
       ended: ink.ended,
       endingId: ink.endingId,

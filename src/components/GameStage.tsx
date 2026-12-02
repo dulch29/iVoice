@@ -92,6 +92,12 @@ export function GameStage() {
   const engineRef = useRef<HorrorAudioEngine | null>(null);
   const queueCancelledRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const ttsCacheRef = useRef<
+    Map<
+      string,
+      { fallback?: boolean; audioBase64?: string; provider?: VoiceProviderType }
+    >
+  >(new Map());
 
   useEffect(() => {
     return () => {
@@ -127,10 +133,18 @@ export function GameStage() {
         provider?: VoiceProviderType;
       };
 
+      const getCacheKey = (seg: NarrationSegment) =>
+        `${seg.speaker}|${seg.mood}|${(seg.spokenText || seg.text).trim()}`;
+
       const fetchSegmentTts = (
         seg: NarrationSegment
-      ): Promise<PrefetchedAudio> =>
-        fetch('/api/voice/tts', {
+      ): Promise<PrefetchedAudio> => {
+        const key = getCacheKey(seg);
+        const cached = ttsCacheRef.current.get(key);
+        if (cached) {
+          return Promise.resolve(cached);
+        }
+        return fetch('/api/voice/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -142,7 +156,14 @@ export function GameStage() {
           }),
         })
           .then((res) => res.json() as Promise<PrefetchedAudio>)
+          .then((data) => {
+            if (!data.fallback && data.audioBase64) {
+              ttsCacheRef.current.set(key, data);
+            }
+            return data;
+          })
           .catch(() => ({ fallback: true, provider: 'browser' }));
+      };
 
       let nextAudioPromise: Promise<PrefetchedAudio> | null =
         segments.length > 0 ? fetchSegmentTts(segments[0]) : null;
@@ -178,7 +199,11 @@ export function GameStage() {
         }
 
         if (!data.fallback && data.audioBase64) {
-          await engine.playAudioBase64(data.audioBase64, seg.speaker === 'tape');
+          await engine.playAudioBase64(
+            data.audioBase64,
+            seg.speaker === 'tape',
+            seg.speaker
+          );
         } else {
           setVoiceProvider('browser');
           await engine.playBrowserTtsFallback(seg.text, seg.speaker, seg.mood);
@@ -232,6 +257,7 @@ export function GameStage() {
 
       queueCancelledRef.current = true;
       engineRef.current?.stopSpeech();
+      engineRef.current?.playSfx('tape_click');
       setIsPlayingQueue(false);
       setCustomInput('');
       setIsLoadingTurn(true);
@@ -316,14 +342,14 @@ export function GameStage() {
     [gameState, isLoadingTurn, playSegmentsQueue]
   );
 
-  const handleToggleMic = () => {
-    if (!micSupported || isLoadingTurn) return;
+  const startListening = useCallback(() => {
+    if (!micSupported || isLoadingTurn || isListening) return;
 
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-      return;
-    }
+    // Immediately silence AI speech and duck ambient rain so mic stays clean
+    queueCancelledRef.current = true;
+    engineRef.current?.stopSpeech();
+    engineRef.current?.setSpeaking(true);
+    setIsPlayingQueue(false);
 
     const SpeechRec =
       (
@@ -349,16 +375,67 @@ export function GameStage() {
       const spoken = event.results?.[0]?.[0]?.transcript;
       if (spoken) {
         setIsListening(false);
+        engineRef.current?.setSpeaking(false);
         void submitDecision(spoken);
       }
     };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
+    rec.onerror = () => {
+      setIsListening(false);
+      engineRef.current?.setSpeaking(false);
+    };
+    rec.onend = () => {
+      setIsListening(false);
+      engineRef.current?.setSpeaking(false);
+    };
 
     recognitionRef.current = rec;
     setIsListening(true);
     rec.start();
-  };
+  }, [micSupported, isLoadingTurn, isListening, submitDecision]);
+
+  const stopListening = useCallback(() => {
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      engineRef.current?.setSpeaking(false);
+    }
+  }, [isListening]);
+
+  const handleToggleMic = useCallback(() => {
+    if (isListening) {
+      stopListening();
+    } else {
+      startListening();
+    }
+  }, [isListening, startListening, stopListening]);
+
+  // Spacebar Push-to-Talk when not typing in an input
+  useEffect(() => {
+    if (!started || gameState.ended || !micSupported) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      startListening();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      stopListening();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [started, gameState.ended, micSupported, startListening, stopListening]);
 
   if (!started) {
     return (
@@ -505,7 +582,7 @@ export function GameStage() {
         <div className="min-h-20 max-w-lg">
           {isLoadingTurn ? (
             <p className="text-sm text-muted-foreground">
-              กำลังประมวลผลเหตุการณ์...
+              เสียงฝนข้างนอกดังขึ้น...
             </p>
           ) : activeSegment ? (
             <p className="text-lg leading-relaxed text-zinc-100 md:text-xl">
@@ -585,7 +662,7 @@ export function GameStage() {
                   ) : (
                     <>
                       <Mic className="h-4 w-4" />
-                      กดเพื่อพูดโต้ตอบ
+                      กดเพื่อพูดโต้ตอบ (หรือกด Space ค้าง)
                     </>
                   )}
                 </Button>

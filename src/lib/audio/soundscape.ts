@@ -326,7 +326,8 @@ export class HorrorAudioEngine {
 
   public async playAudioBase64(
     base64: string,
-    isTapeEffect: boolean
+    isTapeEffect: boolean,
+    speaker: SpeakerId = isTapeEffect ? 'tape' : 'narrator'
   ): Promise<void> {
     await this.init();
     if (!this.ctx || !this.voiceGain) return;
@@ -350,6 +351,25 @@ export class HorrorAudioEngine {
       source.buffer = audioBuffer;
       this.activeSource = source;
 
+      // Spatial stereo panning per character for headphone immersion
+      const panner = ctx.createStereoPanner();
+      const now = ctx.currentTime;
+      const clipDuration = Math.max(1.2, audioBuffer.duration || 2.5);
+
+      if (speaker === 'mint') {
+        panner.pan.setValueAtTime(-0.35, now);
+      } else if (speaker === 'knight') {
+        panner.pan.setValueAtTime(0.35, now);
+      } else if (speaker === 'tape' || isTapeEffect) {
+        panner.pan.setValueAtTime(-0.45, now);
+        panner.pan.linearRampToValueAtTime(0.45, now + clipDuration * 0.55);
+        panner.pan.linearRampToValueAtTime(-0.25, now + clipDuration);
+      } else {
+        panner.pan.setValueAtTime(0, now);
+      }
+
+      panner.connect(this.voiceGain);
+
       let hissSource: AudioBufferSourceNode | null = null;
 
       if (isTapeEffect) {
@@ -363,7 +383,7 @@ export class HorrorAudioEngine {
 
         source.connect(hp);
         hp.connect(lp);
-        lp.connect(this.voiceGain);
+        lp.connect(panner);
 
         // Subtle cassette hiss layer while tape voice plays
         const hissLen = Math.max(1, Math.floor(ctx.sampleRate * 1.5));
@@ -382,10 +402,10 @@ export class HorrorAudioEngine {
         hissFilter.Q.value = 0.8;
 
         hissSource.connect(hissFilter);
-        hissFilter.connect(this.voiceGain);
+        hissFilter.connect(panner);
         hissSource.start();
       } else {
-        source.connect(this.voiceGain);
+        source.connect(panner);
       }
 
       this.setSpeaking(true);

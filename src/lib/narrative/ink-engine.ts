@@ -77,6 +77,11 @@ function matchChoiceIndexFromText(
   return 0;
 }
 
+export function getCurrentInkChoices(inkStateJson?: string): string[] {
+  const story = createStoryInstance(inkStateJson);
+  return story.currentChoices.map((c) => c.text);
+}
+
 export function advanceInkStory(
   inkStateJson: string | undefined,
   playerInput: string,
@@ -126,11 +131,12 @@ export function advanceInkStory(
       if (clue) newClues.push(clue);
     } else if (tag.startsWith('canon:')) {
       canonSummary = tag.slice(6).trim();
-    } else if (tag.startsWith('ending:')) {
-      const parts = tag.slice(7).split('|');
-      endingId = parts[0]?.trim();
-      endingTitle = parts[1]?.trim();
-      endingSummary = parts[2]?.trim();
+    } else if (tag.startsWith('ending_id:')) {
+      endingId = tag.slice(10).trim();
+    } else if (tag.startsWith('ending_title:')) {
+      endingTitle = tag.slice(13).trim();
+    } else if (tag.startsWith('ending_summary:')) {
+      endingSummary = tag.slice(15).trim();
     }
   }
 

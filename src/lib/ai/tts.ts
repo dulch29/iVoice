@@ -1,7 +1,27 @@
+import { createHash } from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import type { MoodType, SpeakerId, VoiceProviderType } from '@/stories/types';
 import { pcm16ToWavBase64 } from './wav';
+
+const MAX_TTS_CACHE_ENTRIES = 60;
+const ttsCache = new Map<string, TtsResult>();
+
+function getTtsCacheKey(req: TtsRequest): string {
+  const providerTag = process.env.ELEVENLABS_API_KEY?.trim()
+    ? `eleven:${process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3'}`
+    : 'gemini';
+  const raw = `${providerTag}|${req.speaker}|${req.mood}|${(req.spokenText || req.text).trim()}`;
+  return createHash('sha256').update(raw).digest('hex');
+}
+
+function setTtsCache(key: string, value: TtsResult): void {
+  if (ttsCache.size >= MAX_TTS_CACHE_ENTRIES) {
+    const oldestKey = ttsCache.keys().next().value;
+    if (oldestKey) ttsCache.delete(oldestKey);
+  }
+  ttsCache.set(key, value);
+}
 
 export interface TtsRequest {
   text: string;
@@ -208,11 +228,23 @@ async function synthesizeWithGemini(req: TtsRequest): Promise<TtsResult | null> 
 export async function synthesizeSpeech(
   req: TtsRequest
 ): Promise<TtsResult | null> {
+  const cacheKey = getTtsCacheKey(req);
+  const cached = ttsCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const eleven = await synthesizeWithElevenLabs(req);
-  if (eleven) return eleven;
+  if (eleven) {
+    setTtsCache(cacheKey, eleven);
+    return eleven;
+  }
 
   const gemini = await synthesizeWithGemini(req);
-  if (gemini) return gemini;
+  if (gemini) {
+    setTtsCache(cacheKey, gemini);
+    return gemini;
+  }
 
   return null;
 }

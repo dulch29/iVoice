@@ -1,6 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
-import { advanceInkStory } from '@/lib/narrative/ink-engine';
+import {
+  advanceInkStory,
+  getCurrentInkChoices,
+} from '@/lib/narrative/ink-engine';
 import { getDemoNextTurn } from '@/stories/clubroom-404';
 import type {
   DirectorTurnResponse,
@@ -55,6 +58,33 @@ ${castLines}
 5. ตอบเป็น JSON รูปแบบ { "segments": [...] } เท่านั้น`;
 }
 
+async function classifyFreeformIntent(
+  apiKey: string,
+  model: string,
+  playerInput: string,
+  choices: string[]
+): Promise<number | undefined> {
+  if (choices.length <= 1) return undefined;
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const list = choices.map((c, i) => `${i}: ${c}`).join('\n');
+    const res = await ai.models.generateContent({
+      model,
+      contents: `ผู้เล่นพูด/พิมพ์ว่า: "${playerInput}"\nทางเลือกที่มี:\n${list}\n\nเลือก index (0 ถึง ${choices.length - 1}) ที่ตรงกับเจตนาของผู้เล่นที่สุด ตอบเป็น JSON { "choiceIndex": number } เท่านั้น`,
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0,
+      },
+    });
+    const parsed = z
+      .object({ choiceIndex: z.number().int().min(0).max(choices.length - 1) })
+      .parse(JSON.parse(res.text?.trim() || '{}'));
+    return parsed.choiceIndex;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 2-Stage Hybrid Director:
  * Stage 1: Deterministic Ink engine guarantees consistent plot, clues, clock, and endings.
@@ -66,15 +96,32 @@ export async function generateNextTurn(
   playerInput: string,
   choiceIndex?: number
 ): Promise<DirectorTurnResponse> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const model = process.env.IVOICE_LLM_MODEL || 'gemini-2.5-flash';
+
+  let resolvedChoiceIndex = choiceIndex;
+  if (typeof resolvedChoiceIndex !== 'number' && apiKey) {
+    const currentChoices = getCurrentInkChoices(state.inkStateJson);
+    resolvedChoiceIndex = await classifyFreeformIntent(
+      apiKey,
+      model,
+      playerInput,
+      currentChoices
+    );
+  }
+
   // Stage 1: Deterministic Ink skeleton
-  const ink = advanceInkStory(state.inkStateJson, playerInput, choiceIndex);
+  const ink = advanceInkStory(
+    state.inkStateJson,
+    playerInput,
+    resolvedChoiceIndex
+  );
   const tensionDelta = ink.tension - state.tension;
   const trustDelta = {
     mint: ink.trust.mint - state.trust.mint,
     knight: ink.trust.knight - state.trust.knight,
   };
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     const demo = getDemoNextTurn(state, playerInput, ink.beat);
     return {
@@ -96,7 +143,6 @@ export async function generateNextTurn(
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const model = process.env.IVOICE_LLM_MODEL || 'gemini-2.5-flash';
 
     const recentHistory = state.history
       .slice(-6)

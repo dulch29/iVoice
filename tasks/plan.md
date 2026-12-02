@@ -63,7 +63,10 @@ flowchart TD
 
 ## Task List
 
-> Full task specifications, acceptance criteria, and verification steps live in [todo.md](./todo.md).
+> Detailed task breakdowns by owner:
+> - **Your Tasks (Engineering, AI & Hands-Free):** [tasks-you.md](./tasks-you.md)
+> - **Friend's Tasks (Game Design, Story & Immersion):** [tasks-friend.md](./tasks-friend.md)
+> - *(Combined reference: [todo.md](./todo.md))*
 
 ### Phase 1: Foundation & Production Safety
 - [ ] **Task 1 [You · S]:** API Rate Limit & Optional Passcode Gate

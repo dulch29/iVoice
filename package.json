@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:story": "node scripts/test-ink.mjs"
+    "test:story": "node scripts/test-ink.mjs",
+    "generate:sfx": "node scripts/generate-sfx.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

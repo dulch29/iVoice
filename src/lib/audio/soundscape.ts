@@ -1,18 +1,41 @@
 import type { MoodType, SfxCue, SpeakerId } from '@/stories/types';
 
+const SFX_URLS: Record<Exclude<SfxCue, 'none'>, string> = {
+  door_lock: '/audio/sfx/door_lock.mp3',
+  tape_click: '/audio/sfx/tape_click.mp3',
+  footsteps: '/audio/sfx/footsteps.mp3',
+  knock: '/audio/sfx/knock.mp3',
+  power_out: '/audio/sfx/power_out.mp3',
+  phone_buzz: '/audio/sfx/phone_buzz.mp3',
+  heartbeat_spike: '/audio/sfx/heartbeat_spike.mp3',
+  whisper_sting: '/audio/sfx/whisper_sting.mp3',
+};
+
+const SFX_GAIN_SCALE: Record<Exclude<SfxCue, 'none'>, number> = {
+  door_lock: 0.72,
+  tape_click: 0.65,
+  footsteps: 0.68,
+  knock: 0.72,
+  power_out: 0.7,
+  phone_buzz: 0.65,
+  heartbeat_spike: 0.75,
+  whisper_sting: 0.58,
+};
+
 /**
- * Client-only Web Audio API procedural soundscape, ducking, SFX,
- * and voice playback engine for Project iVoice.
+ * Client-only Web Audio API soundscape, spatial voice playback, ducking,
+ * and ElevenLabs SFX v3 playback engine for Project iVoice.
  */
 export class HorrorAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
   private droneGain: GainNode | null = null;
-  private droneFilter: BiquadFilterNode | null = null;
+  private sfxGain: GainNode | null = null;
   private voiceGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
 
+  private sfxBuffers = new Map<string, AudioBuffer>();
   private activeSource: AudioBufferSourceNode | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -42,7 +65,7 @@ export class HorrorAudioEngine {
     const ctx = this.ctx;
 
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.85;
+    this.masterGain.gain.value = this.muted ? 0 : 0.88;
     this.masterGain.connect(ctx.destination);
 
     this.analyser = ctx.createAnalyser();
@@ -54,16 +77,84 @@ export class HorrorAudioEngine {
     this.voiceGain.gain.value = 1.0;
     this.voiceGain.connect(this.analyser);
 
+    this.sfxGain = ctx.createGain();
+    this.sfxGain.gain.value = 0.8;
+    this.sfxGain.connect(this.masterGain);
+
     this.ambientGain = ctx.createGain();
-    this.ambientGain.gain.value = 0.22;
+    this.ambientGain.gain.value = 0.34;
     this.ambientGain.connect(this.masterGain);
 
-    this.startRainBed(ctx, this.ambientGain);
-    this.startDroneBed(ctx, this.ambientGain);
+    this.droneGain = ctx.createGain();
+    this.droneGain.gain.value = 0.14;
+    this.droneGain.connect(this.ambientGain);
+
+    void this.preloadAllAudio();
     this.setTension(this.tension);
   }
 
-  private startRainBed(ctx: AudioContext, destination: AudioNode): void {
+  private async loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
+    if (!this.ctx) return null;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      return await this.ctx.decodeAudioData(arr);
+    } catch {
+      return null;
+    }
+  }
+
+  private async preloadAllAudio(): Promise<void> {
+    if (!this.ctx || !this.ambientGain || !this.droneGain) return;
+
+    const [rainBuf, droneBuf] = await Promise.all([
+      this.loadAudioBuffer('/audio/ambient/rain_loop.mp3'),
+      this.loadAudioBuffer('/audio/ambient/drone_loop.mp3'),
+    ]);
+
+    if (this.ctx && this.ambientGain) {
+      if (rainBuf) {
+        const rainSrc = this.ctx.createBufferSource();
+        rainSrc.buffer = rainBuf;
+        rainSrc.loop = true;
+        const rainLevel = this.ctx.createGain();
+        rainLevel.gain.value = 0.72;
+        rainSrc.connect(rainLevel);
+        rainLevel.connect(this.ambientGain);
+        rainSrc.start();
+      } else {
+        this.startProceduralRainFallback(this.ctx, this.ambientGain);
+      }
+    }
+
+    if (this.ctx && this.droneGain) {
+      if (droneBuf) {
+        const droneSrc = this.ctx.createBufferSource();
+        droneSrc.buffer = droneBuf;
+        droneSrc.loop = true;
+        droneSrc.connect(this.droneGain);
+        droneSrc.start();
+      } else {
+        this.startProceduralDroneFallback(this.ctx, this.droneGain);
+      }
+    }
+
+    // Preload all 8 ElevenLabs SFX v3 cues in the background
+    await Promise.all(
+      (Object.entries(SFX_URLS) as [Exclude<SfxCue, 'none'>, string][]).map(
+        async ([cue, url]) => {
+          const buf = await this.loadAudioBuffer(url);
+          if (buf) this.sfxBuffers.set(cue, buf);
+        }
+      )
+    );
+  }
+
+  private startProceduralRainFallback(
+    ctx: AudioContext,
+    destination: AudioNode
+  ): void {
     const bufferSize = ctx.sampleRate * 3;
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -76,7 +167,7 @@ export class HorrorAudioEngine {
       b0 = 0.99765 * b0 + white * 0.099046;
       b1 = 0.963 * b1 + white * 0.2965164;
       b2 = 0.57 * b2 + white * 1.0526913;
-      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.045;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.04;
     }
 
     const noise = ctx.createBufferSource();
@@ -88,22 +179,18 @@ export class HorrorAudioEngine {
     rainFilter.frequency.value = 1150;
     rainFilter.Q.value = 0.65;
 
-    const rainGain = ctx.createGain();
-    rainGain.gain.value = 0.55;
-
     noise.connect(rainFilter);
-    rainFilter.connect(rainGain);
-    rainGain.connect(destination);
+    rainFilter.connect(destination);
     noise.start();
   }
 
-  private startDroneBed(ctx: AudioContext, destination: AudioNode): void {
-    this.droneFilter = ctx.createBiquadFilter();
-    this.droneFilter.type = 'lowpass';
-    this.droneFilter.frequency.value = 180;
-
-    this.droneGain = ctx.createGain();
-    this.droneGain.gain.value = 0.08;
+  private startProceduralDroneFallback(
+    ctx: AudioContext,
+    destination: AudioNode
+  ): void {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 180;
 
     const osc1 = ctx.createOscillator();
     osc1.type = 'sawtooth';
@@ -114,11 +201,9 @@ export class HorrorAudioEngine {
     osc2.frequency.value = 82.41;
     osc2.detune.value = -7;
 
-    osc1.connect(this.droneFilter);
-    osc2.connect(this.droneFilter);
-    this.droneFilter.connect(this.droneGain);
-    this.droneGain.connect(destination);
-
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(destination);
     osc1.start();
     osc2.start();
   }
@@ -127,7 +212,7 @@ export class HorrorAudioEngine {
     this.muted = muted;
     if (this.ctx && this.masterGain) {
       this.masterGain.gain.setTargetAtTime(
-        muted ? 0 : 0.85,
+        muted ? 0 : 0.88,
         this.ctx.currentTime,
         0.05
       );
@@ -144,20 +229,19 @@ export class HorrorAudioEngine {
   public setSpeaking(isSpeaking: boolean): void {
     this.speaking = isSpeaking;
     if (!this.ctx || !this.ambientGain) return;
-    const baseLevel = 0.16 + (this.tension / 100) * 0.16;
+    const baseLevel = 0.28 + (this.tension / 100) * 0.2;
     const target = isSpeaking ? baseLevel * 0.42 : baseLevel;
     this.ambientGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.18);
   }
 
   public setTension(tension: number): void {
     this.tension = Math.max(0, Math.min(100, tension));
-    if (this.ctx && this.droneGain && this.droneFilter && this.ambientGain) {
+    if (this.ctx && this.droneGain && this.ambientGain) {
       const now = this.ctx.currentTime;
       const ratio = this.tension / 100;
-      this.droneGain.gain.setTargetAtTime(0.05 + ratio * 0.22, now, 0.4);
-      this.droneFilter.frequency.setTargetAtTime(140 + ratio * 260, now, 0.4);
+      this.droneGain.gain.setTargetAtTime(0.1 + ratio * 0.48, now, 0.4);
 
-      const baseLevel = 0.16 + ratio * 0.16;
+      const baseLevel = 0.28 + ratio * 0.2;
       const target = this.speaking ? baseLevel * 0.42 : baseLevel;
       this.ambientGain.gain.setTargetAtTime(target, now, 0.3);
     }
@@ -167,161 +251,48 @@ export class HorrorAudioEngine {
       this.heartbeatTimer = null;
     }
 
-    if (this.tension >= 55 && typeof window !== 'undefined') {
-      const intervalMs = Math.max(620, 1250 - (this.tension - 55) * 12);
+    if (this.tension >= 65 && typeof window !== 'undefined') {
+      const intervalMs = Math.max(1200, 2600 - (this.tension - 65) * 35);
       this.heartbeatTimer = setInterval(() => {
         if (!this.muted && this.ctx && this.ctx.state === 'running') {
-          this.triggerHeartbeat(0.14 + (this.tension / 100) * 0.15);
+          this.playSfx('heartbeat_spike');
         }
       }, intervalMs);
     }
   }
 
-  private triggerHeartbeat(volume = 0.22): void {
-    if (!this.ctx || !this.masterGain) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-
-    const thump = (offset: number, peak: number) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(68, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(34, now + offset + 0.14);
-
-      gain.gain.setValueAtTime(0.001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(peak, now + offset + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
-
-      osc.connect(gain);
-      gain.connect(this.masterGain!);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.2);
-    };
-
-    thump(0, volume);
-    thump(0.19, volume * 0.65);
-  }
-
   public playSfx(cue?: SfxCue): void {
-    if (!cue || cue === 'none' || !this.ctx || !this.masterGain || this.muted) {
+    if (!cue || cue === 'none' || !this.ctx || !this.sfxGain || this.muted) {
       return;
     }
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
 
-    switch (cue) {
-      case 'tape_click': {
-        this.noiseBurst(0.04, 1800, 0.25, 0);
-        this.toneBurst(320, 140, 0.05, 'square', 0.12, 0.02);
-        break;
-      }
-      case 'door_lock': {
-        this.toneBurst(180, 90, 0.07, 'triangle', 0.28, 0);
-        this.noiseBurst(0.05, 900, 0.22, 0.03);
-        break;
-      }
-      case 'knock': {
-        this.toneBurst(130, 55, 0.12, 'sine', 0.3, 0);
-        this.toneBurst(125, 52, 0.12, 'sine', 0.26, 0.24);
-        this.toneBurst(120, 50, 0.14, 'sine', 0.28, 0.48);
-        break;
-      }
-      case 'footsteps': {
-        this.noiseBurst(0.07, 420, 0.18, 0);
-        this.noiseBurst(0.07, 380, 0.15, 0.36);
-        this.noiseBurst(0.07, 410, 0.17, 0.72);
-        break;
-      }
-      case 'power_out': {
-        this.toneBurst(240, 42, 0.55, 'sawtooth', 0.2, 0);
-        this.noiseBurst(0.18, 700, 0.16, 0.05);
-        break;
-      }
-      case 'phone_buzz': {
-        this.toneBurst(145, 142, 0.22, 'sawtooth', 0.12, 0);
-        this.toneBurst(145, 142, 0.22, 'sawtooth', 0.12, 0.34);
-        break;
-      }
-      case 'heartbeat_spike': {
-        this.triggerHeartbeat(0.36);
-        break;
-      }
-      case 'whisper_sting': {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(520, now);
-        osc.frequency.exponentialRampToValueAtTime(210, now + 0.9);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.11, now + 0.15);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
-        osc.connect(gain);
-        gain.connect(this.masterGain);
-        osc.start(now);
-        osc.stop(now + 1.0);
-        break;
-      }
-    }
-  }
-
-  private toneBurst(
-    startFreq: number,
-    endFreq: number,
-    duration: number,
-    type: OscillatorType,
-    volume: number,
-    delay: number
-  ): void {
-    if (!this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime + delay;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(startFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
-
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
-  }
-
-  private noiseBurst(
-    duration: number,
-    centerFreq: number,
-    volume: number,
-    delay: number
-  ): void {
-    if (!this.ctx || !this.masterGain) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime + delay;
-    const len = Math.max(1, Math.floor(ctx.sampleRate * duration));
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
+    const realBuffer = this.sfxBuffers.get(cue);
+    if (realBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = realBuffer;
+      const gain = this.ctx.createGain();
+      gain.gain.value = SFX_GAIN_SCALE[cue] ?? 0.65;
+      src.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start();
+      return;
     }
 
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = centerFreq;
-    filter.Q.value = 1.4;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    src.start(now);
+    // Emergency minimal fallback if audio file hasn't finished preloading
+    if (cue === 'tape_click' || cue === 'door_lock') {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.06);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
   }
 
   public async playAudioBase64(
@@ -453,7 +424,6 @@ export class HorrorAudioEngine {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'th-TH';
 
-      // Mood & speaker modulation for Thai Web Speech fallback
       let rate = 0.96;
       let pitch = 1.0;
 

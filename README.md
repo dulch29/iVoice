@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Project iVoice
 
-## Getting Started
+Audio-First Thai Supernatural Horror × Mystery web game (**「ห้องชมรมชั้น 4 หลังเที่ยงคืน」** / *Clubroom 404 After Midnight*).
 
-First, run the development server:
+Built with **Next.js (App Router + TypeScript + Tailwind CSS)**, **inkjs** deterministic narrative skeleton, **ElevenLabs `eleven_v3`** / **Gemini TTS** expressive Thai voice acting, and **Web Audio API** procedural soundscape.
+
+---
+
+## Quick Start (2 Minutes)
 
 ```bash
+npm install
+cp .env.example .env.local
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Recommended Voice Setup (`ELEVENLABS_API_KEY`)**: Uses **ElevenLabs `eleven_v3`** with inline Thai acting tags (`[whispers]`, `[nervous]`, `[gasps]`, `[sighs]`, `[pauses]`, `...`) and parallel segment prefetching.
+- **Recommended Story Setup (`GEMINI_API_KEY`)**: Uses **Gemini 2.5 Flash** as a 2-Stage Thai Horror Screenwriter constrained by the deterministic `inkjs` plot skeleton (plus Gemini TTS fallback if `ELEVENLABS_API_KEY` is unset).
+- **Without API Keys**: Runs in **Ink Demo Mode** with browser Thai speech synthesis (`th-TH`) and the full Web Audio procedural horror soundscape.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+---
 
-## Learn More
+## GitHub Team Ownership
 
-To learn more about Next.js, take a look at the following resources:
+| Folder | Owner / Responsibility |
+|---|---|
+| `src/stories/` | Ink narrative skeleton (`.ink.ts`), cast profiles, and demo scripts |
+| `src/lib/narrative/` | `inkjs` compiler & deterministic state runner |
+| `src/lib/ai/` | 2-Stage Thai Screenwriter (`director.ts`) & ElevenLabs/Gemini TTS adapters |
+| `src/lib/audio/` | Web Audio procedural rain, tension drone, ducking, cassette hiss, and SFX |
+| `src/components/` | Audio-first player UI, parallel TTS prefetch queue, waveform visualizer |
+| `src/app/api/` | Next.js API routes (`/api/story/turn`, `/api/voice/tts`) |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+---
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Verification
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npx tsc --noEmit
+npm run lint
+npm run build
+```

@@ -1,0 +1,121 @@
+import { z } from 'zod';
+
+export const SpeakerIdSchema = z.enum(['narrator', 'mint', 'knight', 'tape']);
+
+export const MoodTypeSchema = z.enum([
+  'eerie',
+  'tense',
+  'panic',
+  'whisper',
+  'revelation',
+  'calm',
+]);
+
+export const SfxCueSchema = z.enum([
+  'none',
+  'tape_click',
+  'door_lock',
+  'footsteps',
+  'knock',
+  'power_out',
+  'phone_buzz',
+  'heartbeat_spike',
+  'whisper_sting',
+  'radio_static',
+  'car_horn_distant',
+  'brakes_screech',
+]);
+
+export const SegmentSchema = z.object({
+  speaker: SpeakerIdSchema,
+  mood: MoodTypeSchema,
+  deliveryNote: z.string().min(1),
+  text: z.string().min(1),
+  spokenText: z.string().min(1),
+  pauseMs: z.number().int().min(150).max(2000),
+  sfx: SfxCueSchema.optional(),
+});
+
+export const WorldStateSchema = z.object({
+  location: z.string(),
+  locationLabel: z.string(),
+  tapeState: z.enum(['playing', 'stopped', 'broken', 'rewound', 'thrown_away']),
+  doorState: z.enum(['locked', 'forced_open', 'barricaded']),
+  lightsOn: z.boolean(),
+  mintStatus: z.string(),
+  knightStatus: z.string(),
+  inventory: z.array(z.string()),
+  activeThreads: z.array(z.string()),
+  minutesLeft: z.number(),
+});
+
+export const CastMemberSchema = z.object({
+  id: SpeakerIdSchema,
+  name: z.string().min(1),
+  gender: z.enum(['male', 'female']),
+  role: z.string().min(1),
+  voiceName: z.string().min(1),
+  voiceDescription: z.string().min(1),
+});
+
+export const StoryBeatSchema = z.object({
+  beat: z.number().int().min(1),
+  clockTime: z.string().min(1),
+  title: z.string().min(1),
+  goal: z.string().min(1),
+});
+
+export const StoryEndingSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  conditionSummary: z.string().min(1),
+});
+
+export const DirectorTurnResponseSchema = z.object({
+  clockTime: z.string().min(1),
+  currentBeat: z.number().int().min(1),
+  tensionDelta: z.number(),
+  trustDelta: z
+    .object({
+      mint: z.number().optional(),
+      knight: z.number().optional(),
+    })
+    .optional(),
+  newClues: z.array(z.string()).optional(),
+  segments: z.array(SegmentSchema).min(1).max(4),
+  choices: z.array(
+    z.object({
+      id: z.string().min(1),
+      label: z.string().min(1),
+      hint: z.string().optional(),
+    })
+  ),
+  worldState: WorldStateSchema.optional(),
+  inkStateJson: z.string().optional(),
+  ended: z.boolean(),
+  endingId: z.string().optional(),
+  endingTitle: z.string().optional(),
+  endingSummary: z.string().optional(),
+  mode: z.enum(['gemini', 'demo']),
+});
+
+export const StoryBlueprintSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  subtitle: z.string().min(1),
+  setting: z.string().min(1),
+  premise: z.string().min(1),
+  openingSummary: z.string().optional(),
+  ambience: z.enum(['room', 'car']).optional(),
+  truthSheet: z.string().min(1),
+  initialWorldState: WorldStateSchema,
+  cast: z.object({
+    narrator: CastMemberSchema,
+    mint: CastMemberSchema,
+    knight: CastMemberSchema,
+    tape: CastMemberSchema,
+  }),
+  beats: z.array(StoryBeatSchema).min(1),
+  endings: z.array(StoryEndingSchema).min(1),
+  openingTurn: DirectorTurnResponseSchema,
+});

@@ -1,16 +1,30 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import {
+  MoodTypeSchema,
+  SpeakerIdSchema,
+} from '@/lib/ai/story-schema';
 import { synthesizeSpeech } from '@/lib/ai/tts';
+import { getEnvLimit, guardApiRequest } from '@/lib/security/rate-limit';
 
 const TtsBodySchema = z.object({
+  storyId: z.string().optional(),
   text: z.string().min(1).max(1000),
   spokenText: z.string().max(1200).optional(),
-  speaker: z.enum(['narrator', 'mint', 'knight', 'tape']),
-  mood: z.enum(['eerie', 'tense', 'panic', 'whisper', 'revelation', 'calm']),
+  speaker: SpeakerIdSchema,
+  mood: MoodTypeSchema,
   deliveryNote: z.string().default(''),
+  voiceName: z.string().optional(),
+  gender: z.enum(['male', 'female']).optional(),
 });
 
 export async function POST(request: Request) {
+  const blocked = guardApiRequest(request, {
+    bucket: 'tts',
+    limit: getEnvLimit('IVOICE_RATE_LIMIT_TTS', 80),
+  });
+  if (blocked) return blocked;
+
   try {
     const body = await request.json();
     const parsed = TtsBodySchema.safeParse(body);

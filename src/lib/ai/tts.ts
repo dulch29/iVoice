@@ -1,16 +1,52 @@
 import { createHash } from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
+import { getStoryById } from '@/stories/registry';
 import type { MoodType, SpeakerId, VoiceProviderType } from '@/stories/types';
 import { pcm16ToWavBase64 } from './wav';
 
 const MAX_TTS_CACHE_ENTRIES = 60;
 const ttsCache = new Map<string, TtsResult>();
 
-function getTtsCacheKey(req: TtsRequest): string {
+export interface TtsRequest {
+  storyId?: string;
+  text: string;
+  spokenText?: string;
+  speaker: SpeakerId;
+  mood: MoodType;
+  deliveryNote: string;
+  voiceName?: string;
+  gender?: 'male' | 'female';
+}
+
+export interface TtsResult {
+  audioBase64: string;
+  mimeType: string;
+  provider: Exclude<VoiceProviderType, 'browser'>;
+}
+
+function resolveCastMetadata(req: TtsRequest): {
+  gender: 'male' | 'female';
+  voiceName: string;
+} {
+  const story = req.storyId ? getStoryById(req.storyId) : undefined;
+  const castMember =
+    story?.cast[req.speaker] ?? CLUBROOM_404_BLUEPRINT.cast[req.speaker];
+
+  return {
+    gender: req.gender ?? castMember?.gender ?? 'male',
+    voiceName: req.voiceName ?? castMember?.voiceName ?? 'Charon',
+  };
+}
+
+function getTtsCacheKey(
+  req: TtsRequest,
+  voiceName: string,
+  gender: 'male' | 'female'
+): string {
   const providerTag = process.env.ELEVENLABS_API_KEY?.trim()
-    ? `eleven:${process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3'}`
-    : 'gemini';
+    ? `eleven:${process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3'}:${gender}`
+    : `gemini:${voiceName}`;
   const raw = `${providerTag}|${req.speaker}|${req.mood}|${(req.spokenText || req.text).trim()}`;
   return createHash('sha256').update(raw).digest('hex');
 }
@@ -23,28 +59,13 @@ function setTtsCache(key: string, value: TtsResult): void {
   ttsCache.set(key, value);
 }
 
-export interface TtsRequest {
-  text: string;
-  spokenText?: string;
-  speaker: SpeakerId;
-  mood: MoodType;
-  deliveryNote: string;
-}
-
-export interface TtsResult {
-  audioBase64: string;
-  mimeType: string;
-  provider: Exclude<VoiceProviderType, 'browser'>;
-}
-
 /**
- * Distinct ElevenLabs premade voices separated by gender & role:
- * - narrator (male): George
- * - knight (male): Daniel
- * - mint (female): Jessica
- * - tape / พี่พราว (female): Sarah (+ cassette bandpass & hiss)
+ * Distinct ElevenLabs premade voices separated by gender & role.
  */
-function getElevenLabsVoiceId(speaker: SpeakerId): string {
+function getElevenLabsVoiceId(
+  speaker: SpeakerId,
+  gender: 'male' | 'female'
+): string {
   const overrides: Record<SpeakerId, string | undefined> = {
     narrator: process.env.ELEVENLABS_VOICE_NARRATOR,
     mint: process.env.ELEVENLABS_VOICE_MINT,
@@ -57,11 +78,17 @@ function getElevenLabsVoiceId(speaker: SpeakerId): string {
     knight: 'onwK4e9ZLuTAKqWW03F9', // Daniel (male, calm authoritative)
     tape: 'EXAVITQu4vr4xnSDxMaL', // Sarah (female, soft + cassette filter)
   };
-  return overrides[speaker]?.trim() || defaults[speaker];
+  if (overrides[speaker]?.trim()) {
+    return overrides[speaker]!.trim();
+  }
+  // Respect per-story gender override if different from default role gender
+  if (speaker === 'mint' || speaker === 'tape') {
+    return gender === 'male' ? defaults.knight : defaults[speaker];
+  }
+  return gender === 'female' ? defaults.tape : defaults[speaker];
 }
 
-function getSafeGenderFallbackVoiceId(speaker: SpeakerId): string {
-  const gender = CLUBROOM_404_BLUEPRINT.cast[speaker]?.gender ?? 'male';
+function getSafeGenderFallbackVoiceId(gender: 'male' | 'female'): string {
   return gender === 'female'
     ? 'EXAVITQu4vr4xnSDxMaL' // Sarah (guaranteed free premade female)
     : 'JBFqnCBsd6RMkjVDRZzb'; // George (guaranteed free premade male)
@@ -92,13 +119,14 @@ async function callElevenLabsTts(
 }
 
 async function synthesizeWithElevenLabs(
-  req: TtsRequest
-): Promise<TtsResult | null> {
+  req: TtsRequest,
+  gender: 'male' | 'female'
+): Promise<{ result: TtsResult | null; reason?: string }> {
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) return { result: null, reason: 'missing_elevenlabs_key' };
 
   const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3';
-  let voiceId = getElevenLabsVoiceId(req.speaker);
+  let voiceId = getElevenLabsVoiceId(req.speaker, gender);
   const inputText = (req.spokenText || req.text).trim();
 
   const stability =
@@ -127,21 +155,21 @@ async function synthesizeWithElevenLabs(
         const arrayBuffer = await res.arrayBuffer();
         const audioBase64 = Buffer.from(arrayBuffer).toString('base64');
         return {
-          audioBase64,
-          mimeType: 'audio/mpeg',
-          provider: 'elevenlabs',
+          result: {
+            audioBase64,
+            mimeType: 'audio/mpeg',
+            provider: 'elevenlabs',
+          },
         };
       }
 
-      // Retry transient concurrency/rate-limit (429) with backoff
       if (res.status === 429 && attempt < retryDelays.length) {
         await new Promise((r) => setTimeout(r, retryDelays[attempt]));
         continue;
       }
 
-      // If voice ID is unavailable on the plan (402/404), retry once with safe gender premade
       if ((res.status === 402 || res.status === 404) && attempt === 0) {
-        const fallbackVoice = getSafeGenderFallbackVoiceId(req.speaker);
+        const fallbackVoice = getSafeGenderFallbackVoiceId(gender);
         if (fallbackVoice !== voiceId) {
           voiceId = fallbackVoice;
           continue;
@@ -152,25 +180,26 @@ async function synthesizeWithElevenLabs(
       console.warn(
         `[iVoice TTS] ElevenLabs HTTP ${res.status}: ${errText.slice(0, 200)}`
       );
-      return null;
+      return { result: null, reason: `elevenlabs_http_${res.status}` };
     }
 
-    return null;
+    return { result: null, reason: 'elevenlabs_exhausted' };
   } catch (error) {
     console.warn('[iVoice TTS] ElevenLabs error, falling back:', error);
-    return null;
+    return { result: null, reason: 'elevenlabs_exception' };
   }
 }
 
-async function synthesizeWithGemini(req: TtsRequest): Promise<TtsResult | null> {
+async function synthesizeWithGemini(
+  req: TtsRequest,
+  voiceName: string
+): Promise<{ result: TtsResult | null; reason?: string }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) return { result: null, reason: 'missing_gemini_key' };
 
   try {
     const ai = new GoogleGenAI({ apiKey });
     const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-    const castMember = CLUBROOM_404_BLUEPRINT.cast[req.speaker];
-    const voiceName = castMember?.voiceName || 'Charon';
     const cleanText = req.text.replace(/\[[^\]]+\]/g, '').trim();
 
     const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
@@ -199,24 +228,39 @@ async function synthesizeWithGemini(req: TtsRequest): Promise<TtsResult | null> 
         const mime = inlineData.mimeType || 'audio/pcm;rate=24000';
         if (mime.includes('wav')) {
           return {
-            audioBase64: inlineData.data,
-            mimeType: 'audio/wav',
-            provider: 'gemini',
+            result: {
+              audioBase64: inlineData.data,
+              mimeType: 'audio/wav',
+              provider: 'gemini',
+            },
           };
         }
         return {
-          audioBase64: pcm16ToWavBase64(inlineData.data, 24000, 1),
-          mimeType: 'audio/wav',
-          provider: 'gemini',
+          result: {
+            audioBase64: pcm16ToWavBase64(inlineData.data, 24000, 1),
+            mimeType: 'audio/wav',
+            provider: 'gemini',
+          },
         };
       }
     }
 
-    return null;
+    return { result: null, reason: 'gemini_empty_audio' };
   } catch (error) {
     console.warn('[iVoice TTS] Gemini TTS error:', error);
-    return null;
+    return { result: null, reason: 'gemini_exception' };
   }
+}
+
+function logTtsTelemetry(payload: {
+  storyId?: string;
+  speaker: SpeakerId;
+  provider: VoiceProviderType;
+  cacheHit: boolean;
+  latencyMs: number;
+  fallbackReason?: string;
+}): void {
+  console.info(JSON.stringify({ event: 'tts.synthesize', ...payload }));
 }
 
 /**
@@ -228,23 +272,55 @@ async function synthesizeWithGemini(req: TtsRequest): Promise<TtsResult | null> 
 export async function synthesizeSpeech(
   req: TtsRequest
 ): Promise<TtsResult | null> {
-  const cacheKey = getTtsCacheKey(req);
+  const startedAt = Date.now();
+  const { gender, voiceName } = resolveCastMetadata(req);
+  const cacheKey = getTtsCacheKey(req, voiceName, gender);
   const cached = ttsCache.get(cacheKey);
   if (cached) {
+    logTtsTelemetry({
+      storyId: req.storyId,
+      speaker: req.speaker,
+      provider: cached.provider,
+      cacheHit: true,
+      latencyMs: Date.now() - startedAt,
+    });
     return cached;
   }
 
-  const eleven = await synthesizeWithElevenLabs(req);
-  if (eleven) {
-    setTtsCache(cacheKey, eleven);
-    return eleven;
+  const eleven = await synthesizeWithElevenLabs(req, gender);
+  if (eleven.result) {
+    setTtsCache(cacheKey, eleven.result);
+    logTtsTelemetry({
+      storyId: req.storyId,
+      speaker: req.speaker,
+      provider: 'elevenlabs',
+      cacheHit: false,
+      latencyMs: Date.now() - startedAt,
+    });
+    return eleven.result;
   }
 
-  const gemini = await synthesizeWithGemini(req);
-  if (gemini) {
-    setTtsCache(cacheKey, gemini);
-    return gemini;
+  const gemini = await synthesizeWithGemini(req, voiceName);
+  if (gemini.result) {
+    setTtsCache(cacheKey, gemini.result);
+    logTtsTelemetry({
+      storyId: req.storyId,
+      speaker: req.speaker,
+      provider: 'gemini',
+      cacheHit: false,
+      latencyMs: Date.now() - startedAt,
+      fallbackReason: eleven.reason,
+    });
+    return gemini.result;
   }
 
+  logTtsTelemetry({
+    storyId: req.storyId,
+    speaker: req.speaker,
+    provider: 'browser',
+    cacheHit: false,
+    latencyMs: Date.now() - startedAt,
+    fallbackReason: gemini.reason ?? eleven.reason,
+  });
   return null;
 }

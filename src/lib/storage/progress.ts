@@ -1,9 +1,15 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import type { DirectorTurnResponse, GameState } from '@/stories/types';
+import type {
+  DirectorTurnResponse,
+  GameState,
+  StoryBlueprint,
+} from '@/stories/types';
 
 const SAVE_VERSION = 1;
 const MAX_SAVED_TRANSCRIPT = 40;
+const MAX_CUSTOM_STORIES = 10;
 const CHANGE_EVENT = 'ivoice:progress-change';
+const CUSTOM_STORIES_KEY = 'ivoice:custom-stories';
 
 export interface TranscriptItem {
   id: string;
@@ -134,4 +140,45 @@ export function useUnlockedEndingIds(storyId: string): string[] {
     () => null
   );
   return useMemo(() => parseEndingIds(raw), [raw]);
+}
+
+function parseCustomStories(raw: string | null): StoryBlueprint[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (item): item is StoryBlueprint =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as StoryBlueprint).id === 'string' &&
+            typeof (item as StoryBlueprint).title === 'string'
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomStory(blueprint: StoryBlueprint): void {
+  const existing = parseCustomStories(readRaw(CUSTOM_STORIES_KEY)).filter(
+    (s) => s.id !== blueprint.id
+  );
+  const next = [blueprint, ...existing].slice(0, MAX_CUSTOM_STORIES);
+  writeRaw(CUSTOM_STORIES_KEY, JSON.stringify(next));
+}
+
+export function getCustomStoryById(id: string): StoryBlueprint | undefined {
+  return parseCustomStories(readRaw(CUSTOM_STORIES_KEY)).find(
+    (s) => s.id === id
+  );
+}
+
+export function useCustomStories(): StoryBlueprint[] {
+  const raw = useSyncExternalStore(
+    subscribeProgress,
+    () => readRaw(CUSTOM_STORIES_KEY),
+    () => null
+  );
+  return useMemo(() => parseCustomStories(raw), [raw]);
 }

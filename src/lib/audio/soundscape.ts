@@ -498,6 +498,30 @@ export class HorrorAudioEngine {
     });
   }
 
+  public playReadyChime(): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (!ctx || !sfxGain || this.muted) return;
+
+    const now = ctx.currentTime;
+    [520, 660].forEach((frequency, index) => {
+      const start = now + index * 0.08;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = frequency;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.09, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.14);
+
+      osc.connect(gain);
+      gain.connect(sfxGain);
+      osc.start(start);
+      osc.stop(start + 0.16);
+    });
+  }
+
   public async playAudioBase64(
     base64: string,
     isTapeEffect: boolean,

@@ -69,21 +69,21 @@ flowchart TD
 > - *(Combined reference: [todo.md](./todo.md))*
 
 ### Phase 1: Foundation & Production Safety
-- [ ] **Task 1 [You · S]:** API Rate Limit & Optional Passcode Gate
-- [ ] **Task 2 [You · M]:** Multi-Story Registry & Story Authoring Template
-- [ ] **Task 3 [Friend · S]:** Save/Resume & Endings Collection (`ปลดล็อกฉากจบ X/N`)
-- [ ] **Checkpoint 1:** Foundation verified (`test:story`, `tsc`, `lint`, `build`)
+- [x] **Task 1 [You · S]:** API Rate Limit & Optional Passcode Gate
+- [x] **Task 2 [You · M]:** Multi-Story Registry & Story Authoring Template
+- [x] **Task 3 [Friend · S]:** Save/Resume & Endings Collection (`ปลดล็อกฉากจบ X/N`)
+- [x] **Checkpoint 1:** Foundation verified (`test:story`, `tsc`, `lint`, `build`)
 
 ### Phase 2: Hands-Free Driving Mode & Endless Replayability
-- [ ] **Task 4 [You · M]:** Hands-Free / Driving Mode (Auto-Listen + Wake Lock + Voice Commands)
-- [ ] **Task 5 [Friend · M]:** Episode #2 (**「คลื่นแทรกบนทางด่วนตีสอง」**) + Story Selector UI
-- [ ] **Task 6 [Friend · S]:** Dynamic Horror Atmosphere & ElevenLabs SFX v3 Pack
-- [ ] **Task 7 [You · M]:** Endless "สุ่มเรื่องใหม่ตอนเบื่อ" Procedural Episode Generator
-- [ ] **Checkpoint 2:** Hands-free loop, Episode #2, and Endless Generator verified end-to-end
+- [x] **Task 4 [You · M]:** Hands-Free / Driving Mode (Auto-Listen + Wake Lock + Voice Commands)
+- [x] **Task 5 [Friend · M]:** Episode #2 (**「คลื่นแทรกบนทางด่วนตีสอง」**) + Story Selector UI
+- [x] **Task 6 [Friend · S]:** Dynamic Horror Atmosphere & ElevenLabs SFX v3 Pack
+- [x] **Task 7 [You · M]:** Endless "สุ่มเรื่องใหม่ตอนเบื่อ" Procedural Episode Generator
+- [x] **Checkpoint 2:** Hands-free loop, Episode #2, and Endless Generator verified end-to-end
 
 ### Phase 3: Production Polish
-- [ ] **Task 8 [You + Friend · S]:** `/api/health`, Telemetry Logs, Spoiler-Free Share Card, Mobile QA & OG Tags
-- [ ] **Checkpoint 3:** Production launch checklist complete
+- [x] **Task 8 [You + Friend · S]:** `/api/health`, Telemetry Logs, Spoiler-Free Share Card, Mobile QA & OG Tags
+- [x] **Checkpoint 3:** Production launch checklist complete
 
 ---
 

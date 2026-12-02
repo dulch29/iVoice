@@ -1,38 +1,14 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { advanceInkStory } from '@/lib/narrative/ink-engine';
-import {
-  getDemoNextTurn,
-  INITIAL_CLUBROOM_WORLD_STATE,
-} from '@/stories/clubroom-404';
+import { getDemoNextTurn } from '@/stories/clubroom-404';
 import type {
   DirectorTurnResponse,
   GameState,
   StoryBlueprint,
   WorldState,
 } from '@/stories/types';
-
-const SegmentSchema = z.object({
-  speaker: z.enum(['narrator', 'mint', 'knight', 'tape']),
-  mood: z.enum(['eerie', 'tense', 'panic', 'whisper', 'revelation', 'calm']),
-  deliveryNote: z.string().min(1),
-  text: z.string().min(1),
-  spokenText: z.string().min(1),
-  pauseMs: z.number().int().min(150).max(2000),
-  sfx: z
-    .enum([
-      'none',
-      'tape_click',
-      'door_lock',
-      'footsteps',
-      'knock',
-      'power_out',
-      'phone_buzz',
-      'heartbeat_spike',
-      'whisper_sting',
-    ])
-    .optional(),
-});
+import { SegmentSchema } from './story-schema';
 
 const WorldStateUpdateSchema = z.object({
   location: z.string().optional(),
@@ -74,27 +50,50 @@ const GameMasterOutputSchema = z.object({
   endingSummary: z.string().optional(),
 });
 
-function formatClockFromMinutesLeft(minutesLeft: number): string {
-  if (minutesLeft <= 0) return '00:00';
-  const minute = Math.max(45, Math.min(59, 60 - minutesLeft));
-  return `23:${String(minute).padStart(2, '0')}`;
+function parseClockMinutes(clockTime: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(clockTime.trim());
+  if (!match) return null;
+  const hours = Number.parseInt(match[1], 10);
+  const mins = Number.parseInt(match[2], 10);
+  if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return null;
+  return hours * 60 + mins;
 }
 
-function computeBeatFromMinutesLeft(minutesLeft: number): number {
-  if (minutesLeft <= 0) return 5;
-  if (minutesLeft <= 2) return 4;
-  if (minutesLeft <= 6) return 3;
-  if (minutesLeft <= 11) return 2;
+function formatClockForBlueprint(
+  blueprint: StoryBlueprint,
+  minutesLeft: number
+): string {
+  const startMinutes =
+    parseClockMinutes(blueprint.openingTurn.clockTime) ?? 23 * 60 + 45;
+  const totalDuration = Math.max(1, blueprint.initialWorldState.minutesLeft);
+  const elapsed = Math.max(0, totalDuration - minutesLeft);
+  const currentTotal = (startMinutes + elapsed) % 1440;
+  const hh = String(Math.floor(currentTotal / 60)).padStart(2, '0');
+  const mm = String(currentTotal % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function computeBeatFromMinutesLeft(
+  blueprint: StoryBlueprint,
+  minutesLeft: number
+): number {
+  const total = Math.max(1, blueprint.initialWorldState.minutesLeft);
+  const ratio = minutesLeft / total;
+  if (minutesLeft <= 0) return Math.max(5, blueprint.beats.length);
+  if (ratio <= 0.15) return Math.min(4, blueprint.beats.length);
+  if (ratio <= 0.4) return Math.min(3, blueprint.beats.length);
+  if (ratio <= 0.75) return Math.min(2, blueprint.beats.length);
   return 1;
 }
 
 function applyWorldStateUpdate(
   current: WorldState,
-  update: z.infer<typeof WorldStateUpdateSchema>
+  update: z.infer<typeof WorldStateUpdateSchema>,
+  maxMinutes: number
 ): WorldState {
   const nextMinutesLeft = Math.max(
     0,
-    Math.min(15, current.minutesLeft - update.minutesSpent)
+    Math.min(maxMinutes, current.minutesLeft - update.minutesSpent)
   );
   return {
     location: update.location?.trim() || current.location,
@@ -123,7 +122,14 @@ function buildGameMasterPrompt(blueprint: StoryBlueprint): string {
     .map((e) => `- ${e.id}: ${e.title} — ${e.conditionSummary}`)
     .join('\n');
 
+  const endClockTime =
+    blueprint.beats[blueprint.beats.length - 1]?.clockTime ??
+    formatClockForBlueprint(blueprint, 0);
+
   return `คุณคือ **AI Game Master + นักเขียนบทละครวิทยุสยองขวัญภาษาไทย** ของเกม "${blueprint.title}"
+
+ฉากและบริบท:
+${blueprint.setting}
 
 ${blueprint.truthSheet}
 
@@ -134,34 +140,98 @@ ${castLines}
 ${endingLines}
 
 กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด):
-1. **ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิมเด็ดขาด!** ไม่ว่าผู้เล่นจะทำอะไรนอกกรอบ (เช่น ทุบเครื่องอัดเสียงพัง, พังประตู, ปีนหน้าต่าง, โยนของ, จับผิดหรือท้าทายตัวละคร, เดินออกไปโถงทางเดิน/ห้องเก็บของ) ให้ **เล่นตามผลลัพธ์จริงของการกระทำนั้น** แล้วอัปเดต \`worldStateUpdate\` ให้เปลี่ยนถาวร (เช่น ถ้าทุบเทปพัง \`tapeState: "broken"\` เทิร์นต่อๆ ไปเครื่องเทปต้องพังอยู่จริง เสียงพี่พราวอาจย้ายไปดังจากมือถือหรือความมืดแทน)
-2. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของไนท์/มิ้นต์ และโครงสร้างตึกสอดคล้องกับ Truth Sheet เสมอ
-3. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น) เพื่อนับถอยหลังสู่ 00:00 น. หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศหลอนขึ้นตามสภาพห้องปัจจุบัน (เช่น ไฟดับ, เงาแปลกๆ, เสียงเคาะจากจุดที่ผู้เล่นอยู่)
+1. **ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิมเด็ดขาด!** ไม่ว่าผู้เล่นจะทำอะไรนอกกรอบ (เช่น ทุบ/ปิดอุปกรณ์ พังประตู ปีนออกนอกพื้นที่ จับผิดหรือท้าทายตัวละคร หรือเปลี่ยนจุดที่อยู่) ให้ **เล่นตามผลลัพธ์จริงของการกระทำนั้น** แล้วอัปเดต \`worldStateUpdate\` ให้เปลี่ยนถาวร
+2. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ
+3. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น) เพื่อนับถอยหลังสู่ ${endClockTime} น. หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศหลอนขึ้นตามสภาพปัจจุบัน
 4. **เงื่อนไขจบเกม (\`ended: true\`):**
-   - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต (เช่น กระโดด/พลัดตกหน้าต่างชั้น 4 → \`ending_reckless_fate\`) หรือแก้ปม/หนีสำเร็จ
-   - หรือจบเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง 00:00 น.) โดยเลือกฉากจบที่สอดคล้องกับ \`WorldState\` จริงที่สุด
+   - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต หรือแก้ปม/หนีสำเร็จ
+   - หรือจบเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง ${endClockTime} น.) โดยเลือกฉากจบที่สอดคล้องกับ \`WorldState\` จริงที่สุด
    - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\`, \`endingTitle\`, \`endingSummary\` ให้ครบ
 5. **สไตล์บทพูดภาษาไทย:** เขียน 2–4 ท่อนสั้นๆ (ท่อนละ 1–2 ประโยค) เป็นภาษาไทยพูดจริงสไตล์ละครวิทยุ/หนังผีไทย แยก:
    - \`text\`: ซับไตเติลสะอาด (ไม่มีแท็ก)
-   - \`spokenText\`: ใส่แท็ก ElevenLabs \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\`
+   - \`spokenText\`: ใส่แท็ก ElevenLabs \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` (ห้ามใช้ SSML \`<break>\`)
 6. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ
 7. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น`;
 }
 
-/**
- * World-State Sandbox Game Master (Gemini) with deterministic Ink fallback (Demo Mode).
- */
-export async function generateNextTurn(
+function buildGenericDemoTurn(
+  blueprint: StoryBlueprint,
+  state: GameState,
+  playerInput: string
+): DirectorTurnResponse {
+  const currentWorld = state.worldState || blueprint.initialWorldState;
+  const nextMinutesLeft = Math.max(0, currentWorld.minutesLeft - 3);
+  const nextWorld: WorldState = {
+    ...currentWorld,
+    minutesLeft: nextMinutesLeft,
+    activeThreads: [
+      ...currentWorld.activeThreads.slice(-5),
+      `ผู้เล่นตัดสินใจ: ${playerInput.slice(0, 60)}`,
+    ],
+  };
+
+  const clockTime = formatClockForBlueprint(blueprint, nextMinutesLeft);
+  const currentBeat = computeBeatFromMinutesLeft(blueprint, nextMinutesLeft);
+  const beatInfo =
+    blueprint.beats.find((b) => b.beat === currentBeat) ??
+    blueprint.beats[blueprint.beats.length - 1];
+  const ended = nextMinutesLeft <= 0;
+  const chosenEnding = ended ? blueprint.endings[0] : undefined;
+
+  return {
+    clockTime,
+    currentBeat,
+    tensionDelta: 12,
+    newClues: [],
+    segments: [
+      {
+        speaker: 'narrator',
+        mood: 'tense',
+        deliveryNote: 'เล่าช้าและกดดัน',
+        text: `คุณเลือกที่จะ "${playerInput}" ท่ามกลาง${currentWorld.locationLabel} บรรยากาศรอบตัวเงียบลงชั่วอึดใจ...`,
+        spokenText: `[pauses] คุณเลือกที่จะ "${playerInput}"... [nervous] ท่ามกลาง${currentWorld.locationLabel}... บรรยากาศรอบตัวเงียบลงชั่วอึดใจ`,
+        pauseMs: 500,
+        sfx: blueprint.ambience === 'car' ? 'radio_static' : 'whisper_sting',
+      },
+      {
+        speaker: 'mint',
+        mood: 'tense',
+        deliveryNote: 'น้ำเสียงสั่นและเร่งให้ตัดสินใจ',
+        text: beatInfo
+          ? `ระวังหน่อย... ตอนนี้มันเริ่มเข้าช่วง "${beatInfo.title}" แล้วนะ`
+          : 'ฉันว่าเราต้องรีบตัดสินใจแล้วนะ ก่อนที่มันจะสายเกินไป',
+        spokenText: beatInfo
+          ? `[nervous] ระวังหน่อย... ตอนนี้มันเริ่มเข้าช่วง ${beatInfo.title} แล้วนะ`
+          : '[nervous] ฉันว่าเราต้องรีบตัดสินใจแล้วนะ... ก่อนที่มันจะสายเกินไป',
+        pauseMs: 450,
+        sfx: 'none',
+      },
+    ],
+    choices: ended
+      ? []
+      : [
+          { id: 'c1', label: `ตรวจสอบ${currentWorld.locationLabel}ให้ละเอียด` },
+          { id: 'c2', label: `ถามความจริงจาก ${blueprint.cast.mint.name}` },
+          { id: 'c3', label: `รับฟังเสียงจาก ${blueprint.cast.tape.name}` },
+        ],
+    worldState: nextWorld,
+    ended,
+    endingId: chosenEnding?.id,
+    endingTitle: chosenEnding?.title,
+    endingSummary: chosenEnding?.conditionSummary,
+    mode: 'demo',
+  };
+}
+
+function runDemoFallback(
   blueprint: StoryBlueprint,
   state: GameState,
   playerInput: string,
   choiceIndex?: number
-): Promise<DirectorTurnResponse> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
-  const currentWorld = state.worldState || INITIAL_CLUBROOM_WORLD_STATE;
+): DirectorTurnResponse {
+  const currentWorld = state.worldState || blueprint.initialWorldState;
 
-  if (!apiKey) {
+  if (blueprint.id === 'clubroom-404') {
     const ink = advanceInkStory(state.inkStateJson, playerInput, choiceIndex);
     const demo = getDemoNextTurn(state, playerInput, ink.beat);
     return {
@@ -185,6 +255,50 @@ export async function generateNextTurn(
     };
   }
 
+  return buildGenericDemoTurn(blueprint, state, playerInput);
+}
+
+function logDirectorTelemetry(payload: {
+  storyId: string;
+  model: string;
+  mode: 'gemini' | 'demo';
+  latencyMs: number;
+  ended: boolean;
+  fallbackReason?: string;
+}): void {
+  console.info(JSON.stringify({ event: 'director.turn', ...payload }));
+}
+
+/**
+ * World-State Sandbox Game Master (Gemini) with deterministic fallback (Demo Mode).
+ */
+export async function generateNextTurn(
+  blueprint: StoryBlueprint,
+  state: GameState,
+  playerInput: string,
+  choiceIndex?: number
+): Promise<DirectorTurnResponse> {
+  const startedAt = Date.now();
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const model = process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
+  const currentWorld = state.worldState || blueprint.initialWorldState;
+  const endClockTime =
+    blueprint.beats[blueprint.beats.length - 1]?.clockTime ??
+    formatClockForBlueprint(blueprint, 0);
+
+  if (!apiKey) {
+    const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);
+    logDirectorTelemetry({
+      storyId: blueprint.id,
+      model,
+      mode: 'demo',
+      latencyMs: Date.now() - startedAt,
+      ended: fallback.ended,
+      fallbackReason: 'missing_api_key',
+    });
+    return fallback;
+  }
+
   try {
     const ai = new GoogleGenAI({ apiKey });
 
@@ -194,11 +308,11 @@ export async function generateNextTurn(
       .join('\n');
 
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
-- เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อนเที่ยงคืน)
+- เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
-- เครื่องอัดเสียง: ${currentWorld.tapeState} | ประตู: ${currentWorld.doorState} | ไฟในห้อง: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
-- สถานะมิ้นต์: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
-- สถานะไนท์: ${currentWorld.knightStatus} (ความไว้ใจ ${state.trust.knight}/100)
+- สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
+- สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
+- สถานะ ${blueprint.cast.knight.name}: ${currentWorld.knightStatus} (ความไว้ใจ ${state.trust.knight}/100)
 - ของที่มี: ${currentWorld.inventory.join(', ') || 'ไม่มี'}
 - เบาะแสที่พบแล้ว: ${state.cluesFound.join(' | ') || 'ยังไม่มี'}
 - ผลพวงที่เกิดขึ้นแล้ว: ${currentWorld.activeThreads.join(' | ') || 'ไม่มี'}
@@ -212,29 +326,58 @@ ${recentHistory}
 
 จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อน`;
 
-    const response = await ai.models.generateContent({
-      model,
-      contents: userPrompt,
-      config: {
-        systemInstruction: buildGameMasterPrompt(blueprint),
-        responseMimeType: 'application/json',
-        temperature: 0.85,
-      },
-    });
+    const systemInstruction = buildGameMasterPrompt(blueprint);
+    let parsed: z.infer<typeof GameMasterOutputSchema> | null = null;
+    let lastError: unknown = null;
 
-    const rawText = response.text?.trim();
-    if (!rawText) {
-      throw new Error('Empty Game Master response');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            temperature: 0.85,
+          },
+        });
+
+        const rawText = response.text?.trim();
+        if (!rawText) {
+          throw new Error('Empty Game Master response');
+        }
+
+        parsed = GameMasterOutputSchema.parse(JSON.parse(rawText));
+        break;
+      } catch (err) {
+        lastError = err;
+      }
     }
 
-    const parsed = GameMasterOutputSchema.parse(JSON.parse(rawText));
+    if (!parsed) {
+      throw lastError ?? new Error('Game Master failed to produce valid JSON');
+    }
+
     const nextWorld = applyWorldStateUpdate(
       currentWorld,
-      parsed.worldStateUpdate
+      parsed.worldStateUpdate,
+      blueprint.initialWorldState.minutesLeft
     );
     const shouldEnd = parsed.ended || nextWorld.minutesLeft <= 0;
-    const clockTime = formatClockFromMinutesLeft(nextWorld.minutesLeft);
-    const currentBeat = computeBeatFromMinutesLeft(nextWorld.minutesLeft);
+    const clockTime = formatClockForBlueprint(blueprint, nextWorld.minutesLeft);
+    const currentBeat = computeBeatFromMinutesLeft(
+      blueprint,
+      nextWorld.minutesLeft
+    );
+    const defaultEnding = blueprint.endings[blueprint.endings.length - 1];
+
+    logDirectorTelemetry({
+      storyId: blueprint.id,
+      model,
+      mode: 'gemini',
+      latencyMs: Date.now() - startedAt,
+      ended: shouldEnd,
+    });
 
     return {
       clockTime,
@@ -247,39 +390,29 @@ ${recentHistory}
       worldState: nextWorld,
       ended: shouldEnd,
       endingId: shouldEnd
-        ? parsed.endingId || 'ending_escaped_unfinished'
+        ? parsed.endingId || defaultEnding?.id || 'ending_unfinished'
         : undefined,
       endingTitle: shouldEnd
-        ? parsed.endingTitle || 'บทสรุปหลังเที่ยงคืน'
+        ? parsed.endingTitle || defaultEnding?.title || 'บทสรุปของค่ำคืน'
         : undefined,
       endingSummary: shouldEnd
         ? parsed.endingSummary ||
-          'เวลาล่วงเลยเข้าสู่วันใหม่ท่ามกลางความมืดของห้องชมรมชั้นสี่'
+          defaultEnding?.conditionSummary ||
+          'เรื่องราวในค่ำคืนนี้จบลงท่ามกลางความเงียบงัน'
         : undefined,
       mode: 'gemini',
     };
   } catch (error) {
     console.warn('[iVoice Director] Game Master fallback to demo:', error);
-    const ink = advanceInkStory(state.inkStateJson, playerInput, choiceIndex);
-    const demo = getDemoNextTurn(state, playerInput, ink.beat);
-    return {
-      ...demo,
-      clockTime: ink.clockTime,
-      currentBeat: ink.beat,
-      tensionDelta: ink.tension - state.tension,
-      trustDelta: {
-        mint: ink.trust.mint - state.trust.mint,
-        knight: ink.trust.knight - state.trust.knight,
-      },
-      newClues: ink.newClues.length ? ink.newClues : demo.newClues,
-      choices: ink.choices,
-      worldState: currentWorld,
-      inkStateJson: ink.inkStateJson,
-      ended: ink.ended,
-      endingId: ink.endingId ?? demo.endingId,
-      endingTitle: ink.endingTitle ?? demo.endingTitle,
-      endingSummary: ink.endingSummary ?? demo.endingSummary,
+    const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);
+    logDirectorTelemetry({
+      storyId: blueprint.id,
+      model,
       mode: 'demo',
-    };
+      latencyMs: Date.now() - startedAt,
+      ended: fallback.ended,
+      fallbackReason: error instanceof Error ? error.message.slice(0, 120) : 'unknown_error',
+    });
+    return fallback;
   }
 }

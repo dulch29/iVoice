@@ -1,29 +1,16 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateNextTurn } from '@/lib/ai/director';
-import {
-  CLUBROOM_404_BLUEPRINT,
-  INITIAL_CLUBROOM_WORLD_STATE,
-} from '@/stories/clubroom-404';
+import { StoryBlueprintSchema, WorldStateSchema } from '@/lib/ai/story-schema';
+import { getEnvLimit, guardApiRequest } from '@/lib/security/rate-limit';
+import { getStoryById } from '@/stories/registry';
 import type { GameState } from '@/stories/types';
-
-const WorldStateSchema = z.object({
-  location: z.string(),
-  locationLabel: z.string(),
-  tapeState: z.enum(['playing', 'stopped', 'broken', 'rewound', 'thrown_away']),
-  doorState: z.enum(['locked', 'forced_open', 'barricaded']),
-  lightsOn: z.boolean(),
-  mintStatus: z.string(),
-  knightStatus: z.string(),
-  inventory: z.array(z.string()),
-  activeThreads: z.array(z.string()),
-  minutesLeft: z.number(),
-});
 
 const RequestSchema = z.object({
   storyId: z.string().default('clubroom-404'),
   playerInput: z.string().min(1).max(500),
   choiceIndex: z.number().int().min(0).max(10).optional(),
+  customBlueprint: StoryBlueprintSchema.optional(),
   state: z.object({
     storyId: z.string(),
     clockTime: z.string(),
@@ -51,6 +38,12 @@ const RequestSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const blocked = guardApiRequest(request, {
+    bucket: 'story',
+    limit: getEnvLimit('IVOICE_RATE_LIMIT_STORY', 30),
+  });
+  if (blocked) return blocked;
+
   try {
     const body = await request.json();
     const parsed = RequestSchema.safeParse(body);
@@ -62,14 +55,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const { state, playerInput, choiceIndex } = parsed.data;
+    const { storyId, state, playerInput, choiceIndex, customBlueprint } =
+      parsed.data;
+
+    const blueprint = getStoryById(storyId) ?? customBlueprint;
+    if (!blueprint) {
+      return NextResponse.json(
+        { error: 'ไม่พบเรื่องราวที่เลือก' },
+        { status: 404 }
+      );
+    }
+
     const normalizedState: GameState = {
       ...state,
-      worldState: state.worldState ?? INITIAL_CLUBROOM_WORLD_STATE,
+      worldState: state.worldState ?? blueprint.initialWorldState,
     };
 
     const turn = await generateNextTurn(
-      CLUBROOM_404_BLUEPRINT,
+      blueprint,
       normalizedState,
       playerInput,
       choiceIndex

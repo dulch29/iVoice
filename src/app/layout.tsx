@@ -20,10 +20,29 @@ const ibmPlexMono = IBM_Plex_Mono({
   variable: '--font-mono',
 });
 
+const SITE_TITLE = 'iVoice — เกมสยองขวัญเชิงเสียงภาษาไทย';
+const SITE_DESCRIPTION =
+  'ใส่หูฟังแล้วฟังเทปผีเรื่องสั้น พูดหรือพิมพ์โต้ตอบได้อิสระ ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทยสร้างอารมณ์';
+
 export const metadata: Metadata = {
-  title: 'iVoice — ห้องชมรมชั้น 4 หลังเที่ยงคืน',
-  description:
-    'เกมสืบสวนสยองขวัญเชิงเสียงภาษาไทย ขับเคลื่อนด้วย AI Story Director และระบบเสียงสร้างอารมณ์',
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_SITE_URL || 'https://ivoice-pi.vercel.app'
+  ),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  openGraph: {
+    type: 'website',
+    siteName: 'iVoice',
+    locale: 'th_TH',
+    url: '/',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
 };
 
 export default function RootLayout({

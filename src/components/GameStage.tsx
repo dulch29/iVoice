@@ -322,6 +322,7 @@ export function GameStage() {
               summary: turn.segments.map((s) => s.text).join(' '),
             },
           ],
+          worldState: turn.worldState ?? gameState.worldState,
           inkStateJson: turn.inkStateJson ?? gameState.inkStateJson,
           ended: turn.ended,
           endingId: turn.endingId,
@@ -487,7 +488,7 @@ export function GameStage() {
             {gameState.clockTime}
           </span>
           <span className="text-xs text-muted-foreground">
-            {CLUBROOM_404_BLUEPRINT.title}
+            {gameState.worldState.locationLabel}
           </span>
         </div>
 
@@ -523,6 +524,26 @@ export function GameStage() {
       {/* Collapsible Notes / Clues & Transcript Drawer */}
       {showNotes && (
         <section className="my-4 border-b border-zinc-900 pb-4 text-xs">
+          {gameState.worldState.inventory.length > 0 && (
+            <div className="mb-3">
+              <div className="mb-1 font-medium text-zinc-300">ของติดตัว</div>
+              <div className="text-zinc-400">
+                {gameState.worldState.inventory.join(' · ')}
+              </div>
+            </div>
+          )}
+          {gameState.worldState.activeThreads.length > 0 && (
+            <div className="mb-3">
+              <div className="mb-1.5 font-medium text-zinc-300">
+                สถานการณ์ปัจจุบัน
+              </div>
+              <ul className="flex flex-col gap-1 text-zinc-400">
+                {gameState.worldState.activeThreads.map((thread, idx) => (
+                  <li key={idx}>• {thread}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {gameState.cluesFound.length > 0 && (
             <div className="mb-3">
               <div className="mb-1.5 font-medium text-zinc-300">เบาะแสที่พบ</div>

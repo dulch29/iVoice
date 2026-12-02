@@ -2,7 +2,24 @@ import type {
   DirectorTurnResponse,
   GameState,
   StoryBlueprint,
+  WorldState,
 } from './types';
+
+export const INITIAL_CLUBROOM_WORLD_STATE: WorldState = {
+  location: 'clubroom',
+  locationLabel: 'ห้องชมรมชั้น 4',
+  tapeState: 'playing',
+  doorState: 'locked',
+  lightsOn: true,
+  mintStatus: 'ตื่นตระหนกอยู่ใกล้ประตู',
+  knightStatus: 'ยืนนิ่งอยู่ข้างโต๊ะเครื่องอัดเสียง',
+  inventory: ['มือถือ (แบต 18%)'],
+  activeThreads: [
+    'ประตูทางออกล็อกจากด้านในเอง',
+    'เครื่องอัดเสียงหมุนเองและมีเสียงพี่พราว',
+  ],
+  minutesLeft: 15,
+};
 
 export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
   id: 'clubroom-404',
@@ -12,6 +29,15 @@ export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
     '23:45 น. ฝนตกหนัก ตึกเรียนเก่าชั้น 4 ไฟดับเกือบทั้งชั้น มีเพียงเสียงฝนและเครื่องอัดเสียงเก่าบนโต๊ะ',
   premise:
     'คุณกับเพื่อนอีก 2 คน (มิ้นต์ และ ไนท์) แอบกลับมาเอาของในห้องชมรมชั้น 4 ตอนเกือบเที่ยงคืน แต่ประตูทางออกล็อกเอง และเครื่องอัดเสียงเก่าเปิดเล่นเสียงของ “พี่พราว” อดีตประธานชมรมที่หายสาบสูญเมื่อ 3 ปีก่อน',
+  truthSheet: `ความจริงที่ห้ามขัดแย้ง (Truth Sheet):
+1. เหตุการณ์เมื่อ 3 ปีก่อน: คืนหนึ่งเกิดไฟไหม้ในห้องเก็บของหลังห้องชมรมชั้น 4 "ไนท์" ตื่นตระหนกวิ่งหนีลงมาแล้วล็อกประตูหนีไฟจากด้านนอกโดยไม่รู้ว่า "พี่พราว" (อดีตประธานชมรม) ยังติดอยู่ข้างใน
+2. ความลับของไนท์: ไนท์รู้เรื่องเครื่องอัดเสียงและรหัสห้องเก็บเทป เพราะแอบขึ้นมาซ่อมเครื่องเมื่อเดือนก่อนด้วยความรู้สึกผิด แต่ไม่กล้าบอกความจริงทั้งหมด
+3. ความลับของมิ้นต์: มิ้นต์ดูกลัวที่สุดและคอยเร่งให้หนี แต่ความจริงที่น่าขนลุกคือเมื่อแสงไฟส่องผ่านตัวเธอ... เธอไม่มีเงาบนพื้น (หากผู้เล่นสังเกตหรือตรวจสอบเงา/ตัวตนของมิ้นต์ หรือเชื่อมิ้นต์จนถึงที่สุด ความจริงนี้จะเผยออกมา)
+4. วัตถุและสถานที่สำคัญ:
+   - ห้องชมรมชั้น 4 (clubroom): โต๊ะประธานชมรม (ลิ้นชักมีสมุดบันทึกชมรมหน้าสุดท้ายที่ถูกฉีก), เครื่องอัดเสียงเก่า (ใต้เครื่องมีป้ายชื่อชมรมเปื้อนเขม่าไฟของพี่พราวตกอยู่), หน้าต่างบานเกล็ดเก่าสูง 4 ชั้น (ข้างนอกฝนตกหนัก ตกลงไปอันตรายถึงชีวิต)
+   - ห้องเก็บของด้านใน (storage_room): มีรอยไหม้เก่าบนผนังและกลิ่นควันจางๆ
+   - โถงทางเดินชั้น 4 (hallway): หากพังประตูหรือสะเดาะกลอนออกไปได้ จะเจอทางเดินมืดสนิท บันไดหนีไฟถูกล็อกโซ่จากด้านนอก ตึกเงียบสงัด`,
+  initialWorldState: INITIAL_CLUBROOM_WORLD_STATE,
   cast: {
     narrator: {
       id: 'narrator',
@@ -99,6 +125,18 @@ export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
       conditionSummary:
         'เก็บเบาะแสครบและใช้วิธีคิดนอกกรอบ จนได้ยินเสียงของตัวเองในม้วนเทป',
     },
+    {
+      id: 'ending_reckless_fate',
+      title: 'พลัดตกชั้นสี่ (Early Bad Ending)',
+      conditionSummary:
+        'ตัดสินใจเสี่ยงอันตรายสุดโต่ง (เช่น ปีนหรือกระโดดออกนอกหน้าต่างชั้น 4 ท่ามกลางพายุฝน) จนจบลงก่อนเที่ยงคืน',
+    },
+    {
+      id: 'ending_escaped_unfinished',
+      title: 'หนีพ้นแต่ไม่จบ (Unresolved Ending)',
+      conditionSummary:
+        'พังประตูหรือหาทางหนีออกจากห้องชมรมได้สำเร็จโดยไม่คลี่คลายปมของพี่พราว แต่เสียงกระซิบยังคงตามติดกลับบ้าน',
+    },
   ],
   openingTurn: {
     clockTime: '23:45',
@@ -153,6 +191,7 @@ export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
       { id: 'listen_more', label: 'ปล่อยให้เทปเล่นต่อ แล้วจับตาดูท่าทีของไนท์' },
       { id: 'check_door', label: 'ชวนมิ้นต์ไปเช็กกลอนประตูกับหน้าต่าง' },
     ],
+    worldState: INITIAL_CLUBROOM_WORLD_STATE,
     ended: false,
     mode: 'demo',
   },
@@ -177,6 +216,11 @@ export function createInitialGameState(): GameState {
           '23:45 ประตูห้องชมรมชั้น 4 ล็อกเอง เครื่องอัดเสียงเล่นเสียงกระซิบของพี่พราว',
       },
     ],
+    worldState: {
+      ...INITIAL_CLUBROOM_WORLD_STATE,
+      inventory: [...INITIAL_CLUBROOM_WORLD_STATE.inventory],
+      activeThreads: [...INITIAL_CLUBROOM_WORLD_STATE.activeThreads],
+    },
     ended: false,
   };
 }

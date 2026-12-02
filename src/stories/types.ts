@@ -42,6 +42,19 @@ export interface HistoryEntry {
   summary: string;
 }
 
+export interface WorldState {
+  location: string;
+  locationLabel: string;
+  tapeState: 'playing' | 'stopped' | 'broken' | 'rewound' | 'thrown_away';
+  doorState: 'locked' | 'forced_open' | 'barricaded';
+  lightsOn: boolean;
+  mintStatus: string;
+  knightStatus: string;
+  inventory: string[];
+  activeThreads: string[];
+  minutesLeft: number;
+}
+
 export interface GameState {
   storyId: string;
   clockTime: string;
@@ -54,6 +67,7 @@ export interface GameState {
   };
   cluesFound: string[];
   history: HistoryEntry[];
+  worldState: WorldState;
   inkStateJson?: string;
   ended: boolean;
   endingId?: string;
@@ -72,6 +86,7 @@ export interface DirectorTurnResponse {
   newClues?: string[];
   segments: NarrationSegment[];
   choices: StoryChoice[];
+  worldState?: WorldState;
   inkStateJson?: string;
   ended: boolean;
   endingId?: string;
@@ -108,6 +123,8 @@ export interface StoryBlueprint {
   subtitle: string;
   setting: string;
   premise: string;
+  truthSheet: string;
+  initialWorldState: WorldState;
   cast: Record<SpeakerId, CastMember>;
   beats: StoryBeat[];
   endings: StoryEnding[];

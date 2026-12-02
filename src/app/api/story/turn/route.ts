@@ -1,8 +1,24 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateNextTurn } from '@/lib/ai/director';
-import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
+import {
+  CLUBROOM_404_BLUEPRINT,
+  INITIAL_CLUBROOM_WORLD_STATE,
+} from '@/stories/clubroom-404';
 import type { GameState } from '@/stories/types';
+
+const WorldStateSchema = z.object({
+  location: z.string(),
+  locationLabel: z.string(),
+  tapeState: z.enum(['playing', 'stopped', 'broken', 'rewound', 'thrown_away']),
+  doorState: z.enum(['locked', 'forced_open', 'barricaded']),
+  lightsOn: z.boolean(),
+  mintStatus: z.string(),
+  knightStatus: z.string(),
+  inventory: z.array(z.string()),
+  activeThreads: z.array(z.string()),
+  minutesLeft: z.number(),
+});
 
 const RequestSchema = z.object({
   storyId: z.string().default('clubroom-404'),
@@ -25,6 +41,7 @@ const RequestSchema = z.object({
         summary: z.string(),
       })
     ),
+    worldState: WorldStateSchema.optional(),
     inkStateJson: z.string().optional(),
     ended: z.boolean(),
     endingId: z.string().optional(),
@@ -46,9 +63,14 @@ export async function POST(request: Request) {
     }
 
     const { state, playerInput, choiceIndex } = parsed.data;
+    const normalizedState: GameState = {
+      ...state,
+      worldState: state.worldState ?? INITIAL_CLUBROOM_WORLD_STATE,
+    };
+
     const turn = await generateNextTurn(
       CLUBROOM_404_BLUEPRINT,
-      state as GameState,
+      normalizedState,
       playerInput,
       choiceIndex
     );

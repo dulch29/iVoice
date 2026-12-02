@@ -23,8 +23,8 @@ const WorldStateUpdateSchema = z.object({
   addInventory: z.array(z.string()).optional(),
   addClues: z.array(z.string()).optional(),
   addThreads: z.array(z.string()).optional(),
-  minutesSpent: z.number().int().min(1).max(4).default(2),
-  tensionDelta: z.number().int().min(-35).max(35).default(8),
+  minutesSpent: z.number().int().min(1).max(4).optional(),
+  tensionDelta: z.number().int().min(-35).max(35).optional(),
   trustDelta: z
     .object({
       mint: z.number().int().min(-30).max(30).optional(),
@@ -49,6 +49,10 @@ const GameMasterOutputSchema = z.object({
   endingTitle: z.string().optional(),
   endingSummary: z.string().optional(),
 });
+
+const GAME_MASTER_RESPONSE_JSON_SCHEMA = z.toJSONSchema(
+  GameMasterOutputSchema
+);
 
 function parseClockMinutes(clockTime: string): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(clockTime.trim());
@@ -91,9 +95,10 @@ function applyWorldStateUpdate(
   update: z.infer<typeof WorldStateUpdateSchema>,
   maxMinutes: number
 ): WorldState {
+  const spent = update.minutesSpent ?? 2;
   const nextMinutesLeft = Math.max(
     0,
-    Math.min(maxMinutes, current.minutesLeft - update.minutesSpent)
+    Math.min(maxMinutes, current.minutesLeft - spent)
   );
   return {
     location: update.location?.trim() || current.location,
@@ -166,7 +171,7 @@ function buildGenericDemoTurn(
     minutesLeft: nextMinutesLeft,
     activeThreads: [
       ...currentWorld.activeThreads.slice(-5),
-      `ผู้เล่นตัดสินใจ: ${playerInput.slice(0, 60)}`,
+      playerInput.slice(0, 60),
     ],
   };
 
@@ -177,6 +182,32 @@ function buildGenericDemoTurn(
     blueprint.beats[blueprint.beats.length - 1];
   const ended = nextMinutesLeft <= 0;
   const chosenEnding = ended ? blueprint.endings[0] : undefined;
+  const isCar = blueprint.ambience === 'car';
+
+  const beatNarration: Record<number, { text: string; spoken: string }> = {
+    1: {
+      text: `ความเงียบใน${currentWorld.locationLabel}หนักอึ้งขึ้นทันที เสียงรอบตัวเหมือนถูกดูดหายไปชั่วครู่...`,
+      spoken: `[pauses] ความเงียบใน${currentWorld.locationLabel}หนักอึ้งขึ้นทันที... [whispers] เสียงรอบตัวเหมือนถูกดูดหายไปชั่วครู่`,
+    },
+    2: {
+      text: beatInfo?.goal
+        ? `${beatInfo.goal}... กลิ่นอับชื้นกับความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม`
+        : `เงาบางอย่างขยับผ่านหางตาไปเร็วมาก ก่อนที่ทุกอย่างจะนิ่งสนิทอีกครั้ง`,
+      spoken: beatInfo?.goal
+        ? `[nervous] ${beatInfo.goal}... [pauses] ความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม`
+        : `[nervous] เงาบางอย่างขยับผ่านหางตาไปเร็วมาก... ก่อนที่ทุกอย่างจะนิ่งสนิทอีกครั้ง`,
+    },
+    3: {
+      text: `เสียงแทรกดังชัดขึ้นราวกับอยู่ชิดข้างหู คำพูดครึ่งๆ กลางๆ เมื่อครู่เริ่มต่อติดเป็นความจริงที่น่าขนลุก`,
+      spoken: `[whispers] เสียงแทรกดังชัดขึ้นราวกับอยู่ชิดข้างหู... [gasps] คำพูดเมื่อครู่เริ่มต่อติดเป็นความจริงที่น่าขนลุก`,
+    },
+    4: {
+      text: `เวลาเหลือน้อยลงทุกที ทุกอย่างใน${currentWorld.locationLabel}กำลังบีบให้คุณต้องตัดสินใจเดี๋ยวนี้`,
+      spoken: `[nervous] เวลาเหลือน้อยลงทุกที... ทุกอย่างกำลังบีบให้คุณต้องตัดสินใจเดี๋ยวนี้`,
+    },
+  };
+
+  const nar = beatNarration[currentBeat] ?? beatNarration[4];
 
   return {
     clockTime,
@@ -186,23 +217,23 @@ function buildGenericDemoTurn(
     segments: [
       {
         speaker: 'narrator',
-        mood: 'tense',
-        deliveryNote: 'เล่าช้าและกดดัน',
-        text: `คุณเลือกที่จะ "${playerInput}" ท่ามกลาง${currentWorld.locationLabel} บรรยากาศรอบตัวเงียบลงชั่วอึดใจ...`,
-        spokenText: `[pauses] คุณเลือกที่จะ "${playerInput}"... [nervous] ท่ามกลาง${currentWorld.locationLabel}... บรรยากาศรอบตัวเงียบลงชั่วอึดใจ`,
+        mood: currentBeat >= 3 ? 'panic' : 'tense',
+        deliveryNote: 'เล่าช้า กดดันเหมือนละครวิทยุ',
+        text: nar.text,
+        spokenText: nar.spoken,
         pauseMs: 500,
-        sfx: blueprint.ambience === 'car' ? 'radio_static' : 'whisper_sting',
+        sfx: isCar ? 'radio_static' : 'whisper_sting',
       },
       {
-        speaker: 'mint',
-        mood: 'tense',
-        deliveryNote: 'น้ำเสียงสั่นและเร่งให้ตัดสินใจ',
-        text: beatInfo
-          ? `ระวังหน่อย... ตอนนี้มันเริ่มเข้าช่วง "${beatInfo.title}" แล้วนะ`
-          : 'ฉันว่าเราต้องรีบตัดสินใจแล้วนะ ก่อนที่มันจะสายเกินไป',
-        spokenText: beatInfo
-          ? `[nervous] ระวังหน่อย... ตอนนี้มันเริ่มเข้าช่วง ${beatInfo.title} แล้วนะ`
-          : '[nervous] ฉันว่าเราต้องรีบตัดสินใจแล้วนะ... ก่อนที่มันจะสายเกินไป',
+        speaker: currentBeat >= 3 ? 'tape' : 'mint',
+        mood: currentBeat >= 3 ? 'whisper' : 'tense',
+        deliveryNote: 'เสียงสั่นและใกล้เข้ามา',
+        text: ended
+          ? chosenEnding?.conditionSummary || 'ทุกอย่างจบลงในความมืด...'
+          : `${blueprint.cast.mint.name}หันมามองคุณด้วยสายตาหวาดระแวง... "ได้ยินเสียงเมื่อกี้ใช่ไหม อย่าเพิ่งทำอะไรผลีผลามนะ"`,
+        spokenText: ended
+          ? `[whispers] ${chosenEnding?.conditionSummary || 'ทุกอย่างจบลงในความมืด'}`
+          : `[nervous] ได้ยินเสียงเมื่อกี้ใช่ไหม... อย่าเพิ่งทำอะไรผลีผลามนะ`,
         pauseMs: 450,
         sfx: 'none',
       },
@@ -211,8 +242,8 @@ function buildGenericDemoTurn(
       ? []
       : [
           { id: 'c1', label: `ตรวจสอบ${currentWorld.locationLabel}ให้ละเอียด` },
-          { id: 'c2', label: `ถามความจริงจาก ${blueprint.cast.mint.name}` },
-          { id: 'c3', label: `รับฟังเสียงจาก ${blueprint.cast.tape.name}` },
+          { id: 'c2', label: `ซักถาม ${blueprint.cast.mint.name} ตรงๆ` },
+          { id: 'c3', label: `ตั้งใจฟังเสียงจาก ${blueprint.cast.tape.name}` },
         ],
     worldState: nextWorld,
     ended,
@@ -338,6 +369,7 @@ ${recentHistory}
           config: {
             systemInstruction,
             responseMimeType: 'application/json',
+            responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
             temperature: 0.85,
           },
         });
@@ -382,7 +414,7 @@ ${recentHistory}
     return {
       clockTime,
       currentBeat,
-      tensionDelta: parsed.worldStateUpdate.tensionDelta,
+      tensionDelta: parsed.worldStateUpdate.tensionDelta ?? 8,
       trustDelta: parsed.worldStateUpdate.trustDelta,
       newClues: parsed.worldStateUpdate.addClues ?? [],
       segments: parsed.segments,

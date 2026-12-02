@@ -38,6 +38,8 @@ const GeneratedBlueprintSchema = z.object({
     .max(3),
 });
 
+const GENERATED_BLUEPRINT_JSON_SCHEMA = z.toJSONSchema(GeneratedBlueprintSchema);
+
 function buildGeneratorPrompt(userPrompt: string): string {
   return `คุณคือผู้สร้างบทละครวิทยุสยองขวัญภาษาไทย (Project iVoice)
 จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${userPrompt}"
@@ -231,6 +233,7 @@ export async function generateCustomEpisode(
           config: {
             systemInstruction: systemPrompt,
             responseMimeType: 'application/json',
+            responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA,
             temperature: 0.9,
           },
         });

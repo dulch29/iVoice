@@ -1,4 +1,9 @@
-import type { MoodType, SfxCue, SpeakerId } from '@/stories/types';
+import type {
+  AmbientProfile,
+  MoodType,
+  SfxCue,
+  SpeakerId,
+} from '@/stories/types';
 
 const SFX_URLS: Record<Exclude<SfxCue, 'none'>, string> = {
   door_lock: '/audio/sfx/door_lock.mp3',
@@ -9,6 +14,9 @@ const SFX_URLS: Record<Exclude<SfxCue, 'none'>, string> = {
   phone_buzz: '/audio/sfx/phone_buzz.mp3',
   heartbeat_spike: '/audio/sfx/heartbeat_spike.mp3',
   whisper_sting: '/audio/sfx/whisper_sting.mp3',
+  radio_static: '/audio/sfx/radio_static.mp3',
+  car_horn_distant: '/audio/sfx/car_horn_distant.mp3',
+  brakes_screech: '/audio/sfx/brakes_screech.mp3',
 };
 
 const SFX_GAIN_SCALE: Record<Exclude<SfxCue, 'none'>, number> = {
@@ -20,7 +28,15 @@ const SFX_GAIN_SCALE: Record<Exclude<SfxCue, 'none'>, number> = {
   phone_buzz: 0.65,
   heartbeat_spike: 0.75,
   whisper_sting: 0.58,
+  radio_static: 0.5,
+  car_horn_distant: 0.6,
+  brakes_screech: 0.62,
 };
+
+// Keeps Thai voice-over on top: ambience and SFX both sit lower while a voice line plays
+const SPEECH_AMBIENT_DUCK = 0.38;
+const SFX_LEVEL = 0.8;
+const SFX_LEVEL_DUCKED = 0.5;
 
 /**
  * Client-only Web Audio API soundscape, spatial voice playback, ducking,
@@ -38,6 +54,16 @@ export class HorrorAudioEngine {
   private sfxBuffers = new Map<string, AudioBuffer>();
   private activeSource: AudioBufferSourceNode | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+  private ambientProfile: AmbientProfile = 'room';
+  private rainBuffer: AudioBuffer | null = null;
+  private carRainBuffer: AudioBuffer | null = null;
+  private carRainRequested = false;
+  private ambienceReady = false;
+  private rainBed: {
+    gain: GainNode;
+    sources: AudioScheduledSourceNode[];
+  } | null = null;
 
   private muted = false;
   private tension = 25;
@@ -78,7 +104,7 @@ export class HorrorAudioEngine {
     this.voiceGain.connect(this.analyser);
 
     this.sfxGain = ctx.createGain();
-    this.sfxGain.gain.value = 0.8;
+    this.sfxGain.gain.value = SFX_LEVEL;
     this.sfxGain.connect(this.masterGain);
 
     this.ambientGain = ctx.createGain();
@@ -113,20 +139,9 @@ export class HorrorAudioEngine {
       this.loadAudioBuffer('/audio/ambient/drone_loop.mp3'),
     ]);
 
-    if (this.ctx && this.ambientGain) {
-      if (rainBuf) {
-        const rainSrc = this.ctx.createBufferSource();
-        rainSrc.buffer = rainBuf;
-        rainSrc.loop = true;
-        const rainLevel = this.ctx.createGain();
-        rainLevel.gain.value = 0.72;
-        rainSrc.connect(rainLevel);
-        rainLevel.connect(this.ambientGain);
-        rainSrc.start();
-      } else {
-        this.startProceduralRainFallback(this.ctx, this.ambientGain);
-      }
-    }
+    this.rainBuffer = rainBuf;
+    this.ambienceReady = true;
+    await this.startRainBed();
 
     if (this.ctx && this.droneGain) {
       if (droneBuf) {
@@ -151,10 +166,129 @@ export class HorrorAudioEngine {
     );
   }
 
+  public setAmbientProfile(profile: AmbientProfile): void {
+    if (this.ambientProfile === profile) return;
+    this.ambientProfile = profile;
+    if (this.ambienceReady) void this.startRainBed();
+  }
+
+  private loopBuffer(
+    ctx: AudioContext,
+    buffer: AudioBuffer,
+    destination: AudioNode
+  ): AudioScheduledSourceNode {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(destination);
+    src.start();
+    return src;
+  }
+
+  private async startRainBed(): Promise<void> {
+    const profile = this.ambientProfile;
+
+    if (profile === 'car' && !this.carRainRequested) {
+      this.carRainRequested = true;
+      this.carRainBuffer = await this.loadAudioBuffer(
+        '/audio/ambient/car_rain_loop.mp3'
+      );
+    }
+    if (profile !== this.ambientProfile) return;
+
+    const ctx = this.ctx;
+    const ambientGain = this.ambientGain;
+    if (!ctx || !ambientGain) return;
+
+    this.stopRainBed();
+
+    const bed = ctx.createGain();
+    bed.gain.value = 0;
+    bed.connect(ambientGain);
+    bed.gain.setTargetAtTime(profile === 'car' ? 0.7 : 0.72, ctx.currentTime, 0.4);
+
+    const sources: AudioScheduledSourceNode[] = [];
+    if (profile === 'car' && this.carRainBuffer) {
+      sources.push(this.loopBuffer(ctx, this.carRainBuffer, bed));
+    } else if (profile === 'car') {
+      // car_rain_loop.mp3 not generated yet: muffle the room rain and add a low engine rumble
+      const cabin = ctx.createBiquadFilter();
+      cabin.type = 'lowpass';
+      cabin.frequency.value = 800;
+      cabin.connect(bed);
+      sources.push(
+        this.rainBuffer
+          ? this.loopBuffer(ctx, this.rainBuffer, cabin)
+          : this.startProceduralRainFallback(ctx, cabin)
+      );
+      sources.push(this.startProceduralEngineRumble(ctx, bed));
+    } else {
+      sources.push(
+        this.rainBuffer
+          ? this.loopBuffer(ctx, this.rainBuffer, bed)
+          : this.startProceduralRainFallback(ctx, bed)
+      );
+    }
+
+    this.rainBed = { gain: bed, sources };
+  }
+
+  private stopRainBed(): void {
+    const bed = this.rainBed;
+    if (!bed || !this.ctx) return;
+    this.rainBed = null;
+
+    const now = this.ctx.currentTime;
+    bed.gain.gain.cancelScheduledValues(now);
+    bed.gain.gain.setTargetAtTime(0, now, 0.25);
+    setTimeout(() => {
+      for (const source of bed.sources) {
+        try {
+          source.stop();
+        } catch {
+          // already stopped
+        }
+      }
+      bed.gain.disconnect();
+    }, 1800);
+  }
+
+  private startProceduralEngineRumble(
+    ctx: AudioContext,
+    destination: AudioNode
+  ): AudioScheduledSourceNode {
+    const length = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.02 * white) / 1.02;
+      data[i] = last * 3.2;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.value = 120;
+
+    const level = ctx.createGain();
+    level.gain.value = 0.5;
+
+    src.connect(lowpass);
+    lowpass.connect(level);
+    level.connect(destination);
+    src.start();
+    return src;
+  }
+
   private startProceduralRainFallback(
     ctx: AudioContext,
     destination: AudioNode
-  ): void {
+  ): AudioScheduledSourceNode {
     const bufferSize = ctx.sampleRate * 3;
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -182,6 +316,7 @@ export class HorrorAudioEngine {
     noise.connect(rainFilter);
     rainFilter.connect(destination);
     noise.start();
+    return noise;
   }
 
   private startProceduralDroneFallback(
@@ -229,9 +364,15 @@ export class HorrorAudioEngine {
   public setSpeaking(isSpeaking: boolean): void {
     this.speaking = isSpeaking;
     if (!this.ctx || !this.ambientGain) return;
+    const now = this.ctx.currentTime;
     const baseLevel = 0.28 + (this.tension / 100) * 0.2;
-    const target = isSpeaking ? baseLevel * 0.42 : baseLevel;
-    this.ambientGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.18);
+    const target = isSpeaking ? baseLevel * SPEECH_AMBIENT_DUCK : baseLevel;
+    this.ambientGain.gain.setTargetAtTime(target, now, 0.18);
+    this.sfxGain?.gain.setTargetAtTime(
+      isSpeaking ? SFX_LEVEL_DUCKED : SFX_LEVEL,
+      now,
+      0.12
+    );
   }
 
   public setTension(tension: number): void {
@@ -239,10 +380,10 @@ export class HorrorAudioEngine {
     if (this.ctx && this.droneGain && this.ambientGain) {
       const now = this.ctx.currentTime;
       const ratio = this.tension / 100;
-      this.droneGain.gain.setTargetAtTime(0.1 + ratio * 0.48, now, 0.4);
+      this.droneGain.gain.setTargetAtTime(0.1 + ratio * 0.36, now, 0.4);
 
       const baseLevel = 0.28 + ratio * 0.2;
-      const target = this.speaking ? baseLevel * 0.42 : baseLevel;
+      const target = this.speaking ? baseLevel * SPEECH_AMBIENT_DUCK : baseLevel;
       this.ambientGain.gain.setTargetAtTime(target, now, 0.3);
     }
 
@@ -292,7 +433,69 @@ export class HorrorAudioEngine {
       gain.connect(this.sfxGain);
       osc.start(now);
       osc.stop(now + 0.08);
+    } else if (cue === 'radio_static') {
+      this.playProceduralRadioStatic();
     }
+  }
+
+  // Used until radio_static.mp3 has been generated, so the Highway opening isn't silent
+  private playProceduralRadioStatic(): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (!ctx || !sfxGain) return;
+
+    const now = ctx.currentTime;
+    const duration = 1.6;
+    const length = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const bandpass = ctx.createBiquadFilter();
+    bandpass.type = 'bandpass';
+    bandpass.Q.value = 0.9;
+    bandpass.frequency.setValueAtTime(900, now);
+    bandpass.frequency.exponentialRampToValueAtTime(2600, now + duration * 0.6);
+    bandpass.frequency.exponentialRampToValueAtTime(1200, now + duration);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(bandpass);
+    bandpass.connect(gain);
+    gain.connect(sfxGain);
+    src.start(now);
+  }
+
+  public playClueChime(): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (!ctx || !sfxGain || this.muted) return;
+
+    const now = ctx.currentTime;
+    [659.25, 987.77].forEach((frequency, index) => {
+      const start = now + index * 0.14;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = frequency;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.05, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.5);
+
+      osc.connect(gain);
+      gain.connect(sfxGain);
+      osc.start(start);
+      osc.stop(start + 0.55);
+    });
   }
 
   public async playAudioBase64(
@@ -499,6 +702,8 @@ export class HorrorAudioEngine {
       this.ctx.close().catch(() => {});
       this.ctx = null;
     }
+    this.rainBed = null;
+    this.ambienceReady = false;
     this.initialized = false;
   }
 }

@@ -6,10 +6,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
 } from 'react';
 import {
+  Check,
+  Copy,
   FastForward,
-  Headphones,
   Mic,
   MicOff,
   RotateCcw,
@@ -18,29 +20,35 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { EndingsProgress } from '@/components/EndingsProgress';
+import { StartScreen } from '@/components/StartScreen';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WaveformVisualizer } from '@/components/WaveformVisualizer';
 import { HorrorAudioEngine } from '@/lib/audio/soundscape';
+import { buildShareText, copyText } from '@/lib/share';
+import {
+  clearSavedRun,
+  saveRun,
+  unlockEnding,
+  type SavedRun,
+  type TranscriptItem,
+} from '@/lib/storage/progress';
 import {
   CLUBROOM_404_BLUEPRINT,
   createInitialGameState,
 } from '@/stories/clubroom-404';
+import { getStoryById } from '@/stories/registry';
+import { createGameState } from '@/stories/state';
 import type {
   DirectorTurnResponse,
   GameState,
   NarrationSegment,
   SpeakerId,
+  StoryBlueprint,
   StoryChoice,
   VoiceProviderType,
 } from '@/stories/types';
-
-interface TranscriptItem {
-  id: string;
-  speakerLabel: string;
-  text: string;
-  isPlayer?: boolean;
-}
 
 interface SpeechRecognitionEventLike {
   results: ArrayLike<ArrayLike<{ transcript: string }>>;
@@ -57,12 +65,12 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
 }
 
-const SPEAKER_NAMES: Record<SpeakerId, string> = {
-  narrator: 'ผู้บรรยาย',
-  mint: 'มิ้นต์',
-  knight: 'ไนท์',
-  tape: 'เสียงจากเทป · พี่พราว',
-};
+function formatSpeakerLabel(
+  blueprint: StoryBlueprint,
+  speaker: SpeakerId
+): string {
+  return blueprint.cast[speaker].name.replace(/\s*\((.+)\)$/, ' · $1');
+}
 
 export function GameStage() {
   const [started, setStarted] = useState(false);
@@ -82,6 +90,8 @@ export function GameStage() {
   const [isListening, setIsListening] = useState(false);
   const [voiceProvider, setVoiceProvider] =
     useState<VoiceProviderType>('browser');
+  const [clueFlash, setClueFlash] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
 
   const micSupported = useSyncExternalStore(
     () => () => {},
@@ -89,9 +99,13 @@ export function GameStage() {
     () => false
   );
 
+  const blueprint = getStoryById(gameState.storyId) ?? CLUBROOM_404_BLUEPRINT;
+
   const engineRef = useRef<HorrorAudioEngine | null>(null);
   const queueCancelledRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ttsCacheRef = useRef<
     Map<
       string,
@@ -104,6 +118,8 @@ export function GameStage() {
       queueCancelledRef.current = true;
       engineRef.current?.dispose();
       recognitionRef.current?.stop();
+      if (clueFlashTimerRef.current) clearTimeout(clueFlashTimerRef.current);
+      if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
     };
   }, []);
 
@@ -122,7 +138,7 @@ export function GameStage() {
   }, []);
 
   const playSegmentsQueue = useCallback(
-    async (segments: NarrationSegment[]) => {
+    async (segments: NarrationSegment[], storyBlueprint: StoryBlueprint) => {
       const engine = await ensureEngine();
       queueCancelledRef.current = false;
       setIsPlayingQueue(true);
@@ -180,7 +196,7 @@ export function GameStage() {
           ...prev,
           {
             id: `${Date.now()}-${Math.random()}`,
-            speakerLabel: SPEAKER_NAMES[seg.speaker],
+            speakerLabel: formatSpeakerLabel(storyBlueprint, seg.speaker),
             text: seg.text,
           },
         ]);
@@ -218,16 +234,52 @@ export function GameStage() {
     [ensureEngine]
   );
 
-  const handleStartGame = async () => {
-    const freshState = createInitialGameState();
+  const handleStartGame = async (storyBlueprint: StoryBlueprint) => {
+    const freshState = createGameState(storyBlueprint);
     setGameState(freshState);
-    setCurrentTurn(CLUBROOM_404_BLUEPRINT.openingTurn);
+    setCurrentTurn(storyBlueprint.openingTurn);
     setTranscript([]);
+    setActiveSegment(null);
+    setShowNotes(false);
     setStarted(true);
 
     const engine = await ensureEngine();
+    engine.setAmbientProfile(storyBlueprint.ambience ?? 'room');
     engine.setTension(freshState.tension);
-    await playSegmentsQueue(CLUBROOM_404_BLUEPRINT.openingTurn.segments);
+    await playSegmentsQueue(storyBlueprint.openingTurn.segments, storyBlueprint);
+  };
+
+  const handleCopyShare = async () => {
+    const copied = await copyText(
+      buildShareText(blueprint, gameState, window.location.origin)
+    );
+    if (!copied) return;
+    setShareCopied(true);
+    if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = setTimeout(() => setShareCopied(false), 2200);
+  };
+
+  const handleBackToMenu = () => {
+    queueCancelledRef.current = true;
+    engineRef.current?.stopSpeech();
+    setIsPlayingQueue(false);
+    setStarted(false);
+  };
+
+  const handleResumeGame = async (run: SavedRun) => {
+    setGameState(run.gameState);
+    setCurrentTurn(run.currentTurn);
+    setTranscript(run.transcript);
+    setActiveSegment(
+      run.currentTurn.segments[run.currentTurn.segments.length - 1] ?? null
+    );
+    setStarted(true);
+
+    const engine = await ensureEngine();
+    engine.setAmbientProfile(
+      getStoryById(run.gameState.storyId)?.ambience ?? 'room'
+    );
+    engine.setTension(run.gameState.tension);
   };
 
   const handleSkipAudio = () => {
@@ -241,7 +293,7 @@ export function GameStage() {
 
   const handleReplaySegment = async () => {
     if (!activeSegment || isPlayingQueue) return;
-    await playSegmentsQueue([activeSegment]);
+    await playSegmentsQueue([activeSegment], blueprint);
   };
 
   const handleToggleMute = () => {
@@ -330,17 +382,24 @@ export function GameStage() {
           endingSummary: turn.endingSummary,
         };
 
+        if (mergedClues.length > gameState.cluesFound.length) {
+          engineRef.current?.playClueChime();
+          setClueFlash(true);
+          if (clueFlashTimerRef.current) clearTimeout(clueFlashTimerRef.current);
+          clueFlashTimerRef.current = setTimeout(() => setClueFlash(false), 2600);
+        }
+
         setGameState(updatedState);
         setCurrentTurn(turn);
         engineRef.current?.setTension(nextTension);
         setIsLoadingTurn(false);
 
-        await playSegmentsQueue(turn.segments);
+        await playSegmentsQueue(turn.segments, blueprint);
       } catch {
         setIsLoadingTurn(false);
       }
     },
-    [gameState, isLoadingTurn, playSegmentsQueue]
+    [gameState, isLoadingTurn, playSegmentsQueue, blueprint]
   );
 
   const startListening = useCallback(() => {
@@ -438,42 +497,52 @@ export function GameStage() {
     };
   }, [started, gameState.ended, micSupported, startListening, stopListening]);
 
+  // Auto-save every settled turn; record the ending and drop the save when the run finishes
+  useEffect(() => {
+    if (!started) return;
+    if (gameState.ended) {
+      if (gameState.endingId) {
+        unlockEnding(gameState.storyId, gameState.endingId);
+      }
+      clearSavedRun(gameState.storyId);
+      return;
+    }
+    if (isLoadingTurn) return;
+    saveRun(gameState, currentTurn, transcript);
+  }, [started, gameState, currentTurn, transcript, isLoadingTurn]);
+
   if (!started) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-6 py-12">
-        <section className="flex flex-col gap-6">
-          <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-red-700" />
-            <span>23:45 · PROJECT IVOICE</span>
-          </div>
-
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground md:text-3xl">
-              {CLUBROOM_404_BLUEPRINT.title}
-            </h1>
-            <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-              {CLUBROOM_404_BLUEPRINT.premise}
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-4 border-t border-zinc-900 pt-6 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Headphones className="h-4 w-4 text-zinc-500" aria-hidden="true" />
-              <span>ใส่หูฟังและใช้เสียงพูดโต้ตอบได้</span>
-            </div>
-            <Button variant="default" size="lg" onClick={handleStartGame}>
-              เริ่มฟังเทป
-            </Button>
-          </div>
-        </section>
-      </main>
+      <StartScreen
+        initialStoryId={gameState.storyId}
+        onNewGame={handleStartGame}
+        onResume={handleResumeGame}
+      />
     );
   }
 
   const isTapeSpeaking = activeSegment?.speaker === 'tape';
+  const lightsOut = !gameState.worldState.lightsOn;
+  const darkness = 0.3 + (gameState.tension / 100) * 0.2;
+  const flickers = lightsOut && gameState.tension >= 50;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-between px-6 py-6">
+      {/* Lights-out dimmer: darker and twitchier as tension rises */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-10 bg-black transition-opacity duration-1000 ${
+          flickers ? 'ivoice-flicker' : ''
+        }`}
+        style={
+          {
+            opacity: lightsOut ? darkness : 0,
+            '--dark-base': darkness,
+            animationDuration: `${Math.max(2.4, 7 - gameState.tension / 20)}s`,
+          } as CSSProperties
+        }
+      />
+
       {/* Minimal Hairline Top Bar */}
       <header className="flex items-center justify-between border-b border-zinc-900 pb-3">
         <div className="flex items-center gap-3">
@@ -498,12 +567,25 @@ export function GameStage() {
             size="sm"
             onClick={() => setShowNotes((v) => !v)}
             aria-label="Toggle notes and transcript"
-            className="text-xs text-muted-foreground"
+            className={`text-xs transition-colors duration-300 ${
+              clueFlash ? 'text-red-400' : 'text-muted-foreground'
+            }`}
           >
             <ScrollText className="h-3.5 w-3.5" />
             {gameState.cluesFound.length > 0 && (
-              <span className="font-mono">{gameState.cluesFound.length}</span>
+              <span className={`font-mono ${clueFlash ? 'animate-pulse' : ''}`}>
+                {gameState.cluesFound.length}
+              </span>
             )}
+            {clueFlash && (
+              <span
+                aria-hidden="true"
+                className="h-1 w-1 animate-pulse rounded-full bg-red-500"
+              />
+            )}
+            <span className="sr-only" role="status">
+              {clueFlash ? 'พบเบาะแสใหม่' : ''}
+            </span>
           </Button>
 
           <Button
@@ -524,6 +606,12 @@ export function GameStage() {
       {/* Collapsible Notes / Clues & Transcript Drawer */}
       {showNotes && (
         <section className="my-4 border-b border-zinc-900 pb-4 text-xs">
+          <div className="mb-3 text-zinc-400">
+            <EndingsProgress
+              storyId={blueprint.id}
+              endingIds={blueprint.endings.map((ending) => ending.id)}
+            />
+          </div>
           {gameState.worldState.inventory.length > 0 && (
             <div className="mb-3">
               <div className="mb-1 font-medium text-zinc-300">ของติดตัว</div>
@@ -587,7 +675,7 @@ export function GameStage() {
             }
           >
             {activeSegment
-              ? SPEAKER_NAMES[activeSegment.speaker]
+              ? formatSpeakerLabel(blueprint, activeSegment.speaker)
               : 'กำลังรอฟัง...'}
           </span>
         </div>
@@ -643,20 +731,36 @@ export function GameStage() {
       <footer className="border-t border-zinc-900 pt-5">
         {gameState.ended ? (
           <div className="flex flex-col items-center gap-4 py-2 text-center">
-            <span className="font-mono text-xs text-red-400">00:00 น.</span>
+            <span className="font-mono text-xs text-red-400">
+              {gameState.clockTime} น.
+            </span>
             <h2 className="text-xl font-semibold tracking-tight text-foreground">
               {gameState.endingTitle}
             </h2>
             <p className="max-w-md text-sm leading-relaxed text-zinc-400">
               {gameState.endingSummary}
             </p>
-            <Button
-              variant="default"
-              className="mt-2"
-              onClick={handleStartGame}
-            >
-              เล่นใหม่อีกครั้ง
+            <Button variant="secondary" onClick={handleCopyShare}>
+              {shareCopied ? (
+                <>
+                  <Check className="h-4 w-4 text-red-400" />
+                  คัดลอกแล้ว
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" />
+                  คัดลอกผลลัพธ์ไปอวดเพื่อน
+                </>
+              )}
             </Button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button variant="default" onClick={() => handleStartGame(blueprint)}>
+                เล่นใหม่อีกครั้ง
+              </Button>
+              <Button variant="secondary" onClick={handleBackToMenu}>
+                เลือกตลับเทปอื่น
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="flex flex-col gap-5">

@@ -29,3 +29,43 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
 }
+
+@keyframes ivoice-flicker {
+  0%,
+  100% {
+    opacity: var(--dark-base);
+  }
+  8% {
+    opacity: calc(var(--dark-base) + 0.12);
+  }
+  10% {
+    opacity: var(--dark-base);
+  }
+  44% {
+    opacity: calc(var(--dark-base) + 0.2);
+  }
+  47% {
+    opacity: calc(var(--dark-base) - 0.08);
+  }
+  50% {
+    opacity: var(--dark-base);
+  }
+  83% {
+    opacity: calc(var(--dark-base) + 0.1);
+  }
+  85% {
+    opacity: var(--dark-base);
+  }
+}
+
+.ivoice-flicker {
+  animation-name: ivoice-flicker;
+  animation-timing-function: steps(1, end);
+  animation-iteration-count: infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ivoice-flicker {
+    animation: none;
+  }
+}

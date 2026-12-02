@@ -17,9 +17,14 @@ export type SfxCue =
   | 'power_out'
   | 'phone_buzz'
   | 'heartbeat_spike'
-  | 'whisper_sting';
+  | 'whisper_sting'
+  | 'radio_static'
+  | 'car_horn_distant'
+  | 'brakes_screech';
 
 export type VoiceProviderType = 'elevenlabs' | 'gemini' | 'browser';
+
+export type AmbientProfile = 'room' | 'car';
 
 export interface NarrationSegment {
   speaker: SpeakerId;
@@ -123,6 +128,8 @@ export interface StoryBlueprint {
   subtitle: string;
   setting: string;
   premise: string;
+  openingSummary?: string;
+  ambience?: AmbientProfile;
   truthSheet: string;
   initialWorldState: WorldState;
   cast: Record<SpeakerId, CastMember>;

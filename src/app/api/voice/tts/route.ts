@@ -5,7 +5,7 @@ import {
   SpeakerIdSchema,
 } from '@/lib/ai/story-schema';
 import { synthesizeSpeech } from '@/lib/ai/tts';
-import { getEnvLimit, guardApiRequest } from '@/lib/security/rate-limit';
+import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
 
 const TtsBodySchema = z.object({
   storyId: z.string().optional(),
@@ -26,8 +26,9 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
 
   try {
-    const body = await request.json();
-    const parsed = TtsBodySchema.safeParse(body);
+    const bodyResult = await readJsonBodyWithLimit(request, 8 * 1024);
+    if (!bodyResult.ok) return bodyResult.response;
+    const parsed = TtsBodySchema.safeParse(bodyResult.data);
 
     if (!parsed.success) {
       return NextResponse.json(

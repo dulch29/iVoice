@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateNextTurn } from '@/lib/ai/director';
 import { StoryBlueprintSchema, WorldStateSchema } from '@/lib/ai/story-schema';
-import { getEnvLimit, guardApiRequest } from '@/lib/security/rate-limit';
+import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
 import { getStoryById } from '@/stories/registry';
 import type { GameState } from '@/stories/types';
 
@@ -21,15 +21,17 @@ const RequestSchema = z.object({
       mint: z.number(),
       knight: z.number(),
     }),
-    cluesFound: z.array(z.string()),
-    history: z.array(
-      z.object({
-        role: z.enum(['user', 'director']),
-        summary: z.string(),
-      })
-    ),
+    cluesFound: z.array(z.string().max(200)).max(40),
+    history: z
+      .array(
+        z.object({
+          role: z.enum(['user', 'director']),
+          summary: z.string().max(1000),
+        })
+      )
+      .max(60),
     worldState: WorldStateSchema.optional(),
-    inkStateJson: z.string().optional(),
+    inkStateJson: z.string().max(16000).optional(),
     ended: z.boolean(),
     endingId: z.string().optional(),
     endingTitle: z.string().optional(),
@@ -45,8 +47,9 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
 
   try {
-    const body = await request.json();
-    const parsed = RequestSchema.safeParse(body);
+    const bodyResult = await readJsonBodyWithLimit(request, 48 * 1024);
+    if (!bodyResult.ok) return bodyResult.response;
+    const parsed = RequestSchema.safeParse(bodyResult.data);
 
     if (!parsed.success) {
       return NextResponse.json(

@@ -55,7 +55,10 @@ export default function RootLayout({
       lang="th"
       className={`dark ${notoSansThai.variable} ${inter.variable} ${ibmPlexMono.variable}`}
     >
-      <body className="min-h-screen bg-background text-foreground antialiased selection:bg-red-900/40 selection:text-zinc-100">
+      <body
+        suppressHydrationWarning
+        className="min-h-screen bg-background text-foreground antialiased selection:bg-red-900/40 selection:text-zinc-100"
+      >
         {children}
       </body>
     </html>

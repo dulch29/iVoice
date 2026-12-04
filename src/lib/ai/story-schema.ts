@@ -37,15 +37,15 @@ export const SegmentSchema = z.object({
 });
 
 export const WorldStateSchema = z.object({
-  location: z.string(),
-  locationLabel: z.string(),
+  location: z.string().max(120),
+  locationLabel: z.string().max(120),
   tapeState: z.enum(['playing', 'stopped', 'broken', 'rewound', 'thrown_away']),
   doorState: z.enum(['locked', 'forced_open', 'barricaded']),
   lightsOn: z.boolean(),
-  mintStatus: z.string(),
-  knightStatus: z.string(),
-  inventory: z.array(z.string()),
-  activeThreads: z.array(z.string()),
+  mintStatus: z.string().max(300),
+  knightStatus: z.string().max(300),
+  inventory: z.array(z.string().max(200)).max(20),
+  activeThreads: z.array(z.string().max(200)).max(20),
   minutesLeft: z.number(),
 });
 
@@ -100,14 +100,14 @@ export const DirectorTurnResponseSchema = z.object({
 });
 
 export const StoryBlueprintSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  subtitle: z.string().min(1),
-  setting: z.string().min(1),
-  premise: z.string().min(1),
-  openingSummary: z.string().optional(),
+  id: z.string().min(1).max(100),
+  title: z.string().min(1).max(200),
+  subtitle: z.string().min(1).max(200),
+  setting: z.string().min(1).max(1000),
+  premise: z.string().min(1).max(1000),
+  openingSummary: z.string().max(500).optional(),
   ambience: z.enum(['room', 'car']).optional(),
-  truthSheet: z.string().min(1),
+  truthSheet: z.string().min(1).max(4000),
   initialWorldState: WorldStateSchema,
   cast: z.object({
     narrator: CastMemberSchema,

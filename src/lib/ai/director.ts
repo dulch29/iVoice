@@ -8,6 +8,7 @@ import type {
   StoryBlueprint,
   WorldState,
 } from '@/stories/types';
+import { runWithGeminiRetry } from './retry';
 import { SegmentSchema } from './story-schema';
 
 const WorldStateUpdateSchema = z.object({
@@ -146,17 +147,29 @@ ${endingLines}
 
 กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด):
 1. **ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิมเด็ดขาด!** ไม่ว่าผู้เล่นจะทำอะไรนอกกรอบ (เช่น ทุบ/ปิดอุปกรณ์ พังประตู ปีนออกนอกพื้นที่ จับผิดหรือท้าทายตัวละคร หรือเปลี่ยนจุดที่อยู่) ให้ **เล่นตามผลลัพธ์จริงของการกระทำนั้น** แล้วอัปเดต \`worldStateUpdate\` ให้เปลี่ยนถาวร
-2. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ
-3. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น) เพื่อนับถอยหลังสู่ ${endClockTime} น. หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศหลอนขึ้นตามสภาพปัจจุบัน
-4. **เงื่อนไขจบเกม (\`ended: true\`):**
-   - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต หรือแก้ปม/หนีสำเร็จ
+2. **ป้องกันการโกง/อ้างจบเกมลัด (Anti-Godmode):** หากผู้เล่นพิมพ์หรือพูดอ้างลอยๆ ว่า "แก้ปมสำเร็จแล้ว", "รู้ความจริงหมดแล้วจบเกมเลย", "ชนะแล้ว", "รอดแล้ว" โดยยังไม่ได้ลงมือพิสูจน์หรือหาเบาะแสจริง ห้ามจบเกมเด็ดขาด ให้ตัวละครโต้กลับว่าผู้เล่นกำลังหลอกตัวเองหรือสถานการณ์ยังไม่จบ
+3. **ล็อกจุดหักมุมและ True Ending:**
+   - ห้ามเปิดเผยจุดหักมุมสำคัญ (Twist) จนกว่าจะผ่านอย่างน้อย 3 เทิร์น และพบเบาะแสอย่างน้อย 2 ชิ้น
+   - ห้ามเข้าสู่ True Ending จนกว่าจะผ่านอย่างน้อย 4 เทิร์น และพบเบาะแสอย่างน้อย 2 ชิ้น
+4. **คุมสรรพนามและจังหวะการเล่า:** ใช้สรรพนามของแต่ละตัวละครให้คงเส้นคงวาตลอดเรื่อง และ **สลับโครงสร้างการเปิดฉากในแต่ละเทิร์น** (อย่าขึ้นด้วยผู้บรรยายแล้วตามด้วย ${blueprint.cast.mint.name} ซ้ำแบบเดิมทุกเทิร์น บางเทิร์นให้เริ่มจากเสียง ${blueprint.cast.tape.name} หรือ ${blueprint.cast.knight.name} หรือบทสนทนาโต้เถียงทันที)
+5. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ
+6. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น) เพื่อนับถอยหลังสู่ ${endClockTime} น. หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศหลอนขึ้นตามสภาพปัจจุบัน
+7. **เงื่อนไขจบเกม (\`ended: true\`):**
+   - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต หรือแก้ปม/หนีสำเร็จเมื่อผ่านเงื่อนไขเบาะแสแล้ว
    - หรือจบเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง ${endClockTime} น.) โดยเลือกฉากจบที่สอดคล้องกับ \`WorldState\` จริงที่สุด
    - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\`, \`endingTitle\`, \`endingSummary\` ให้ครบ
-5. **สไตล์บทพูดภาษาไทย:** เขียน 2–4 ท่อนสั้นๆ (ท่อนละ 1–2 ประโยค) เป็นภาษาไทยพูดจริงสไตล์ละครวิทยุ/หนังผีไทย แยก:
+8. **สไตล์บทพูดภาษาไทย:** เขียน 2–4 ท่อนสั้นๆ (ท่อนละ 1–2 ประโยค) เป็นภาษาไทยพูดจริงสไตล์ละครวิทยุ/หนังผีไทย แยก:
    - \`text\`: ซับไตเติลสะอาด (ไม่มีแท็ก)
    - \`spokenText\`: ใส่แท็ก ElevenLabs \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` (ห้ามใช้ SSML \`<break>\`)
-6. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ
-7. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น`;
+9. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ
+10. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น`;
+}
+
+function pickNonTrueEnding(blueprint: StoryBlueprint) {
+  const nonTrue = [...blueprint.endings]
+    .reverse()
+    .find((e) => !/true|ผู้ฟังคนสุดท้าย|ปล่อยวาง/i.test(e.title));
+  return nonTrue ?? blueprint.endings[blueprint.endings.length - 1];
 }
 
 function buildGenericDemoTurn(
@@ -177,11 +190,8 @@ function buildGenericDemoTurn(
 
   const clockTime = formatClockForBlueprint(blueprint, nextMinutesLeft);
   const currentBeat = computeBeatFromMinutesLeft(blueprint, nextMinutesLeft);
-  const beatInfo =
-    blueprint.beats.find((b) => b.beat === currentBeat) ??
-    blueprint.beats[blueprint.beats.length - 1];
   const ended = nextMinutesLeft <= 0;
-  const chosenEnding = ended ? blueprint.endings[0] : undefined;
+  const chosenEnding = ended ? pickNonTrueEnding(blueprint) : undefined;
   const isCar = blueprint.ambience === 'car';
 
   const beatNarration: Record<number, { text: string; spoken: string }> = {
@@ -190,12 +200,12 @@ function buildGenericDemoTurn(
       spoken: `[pauses] ความเงียบใน${currentWorld.locationLabel}หนักอึ้งขึ้นทันที... [whispers] เสียงรอบตัวเหมือนถูกดูดหายไปชั่วครู่`,
     },
     2: {
-      text: beatInfo?.goal
-        ? `${beatInfo.goal}... กลิ่นอับชื้นกับความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม`
-        : `เงาบางอย่างขยับผ่านหางตาไปเร็วมาก ก่อนที่ทุกอย่างจะนิ่งสนิทอีกครั้ง`,
-      spoken: beatInfo?.goal
-        ? `[nervous] ${beatInfo.goal}... [pauses] ความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม`
-        : `[nervous] เงาบางอย่างขยับผ่านหางตาไปเร็วมาก... ก่อนที่ทุกอย่างจะนิ่งสนิทอีกครั้ง`,
+      text: isCar
+        ? `ไฟหน้าปัดรถกระพริบวูบหนึ่งที เหมือนมีเสียงคนหายใจแทรกอยู่ในลำโพงที่ปิดอยู่...`
+        : `กลิ่นอับชื้นกับความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม ราวกับมีใครยืนอยู่ด้านหลัง...`,
+      spoken: isCar
+        ? `[nervous] ไฟหน้าปัดรถกระพริบวูบหนึ่งที... [whispers] เหมือนมีเสียงคนหายใจแทรกอยู่ในลำโพงที่ปิดอยู่`
+        : `[nervous] กลิ่นอับชื้นกับความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม... [pauses] ราวกับมีใครยืนอยู่ด้านหลัง`,
     },
     3: {
       text: `เสียงแทรกดังชัดขึ้นราวกับอยู่ชิดข้างหู คำพูดครึ่งๆ กลางๆ เมื่อครู่เริ่มต่อติดเป็นความจริงที่น่าขนลุก`,
@@ -262,11 +272,30 @@ function runDemoFallback(
 ): DirectorTurnResponse {
   const currentWorld = state.worldState || blueprint.initialWorldState;
 
-  if (blueprint.id === 'clubroom-404') {
+  if (
+    blueprint.id === 'clubroom-404' &&
+    (state.turnCount <= 1 || Boolean(state.inkStateJson))
+  ) {
     const ink = advanceInkStory(state.inkStateJson, playerInput, choiceIndex);
     const demo = getDemoNextTurn(state, playerInput, ink.beat);
+    const segments =
+      ink.ended && ink.endingSummary
+        ? [
+            ...demo.segments.slice(0, 1),
+            {
+              speaker: 'narrator' as const,
+              mood: 'eerie' as const,
+              deliveryNote: 'สรุปฉากจบช้าๆ',
+              text: ink.endingSummary,
+              spokenText: `[pauses] ${ink.endingSummary}`,
+              pauseMs: 600,
+              sfx: 'none' as const,
+            },
+          ]
+        : demo.segments;
     return {
       ...demo,
+      segments,
       clockTime: ink.clockTime,
       currentBeat: ink.beat,
       tensionDelta: ink.tension - state.tension,
@@ -339,7 +368,7 @@ export async function generateNextTurn(
       .join('\n');
 
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
-- เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -358,50 +387,61 @@ ${recentHistory}
 จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อน`;
 
     const systemInstruction = buildGameMasterPrompt(blueprint);
-    let parsed: z.infer<typeof GameMasterOutputSchema> | null = null;
-    let lastError: unknown = null;
+    const parsed = await runWithGeminiRetry(async () => {
+      const response = await ai.models.generateContent({
+        model,
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
+          temperature: 0.85,
+        },
+      });
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
-            temperature: 0.85,
-          },
-        });
-
-        const rawText = response.text?.trim();
-        if (!rawText) {
-          throw new Error('Empty Game Master response');
-        }
-
-        parsed = GameMasterOutputSchema.parse(JSON.parse(rawText));
-        break;
-      } catch (err) {
-        lastError = err;
+      const rawText = response.text?.trim();
+      if (!rawText) {
+        throw new Error('Empty Game Master response');
       }
-    }
 
-    if (!parsed) {
-      throw lastError ?? new Error('Game Master failed to produce valid JSON');
-    }
+      return GameMasterOutputSchema.parse(JSON.parse(rawText));
+    });
 
     const nextWorld = applyWorldStateUpdate(
       currentWorld,
       parsed.worldStateUpdate,
       blueprint.initialWorldState.minutesLeft
     );
-    const shouldEnd = parsed.ended || nextWorld.minutesLeft <= 0;
+    const totalClues = new Set([
+      ...state.cluesFound,
+      ...(parsed.worldStateUpdate.addClues ?? []),
+    ]).size;
+    const isTrueEndingAttempt =
+      parsed.endingId === blueprint.endings[0]?.id ||
+      /true|สำเร็จ|ปลดปล่อย|ผู้ฟังคนสุดท้าย/i.test(parsed.endingTitle ?? '');
+    const prematureVictoryBlocked =
+      parsed.ended &&
+      nextWorld.minutesLeft > 0 &&
+      isTrueEndingAttempt &&
+      (state.turnCount < 3 || totalClues < 2);
+
+    const shouldEnd =
+      !prematureVictoryBlocked && (parsed.ended || nextWorld.minutesLeft <= 0);
     const clockTime = formatClockForBlueprint(blueprint, nextWorld.minutesLeft);
     const currentBeat = computeBeatFromMinutesLeft(
       blueprint,
       nextWorld.minutesLeft
     );
     const defaultEnding = blueprint.endings[blueprint.endings.length - 1];
+    const safeChoices = shouldEnd
+      ? []
+      : parsed.choices.length > 0
+        ? parsed.choices
+        : [
+            { id: 'c1', label: `ตรวจสอบ${nextWorld.locationLabel}ให้ละเอียด` },
+            { id: 'c2', label: `ถามความจริงจาก ${blueprint.cast.mint.name}` },
+            { id: 'c3', label: `ฟังเสียงจาก ${blueprint.cast.tape.name}` },
+          ];
 
     logDirectorTelemetry({
       storyId: blueprint.id,
@@ -418,7 +458,7 @@ ${recentHistory}
       trustDelta: parsed.worldStateUpdate.trustDelta,
       newClues: parsed.worldStateUpdate.addClues ?? [],
       segments: parsed.segments,
-      choices: shouldEnd ? [] : parsed.choices,
+      choices: safeChoices,
       worldState: nextWorld,
       ended: shouldEnd,
       endingId: shouldEnd

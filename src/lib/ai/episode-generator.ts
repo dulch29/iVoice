@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import type { StoryBlueprint } from '@/stories/types';
+import { runWithGeminiRetry } from './retry';
 import {
   CastMemberSchema,
   SegmentSchema,
@@ -222,33 +223,21 @@ export async function generateCustomEpisode(
     const ai = new GoogleGenAI({ apiKey });
     const systemPrompt = buildGeneratorPrompt(prompt);
 
-    let parsed: z.infer<typeof GeneratedBlueprintSchema> | null = null;
-    let lastError: unknown = null;
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: `สร้างตอนใหม่จากธีมนี้: "${prompt}"`,
-          config: {
-            systemInstruction: systemPrompt,
-            responseMimeType: 'application/json',
-            responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA,
-            temperature: 0.9,
-          },
-        });
-        const rawText = response.text?.trim();
-        if (!rawText) throw new Error('Empty episode generator response');
-        parsed = GeneratedBlueprintSchema.parse(JSON.parse(rawText));
-        break;
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    if (!parsed) {
-      throw lastError ?? new Error('Episode generator failed');
-    }
+    const parsed = await runWithGeminiRetry(async () => {
+      const response = await ai.models.generateContent({
+        model,
+        contents: `สร้างตอนใหม่จากธีมนี้: "${prompt}"`,
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: 'application/json',
+          responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA,
+          temperature: 0.9,
+        },
+      });
+      const rawText = response.text?.trim();
+      if (!rawText) throw new Error('Empty episode generator response');
+      return GeneratedBlueprintSchema.parse(JSON.parse(rawText));
+    });
 
     const firstClock = parsed.beats[0]?.clockTime || '01:00';
     const blueprint: StoryBlueprint = {

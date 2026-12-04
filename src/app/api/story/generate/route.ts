@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateCustomEpisode } from '@/lib/ai/episode-generator';
-import { getEnvLimit, guardApiRequest } from '@/lib/security/rate-limit';
+import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
 
 const GenerateRequestSchema = z.object({
   prompt: z.string().trim().min(2).max(300),
@@ -15,8 +15,9 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
 
   try {
-    const body = await request.json();
-    const parsed = GenerateRequestSchema.safeParse(body);
+    const bodyResult = await readJsonBodyWithLimit(request, 4 * 1024);
+    if (!bodyResult.ok) return bodyResult.response;
+    const parsed = GenerateRequestSchema.safeParse(bodyResult.data);
 
     if (!parsed.success) {
       return NextResponse.json(

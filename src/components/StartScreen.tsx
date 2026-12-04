@@ -6,7 +6,7 @@ import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StorySelector } from '@/components/StorySelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { getApiHeaders } from '@/lib/security/client-auth';
+import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import {
   saveCustomStory,
   useCustomStories,
@@ -134,6 +134,7 @@ export function StartScreen({
       });
 
       if (res.status === 401) {
+        clearStoredPasscode();
         setNeedsPasscode(true);
         setIsGenerating(false);
         return;

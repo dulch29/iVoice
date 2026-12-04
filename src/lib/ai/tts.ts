@@ -6,7 +6,9 @@ import type { MoodType, SpeakerId, VoiceProviderType } from '@/stories/types';
 import { pcm16ToWavBase64 } from './wav';
 
 const MAX_TTS_CACHE_ENTRIES = 60;
+const ELEVENLABS_COOLDOWN_MS = 5 * 60_000;
 const ttsCache = new Map<string, TtsResult>();
+let elevenLabsCooldownUntil = 0;
 
 export interface TtsRequest {
   storyId?: string;
@@ -124,6 +126,9 @@ async function synthesizeWithElevenLabs(
 ): Promise<{ result: TtsResult | null; reason?: string }> {
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
   if (!apiKey) return { result: null, reason: 'missing_elevenlabs_key' };
+  if (Date.now() < elevenLabsCooldownUntil) {
+    return { result: null, reason: 'elevenlabs_cooldown' };
+  }
 
   const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3';
   let voiceId = getElevenLabsVoiceId(req.speaker, gender);
@@ -177,6 +182,9 @@ async function synthesizeWithElevenLabs(
       }
 
       const errText = await res.text().catch(() => '');
+      if (res.status === 401 || res.status === 402) {
+        elevenLabsCooldownUntil = Date.now() + ELEVENLABS_COOLDOWN_MS;
+      }
       console.warn(
         `[iVoice TTS] ElevenLabs HTTP ${res.status}: ${errText.slice(0, 200)}`
       );
@@ -198,7 +206,10 @@ async function synthesizeWithGemini(
   if (!apiKey) return { result: null, reason: 'missing_gemini_key' };
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { apiVersion: 'v1beta' },
+    });
     const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
     const cleanText = req.text.replace(/\[[^\]]+\]/g, '').trim();
 

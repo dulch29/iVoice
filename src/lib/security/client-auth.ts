@@ -35,6 +35,6 @@ export function clearStoredPasscode(): void {
 export function getApiHeaders(): Record<string, string> {
   const code = getStoredPasscode();
   return code
-    ? { 'Content-Type': 'application/json', 'x-ivoice-code': code }
+    ? { 'Content-Type': 'application/json', 'x-ivoice-code': encodeURIComponent(code) }
     : { 'Content-Type': 'application/json' };
 }

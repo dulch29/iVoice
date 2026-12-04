@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WaveformVisualizer } from '@/components/WaveformVisualizer';
 import { HorrorAudioEngine } from '@/lib/audio/soundscape';
-import { getApiHeaders } from '@/lib/security/client-auth';
+import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
 import {
   clearSavedRun,
@@ -132,6 +132,11 @@ export function GameStage() {
   const gameEndedRef = useRef(gameState.ended);
   const activeSegmentRef = useRef(activeSegment);
   const blueprintRef = useRef(blueprint);
+  const isPlayingQueueRef = useRef(isPlayingQueue);
+  const isLoadingTurnRef = useRef(isLoadingTurn);
+  const speechReceivedRef = useRef(false);
+  const isAutoSessionRef = useRef(false);
+  const consecutiveSilentTimeoutsRef = useRef(0);
 
   useEffect(() => {
     drivingModeRef.current = drivingMode;
@@ -152,6 +157,14 @@ export function GameStage() {
   useEffect(() => {
     blueprintRef.current = blueprint;
   }, [blueprint]);
+
+  useEffect(() => {
+    isPlayingQueueRef.current = isPlayingQueue;
+  }, [isPlayingQueue]);
+
+  useEffect(() => {
+    isLoadingTurnRef.current = isLoadingTurn;
+  }, [isLoadingTurn]);
 
   const ttsCacheRef = useRef<
     Map<
@@ -237,15 +250,16 @@ export function GameStage() {
     return engineRef.current;
   }, []);
 
-  const startListeningRef = useRef<(opts?: { autoTimeoutMs?: number }) => void>(
-    () => {}
-  );
+  const startListeningRef = useRef<
+    (opts?: { autoTimeoutMs?: number; isAuto?: boolean }) => void
+  >(() => {});
 
   const playSegmentsQueue = useCallback(
     async (segments: NarrationSegment[], storyBlueprint: StoryBlueprint) => {
       const engine = await ensureEngine();
       queueCancelledRef.current = false;
       clearAutoListenTimers();
+      isPlayingQueueRef.current = true;
       setIsPlayingQueue(true);
 
       type PrefetchedAudio = {
@@ -282,6 +296,7 @@ export function GameStage() {
         })
           .then(async (res) => {
             if (res.status === 401) {
+              clearStoredPasscode();
               setNeedsPasscode(true);
               return { fallback: true, provider: 'browser' as const };
             }
@@ -348,6 +363,7 @@ export function GameStage() {
       }
 
       const completedNaturally = !queueCancelledRef.current;
+      isPlayingQueueRef.current = false;
       setIsPlayingQueue(false);
 
       if (
@@ -357,6 +373,7 @@ export function GameStage() {
         !gameEndedRef.current &&
         micSupported
       ) {
+        consecutiveSilentTimeoutsRef.current = 0;
         engine.playReadyChime();
         autoListenDelayRef.current = setTimeout(() => {
           if (
@@ -364,7 +381,7 @@ export function GameStage() {
             !drivingPausedRef.current &&
             !gameEndedRef.current
           ) {
-            startListeningRef.current({ autoTimeoutMs: 7000 });
+            startListeningRef.current({ autoTimeoutMs: 7000, isAuto: true });
           }
         }, 280);
       }
@@ -405,6 +422,8 @@ export function GameStage() {
     queueCancelledRef.current = true;
     clearAutoListenTimers();
     engineRef.current?.stopSpeech();
+    engineRef.current?.stopThinkingLoop();
+    isPlayingQueueRef.current = false;
     setIsPlayingQueue(false);
     setStarted(false);
   };
@@ -438,17 +457,21 @@ export function GameStage() {
     queueCancelledRef.current = true;
     clearAutoListenTimers();
     engineRef.current?.stopSpeech();
+    isPlayingQueueRef.current = false;
     setIsPlayingQueue(false);
     const lastSeg =
       currentTurn.segments[currentTurn.segments.length - 1] || null;
     setActiveSegment(lastSeg);
   };
 
-  const handleReplaySegment = useCallback(async () => {
-    const seg = activeSegmentRef.current;
-    if (!seg || isPlayingQueue) return;
-    await playSegmentsQueue([seg], blueprintRef.current);
-  }, [isPlayingQueue, playSegmentsQueue]);
+  const handleReplaySegment = useCallback(
+    async (force = false) => {
+      const seg = activeSegmentRef.current;
+      if (!seg || (!force && isPlayingQueueRef.current)) return;
+      await playSegmentsQueue([seg], blueprintRef.current);
+    },
+    [playSegmentsQueue]
+  );
 
   const handleToggleMute = () => {
     const next = !isMuted;
@@ -472,11 +495,15 @@ export function GameStage() {
 
       queueCancelledRef.current = true;
       clearAutoListenTimers();
+      consecutiveSilentTimeoutsRef.current = 0;
       engineRef.current?.stopSpeech();
       engineRef.current?.playSfx('tape_click');
+      engineRef.current?.startThinkingLoop();
+      isPlayingQueueRef.current = false;
       setIsPlayingQueue(false);
       setCustomInput('');
       setTurnError('');
+      isLoadingTurnRef.current = true;
       setIsLoadingTurn(true);
 
       try {
@@ -494,7 +521,10 @@ export function GameStage() {
         });
 
         if (res.status === 401) {
+          clearStoredPasscode();
+          engineRef.current?.stopThinkingLoop();
           setNeedsPasscode(true);
+          isLoadingTurnRef.current = false;
           setIsLoadingTurn(false);
           return;
         }
@@ -504,7 +534,9 @@ export function GameStage() {
         };
 
         if (!res.ok) {
+          engineRef.current?.stopThinkingLoop();
           setTurnError(payload.error || 'เกิดข้อผิดพลาดในการส่งคำสั่ง');
+          isLoadingTurnRef.current = false;
           setIsLoadingTurn(false);
           return;
         }
@@ -572,14 +604,18 @@ export function GameStage() {
             isPlayer: true,
           },
         ]);
+        engineRef.current?.stopThinkingLoop();
         setGameState(updatedState);
         setCurrentTurn(turn);
         engineRef.current?.setTension(nextTension);
+        isLoadingTurnRef.current = false;
         setIsLoadingTurn(false);
 
         await playSegmentsQueue(turn.segments, blueprint);
       } catch {
+        engineRef.current?.stopThinkingLoop();
         setTurnError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่');
+        isLoadingTurnRef.current = false;
         setIsLoadingTurn(false);
       }
     },
@@ -593,14 +629,17 @@ export function GameStage() {
   );
 
   const startListening = useCallback(
-    (opts?: { autoTimeoutMs?: number }) => {
-      if (!micSupported || isLoadingTurn || isListening) return;
+    (opts?: { autoTimeoutMs?: number; isAuto?: boolean }) => {
+      if (!micSupported || isLoadingTurnRef.current || isListening) return;
 
       // Immediately silence AI speech and duck ambient rain so mic stays clean
       queueCancelledRef.current = true;
       clearAutoListenTimers();
+      speechReceivedRef.current = false;
+      isAutoSessionRef.current = Boolean(opts?.isAuto);
       engineRef.current?.stopSpeech();
       engineRef.current?.setSpeaking(true);
+      isPlayingQueueRef.current = false;
       setIsPlayingQueue(false);
 
       const SpeechRec =
@@ -625,6 +664,8 @@ export function GameStage() {
 
       rec.onresult = (event) => {
         clearAutoListenTimers();
+        speechReceivedRef.current = true;
+        consecutiveSilentTimeoutsRef.current = 0;
         const spoken = event.results?.[0]?.[0]?.transcript?.trim();
         setIsListening(false);
         engineRef.current?.setSpeaking(false);
@@ -632,15 +673,15 @@ export function GameStage() {
         if (!spoken) return;
 
         if (drivingModeRef.current) {
-          if (/ฟังซ้ำ|พูดอีกที|ขอฟังอีกที/.test(spoken)) {
-            void handleReplaySegment();
+          if (/^(ฟังซ้ำ|ขอฟังซ้ำ|พูดอีกที|ขอฟังอีกที|ฟังใหม่อีกที)$/.test(spoken)) {
+            void handleReplaySegment(true);
             return;
           }
-          if (/หยุดก่อน|พักก่อน|หยุดฟัง/.test(spoken)) {
+          if (/^(หยุดก่อน|พักก่อน|หยุดฟัง|พักโหมดขับรถ)$/.test(spoken)) {
             setDrivingPaused(true);
             return;
           }
-          if (/ขอคำใบ้|ใบ้หน่อย|ช่วยหน่อย/.test(spoken)) {
+          if (/^(ขอคำใบ้|ใบ้หน่อย|ขอใบ้หน่อย)$/.test(spoken)) {
             void submitDecision(
               'ขอคำใบ้สั้นๆ จากสถานการณ์ตอนนี้ว่าฉันควรสังเกตหรือทำอะไรต่อ'
             );
@@ -661,6 +702,36 @@ export function GameStage() {
         clearAutoListenTimers();
         setIsListening(false);
         engineRef.current?.setSpeaking(false);
+
+        if (
+          isAutoSessionRef.current &&
+          !speechReceivedRef.current &&
+          drivingModeRef.current &&
+          !drivingPausedRef.current &&
+          !gameEndedRef.current &&
+          !isPlayingQueueRef.current &&
+          !isLoadingTurnRef.current
+        ) {
+          if (consecutiveSilentTimeoutsRef.current < 2) {
+            consecutiveSilentTimeoutsRef.current += 1;
+            autoListenDelayRef.current = setTimeout(() => {
+              if (
+                drivingModeRef.current &&
+                !drivingPausedRef.current &&
+                !gameEndedRef.current &&
+                !isPlayingQueueRef.current &&
+                !isLoadingTurnRef.current
+              ) {
+                engineRef.current?.playReadyChime();
+                autoListenDelayRef.current = setTimeout(() => {
+                  startListeningRef.current({ autoTimeoutMs: 7000, isAuto: true });
+                }, 280);
+              }
+            }, 2200);
+          } else {
+            setDrivingPaused(true);
+          }
+        }
       };
 
       recognitionRef.current = rec;
@@ -679,7 +750,6 @@ export function GameStage() {
     },
     [
       micSupported,
-      isLoadingTurn,
       isListening,
       submitDecision,
       handleReplaySegment,
@@ -702,7 +772,9 @@ export function GameStage() {
 
   const handleToggleMic = useCallback(() => {
     setDrivingPaused(false);
+    consecutiveSilentTimeoutsRef.current = 0;
     if (isListening) {
+      isAutoSessionRef.current = false;
       stopListening();
     } else {
       startListening();

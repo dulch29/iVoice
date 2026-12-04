@@ -54,6 +54,11 @@ export class HorrorAudioEngine {
   private sfxBuffers = new Map<string, AudioBuffer>();
   private activeSource: AudioBufferSourceNode | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private thinkingNodes: {
+    osc: OscillatorNode;
+    lfo: OscillatorNode;
+    gain: GainNode;
+  } | null = null;
 
   private ambientProfile: AmbientProfile = 'room';
   private rainBuffer: AudioBuffer | null = null;
@@ -522,6 +527,53 @@ export class HorrorAudioEngine {
     });
   }
 
+  public startThinkingLoop(): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (!ctx || !sfxGain || this.muted || this.thinkingNodes) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = 110;
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.4;
+
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 0.015;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.032, now + 0.4);
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(gain.gain);
+    osc.connect(gain);
+    gain.connect(sfxGain);
+
+    osc.start(now);
+    lfo.start(now);
+    this.thinkingNodes = { osc, lfo, gain };
+  }
+
+  public stopThinkingLoop(): void {
+    if (!this.thinkingNodes || !this.ctx) return;
+    const { osc, lfo, gain } = this.thinkingNodes;
+    this.thinkingNodes = null;
+    const now = this.ctx.currentTime;
+    try {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(Math.max(gain.gain.value, 0.0001), now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      osc.stop(now + 0.2);
+      lfo.stop(now + 0.2);
+    } catch {
+      // already stopped
+    }
+  }
+
   public async playAudioBase64(
     base64: string,
     isTapeEffect: boolean,
@@ -718,6 +770,7 @@ export class HorrorAudioEngine {
 
   public dispose(): void {
     this.stopSpeech();
+    this.stopThinkingLoop();
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

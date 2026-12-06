@@ -380,6 +380,13 @@ export class HorrorAudioEngine {
     );
   }
 
+  public stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
   public setTension(tension: number): void {
     this.tension = Math.max(0, Math.min(100, tension));
     if (this.ctx && this.droneGain && this.ambientGain) {
@@ -685,6 +692,18 @@ export class HorrorAudioEngine {
     return this.playAudioBase64(base64, isTapeEffect);
   }
 
+  // False only when the browser has loaded its voice list and none of them is Thai
+  public canSpeakThaiInBrowser(): boolean {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return false;
+    }
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length === 0) return true;
+    return voices.some((voice) =>
+      voice.lang.toLowerCase().replace('_', '-').startsWith('th')
+    );
+  }
+
   public playBrowserTtsFallback(
     text: string,
     speaker: SpeakerId,
@@ -693,9 +712,12 @@ export class HorrorAudioEngine {
     if (
       typeof window === 'undefined' ||
       !('speechSynthesis' in window) ||
-      this.muted
+      this.muted ||
+      !this.canSpeakThaiInBrowser()
     ) {
-      return new Promise((resolve) => setTimeout(resolve, 1400));
+      // Nothing can be spoken: hold the subtitle for roughly the time it takes to read
+      const readingMs = Math.max(1800, Math.round(text.length * 85));
+      return new Promise((resolve) => setTimeout(resolve, readingMs));
     }
 
     return new Promise((resolve) => {
@@ -771,10 +793,7 @@ export class HorrorAudioEngine {
   public dispose(): void {
     this.stopSpeech();
     this.stopThinkingLoop();
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    this.stopHeartbeat();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

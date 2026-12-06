@@ -9,6 +9,7 @@ import {
   type CSSProperties,
 } from 'react';
 import {
+  ArrowLeft,
   Car,
   Check,
   Copy,
@@ -74,11 +75,26 @@ interface WakeLockSentinelLike {
   release: () => Promise<void>;
 }
 
+const MAX_INPUT_LENGTH = 500;
+// Sound effect leads the voice line slightly, but only starts once the voice is ready
+const SFX_LEAD_MS = 400;
+
 function formatSpeakerLabel(
   blueprint: StoryBlueprint,
   speaker: SpeakerId
 ): string {
   return blueprint.cast[speaker].name.replace(/\s*\((.+)\)$/, ' · $1');
+}
+
+function makeTranscriptItem(
+  blueprint: StoryBlueprint,
+  seg: NarrationSegment
+): TranscriptItem {
+  return {
+    id: `${Date.now()}-${Math.random()}`,
+    speakerLabel: formatSpeakerLabel(blueprint, seg.speaker),
+    text: seg.text,
+  };
 }
 
 export function GameStage() {
@@ -108,6 +124,7 @@ export function GameStage() {
   const [drivingPaused, setDrivingPaused] = useState(false);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [turnError, setTurnError] = useState('');
+  const [noThaiVoice, setNoThaiVoice] = useState(false);
 
   const micSupported = useSyncExternalStore(
     () => () => {},
@@ -119,7 +136,16 @@ export function GameStage() {
     getStoryById(gameState.storyId) ?? activeBlueprint ?? CLUBROOM_404_BLUEPRINT;
 
   const engineRef = useRef<HorrorAudioEngine | null>(null);
-  const queueCancelledRef = useRef(false);
+  // Every playback queue takes a number; bumping it makes all older queues stop for good
+  const queueRunRef = useRef(0);
+  // Bumped when a game starts/resumes/exits so late turn responses can be ignored
+  const sessionRef = useRef(0);
+  // Lines of the running queue that are not in the transcript yet (skipped or interrupted)
+  const pendingTranscriptRef = useRef<{
+    blueprint: StoryBlueprint | null;
+    segments: NarrationSegment[];
+  }>({ blueprint: null, segments: [] });
+  const notesBoxRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -186,7 +212,7 @@ export function GameStage() {
 
   useEffect(() => {
     return () => {
-      queueCancelledRef.current = true;
+      queueRunRef.current += 1;
       clearAutoListenTimers();
       engineRef.current?.dispose();
       recognitionRef.current?.stop();
@@ -254,13 +280,43 @@ export function GameStage() {
     (opts?: { autoTimeoutMs?: number; isAuto?: boolean }) => void
   >(() => {});
 
+  const takePendingTranscript = useCallback((): TranscriptItem[] => {
+    const { blueprint: pendingBlueprint, segments } = pendingTranscriptRef.current;
+    pendingTranscriptRef.current = { blueprint: pendingBlueprint, segments: [] };
+    if (!pendingBlueprint) return [];
+    return segments.map((seg) => makeTranscriptItem(pendingBlueprint, seg));
+  }, []);
+
+  // Stops whatever is playing and keeps the lines that were never reached in the transcript
+  const interruptQueue = useCallback(() => {
+    const unheard = takePendingTranscript();
+    queueRunRef.current += 1;
+    if (unheard.length > 0) {
+      setTranscript((prev) => [...prev, ...unheard]);
+    }
+  }, [takePendingTranscript]);
+
   const playSegmentsQueue = useCallback(
-    async (segments: NarrationSegment[], storyBlueprint: StoryBlueprint) => {
+    async (
+      segments: NarrationSegment[],
+      storyBlueprint: StoryBlueprint,
+      options?: { record?: boolean }
+    ) => {
+      const runId = ++queueRunRef.current;
+      const isStale = () => queueRunRef.current !== runId;
+      const record = options?.record ?? true;
+
       const engine = await ensureEngine();
-      queueCancelledRef.current = false;
+      if (isStale()) return;
       clearAutoListenTimers();
       isPlayingQueueRef.current = true;
       setIsPlayingQueue(true);
+      if (record) {
+        pendingTranscriptRef.current = {
+          blueprint: storyBlueprint,
+          segments: [...segments],
+        };
+      }
 
       type PrefetchedAudio = {
         fallback?: boolean;
@@ -318,53 +374,63 @@ export function GameStage() {
         segments.length > 0 ? fetchSegmentTts(segments[0]) : null;
 
       for (let i = 0; i < segments.length; i++) {
-        if (queueCancelledRef.current) break;
+        if (isStale()) break;
         const seg = segments[i];
         const currentAudioPromise = nextAudioPromise;
         nextAudioPromise =
           i + 1 < segments.length ? fetchSegmentTts(segments[i + 1]) : null;
 
         setActiveSegment(seg);
-        setTranscript((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-${Math.random()}`,
-            speakerLabel: formatSpeakerLabel(storyBlueprint, seg.speaker),
-            text: seg.text,
-          },
-        ]);
-
-        if (seg.sfx && seg.sfx !== 'none') {
-          engine.playSfx(seg.sfx);
+        if (record) {
+          pendingTranscriptRef.current.segments.shift();
+          const item = makeTranscriptItem(storyBlueprint, seg);
+          setTranscript((prev) => [...prev, item]);
         }
 
         const data = currentAudioPromise
           ? await currentAudioPromise
           : { fallback: true, provider: 'browser' as const };
-        if (queueCancelledRef.current) break;
+        if (isStale()) break;
 
         if (data.provider) {
           setVoiceProvider(data.provider);
         }
 
+        // Play the cue only now that the voice is ready, so effects never run ahead of it
+        if (seg.sfx && seg.sfx !== 'none') {
+          engine.playSfx(seg.sfx);
+          await new Promise((r) => setTimeout(r, SFX_LEAD_MS));
+          if (isStale()) break;
+        }
+
+        let needsBrowserVoice = true;
         if (!data.fallback && data.audioBase64) {
-          await engine.playAudioBase64(
-            data.audioBase64,
-            seg.speaker === 'tape',
-            seg.speaker
-          );
-        } else {
+          try {
+            await engine.playAudioBase64(
+              data.audioBase64,
+              seg.speaker === 'tape',
+              seg.speaker
+            );
+            needsBrowserVoice = false;
+          } catch {
+            // Undecodable audio: fall through to the browser voice instead of hanging
+          }
+        }
+        if (needsBrowserVoice) {
           setVoiceProvider('browser');
+          setNoThaiVoice(!engine.canSpeakThaiInBrowser());
           await engine.playBrowserTtsFallback(seg.text, seg.speaker, seg.mood);
         }
 
-        if (queueCancelledRef.current) break;
+        if (isStale()) break;
         await new Promise((r) => setTimeout(r, seg.pauseMs));
       }
 
-      const completedNaturally = !queueCancelledRef.current;
-      isPlayingQueueRef.current = false;
-      setIsPlayingQueue(false);
+      const completedNaturally = !isStale();
+      if (completedNaturally) {
+        isPlayingQueueRef.current = false;
+        setIsPlayingQueue(false);
+      }
 
       if (
         completedNaturally &&
@@ -391,6 +457,9 @@ export function GameStage() {
 
   const handleStartGame = async (storyBlueprint: StoryBlueprint) => {
     const freshState = createGameState(storyBlueprint);
+    sessionRef.current += 1;
+    queueRunRef.current += 1;
+    pendingTranscriptRef.current = { blueprint: null, segments: [] };
     gameEndedRef.current = false;
     setActiveBlueprint(storyBlueprint);
     setGameState(freshState);
@@ -419,12 +488,28 @@ export function GameStage() {
   };
 
   const handleBackToMenu = () => {
-    queueCancelledRef.current = true;
+    sessionRef.current += 1;
+    const unheard = takePendingTranscript();
+    queueRunRef.current += 1;
     clearAutoListenTimers();
-    engineRef.current?.stopSpeech();
-    engineRef.current?.stopThinkingLoop();
+    if (isListening) recognitionRef.current?.stop();
+    const engine = engineRef.current;
+    engine?.stopSpeech();
+    engine?.stopThinkingLoop();
+    engine?.stopHeartbeat();
+    engine?.setTension(20);
     isPlayingQueueRef.current = false;
     setIsPlayingQueue(false);
+    isLoadingTurnRef.current = false;
+    setIsLoadingTurn(false);
+    setIsListening(false);
+
+    // Keep the unheard lines and make sure "เล่นต่อ" resumes exactly here
+    const nextTranscript = [...transcript, ...unheard];
+    setTranscript(nextTranscript);
+    if (!gameState.ended) {
+      saveRun(gameState, currentTurn, nextTranscript);
+    }
     setStarted(false);
   };
 
@@ -436,6 +521,9 @@ export function GameStage() {
       getStoryById(run.gameState.storyId) ??
       getCustomStoryById(run.gameState.storyId) ??
       selectedBlueprint;
+    sessionRef.current += 1;
+    queueRunRef.current += 1;
+    pendingTranscriptRef.current = { blueprint: null, segments: [] };
     gameEndedRef.current = run.gameState.ended;
     setActiveBlueprint(resolved);
     setGameState(run.gameState);
@@ -454,7 +542,7 @@ export function GameStage() {
   };
 
   const handleSkipAudio = () => {
-    queueCancelledRef.current = true;
+    interruptQueue();
     clearAutoListenTimers();
     engineRef.current?.stopSpeech();
     isPlayingQueueRef.current = false;
@@ -467,8 +555,9 @@ export function GameStage() {
   const handleReplaySegment = useCallback(
     async (force = false) => {
       const seg = activeSegmentRef.current;
-      if (!seg || (!force && isPlayingQueueRef.current)) return;
-      await playSegmentsQueue([seg], blueprintRef.current);
+      if (!seg || isLoadingTurnRef.current) return;
+      if (!force && isPlayingQueueRef.current) return;
+      await playSegmentsQueue([seg], blueprintRef.current, { record: false });
     },
     [playSegmentsQueue]
   );
@@ -493,7 +582,8 @@ export function GameStage() {
       const trimmed = decisionText.trim();
       if (!trimmed || isLoadingTurn || gameState.ended) return;
 
-      queueCancelledRef.current = true;
+      const session = sessionRef.current;
+      interruptQueue();
       clearAutoListenTimers();
       consecutiveSilentTimeoutsRef.current = 0;
       engineRef.current?.stopSpeech();
@@ -501,7 +591,6 @@ export function GameStage() {
       engineRef.current?.startThinkingLoop();
       isPlayingQueueRef.current = false;
       setIsPlayingQueue(false);
-      setCustomInput('');
       setTurnError('');
       isLoadingTurnRef.current = true;
       setIsLoadingTurn(true);
@@ -520,6 +609,9 @@ export function GameStage() {
           }),
         });
 
+        // The player left the game (or restarted) while this turn was loading
+        if (session !== sessionRef.current) return;
+
         if (res.status === 401) {
           clearStoredPasscode();
           engineRef.current?.stopThinkingLoop();
@@ -532,15 +624,21 @@ export function GameStage() {
         const payload = (await res.json()) as DirectorTurnResponse & {
           error?: string;
         };
+        if (session !== sessionRef.current) return;
 
         if (!res.ok) {
           engineRef.current?.stopThinkingLoop();
-          setTurnError(payload.error || 'เกิดข้อผิดพลาดในการส่งคำสั่ง');
+          setTurnError(
+            res.status === 400 || res.status === 413
+              ? `ข้อความยาวเกินไป ลองย่อให้สั้นลง (ไม่เกิน ${MAX_INPUT_LENGTH} ตัวอักษร)`
+              : payload.error || 'เกิดข้อผิดพลาดในการส่งคำสั่ง'
+          );
           isLoadingTurnRef.current = false;
           setIsLoadingTurn(false);
           return;
         }
 
+        setCustomInput('');
         const turn = payload;
         const nextTension = Math.max(
           0,
@@ -613,6 +711,7 @@ export function GameStage() {
 
         await playSegmentsQueue(turn.segments, blueprint);
       } catch {
+        if (session !== sessionRef.current) return;
         engineRef.current?.stopThinkingLoop();
         setTurnError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่');
         isLoadingTurnRef.current = false;
@@ -623,6 +722,7 @@ export function GameStage() {
       gameState,
       isLoadingTurn,
       playSegmentsQueue,
+      interruptQueue,
       blueprint,
       clearAutoListenTimers,
     ]
@@ -633,7 +733,7 @@ export function GameStage() {
       if (!micSupported || isLoadingTurnRef.current || isListening) return;
 
       // Immediately silence AI speech and duck ambient rain so mic stays clean
-      queueCancelledRef.current = true;
+      interruptQueue();
       clearAutoListenTimers();
       speechReceivedRef.current = false;
       isAutoSessionRef.current = Boolean(opts?.isAuto);
@@ -753,6 +853,7 @@ export function GameStage() {
       isListening,
       submitDecision,
       handleReplaySegment,
+      interruptQueue,
       clearAutoListenTimers,
     ]
   );
@@ -824,11 +925,18 @@ export function GameStage() {
         unlockEnding(gameState.storyId, gameState.endingId);
       }
       clearSavedRun(gameState.storyId);
+      engineRef.current?.stopHeartbeat();
       return;
     }
     if (isLoadingTurn) return;
     saveRun(gameState, currentTurn, transcript);
   }, [started, gameState, currentTurn, transcript, isLoadingTurn]);
+
+  // Keep the newest line of the notes drawer in view
+  useEffect(() => {
+    const box = notesBoxRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [showNotes, transcript.length]);
 
   if (!started) {
     return (
@@ -891,6 +999,17 @@ export function GameStage() {
         </div>
 
         <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleBackToMenu}
+            aria-label="Back to tape menu"
+            className="text-xs text-muted-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">เมนู</span>
+          </Button>
+
           {micSupported && (
             <Button
               variant="ghost"
@@ -987,7 +1106,7 @@ export function GameStage() {
               </ul>
             </div>
           )}
-          <div className="max-h-36 overflow-y-auto">
+          <div ref={notesBoxRef} className="max-h-36 overflow-y-auto">
             <div className="mb-1.5 font-medium text-zinc-300">บันทึกเสียง</div>
             <div className="flex flex-col gap-1.5">
               {transcript.map((item) => (
@@ -1082,7 +1201,8 @@ export function GameStage() {
               ข้ามเสียง
             </Button>
           ) : (
-            activeSegment && (
+            activeSegment &&
+            !isLoadingTurn && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -1177,6 +1297,7 @@ export function GameStage() {
                 <Input
                   value={customInput}
                   onChange={(e) => setCustomInput(e.target.value)}
+                  maxLength={MAX_INPUT_LENGTH}
                   placeholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำ..."
                   disabled={isLoadingTurn}
                   aria-label="Custom decision input"
@@ -1192,6 +1313,11 @@ export function GameStage() {
                   <Send className="h-4 w-4" />
                 </Button>
               </form>
+              {customInput.length >= MAX_INPUT_LENGTH - 100 && (
+                <p className="text-right font-mono text-xs text-zinc-600">
+                  {customInput.length}/{MAX_INPUT_LENGTH}
+                </p>
+              )}
             </div>
 
             {/* Quiet Secondary Choices */}
@@ -1216,9 +1342,14 @@ export function GameStage() {
               </div>
             )}
 
-            {voiceProvider === 'browser' && (
+            {voiceProvider === 'browser' && noThaiVoice && (
+              <p className="text-center text-xs text-zinc-500">
+                เครื่องนี้ไม่มีเสียงภาษาไทย จึงแสดงเป็นข้อความอย่างเดียว · ลองเปิดด้วย Microsoft Edge หรือเพิ่มเสียงไทยใน Windows (Settings → Time &amp; language → Speech)
+              </p>
+            )}
+            {process.env.NODE_ENV !== 'production' && voiceProvider === 'browser' && (
               <p className="text-center text-xs text-zinc-600">
-                กำลังใช้เสียง Browser — ใส่ <code className="text-zinc-400">ELEVENLABS_API_KEY</code> ใน <code className="text-zinc-400">.env.local</code> เพื่อเปิดเสียงพากย์ AI
+                [dev] กำลังใช้เสียง Browser — ใส่ <code className="text-zinc-400">ELEVENLABS_API_KEY</code> ใน <code className="text-zinc-400">.env.local</code> เพื่อเปิดเสียงพากย์ AI
               </p>
             )}
           </div>

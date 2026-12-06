@@ -2,7 +2,7 @@ import type { StoryBlueprint, WorldState } from './types';
 
 export const INITIAL_HIGHWAY_WORLD_STATE: WorldState = {
   location: 'car_cabin',
-  locationLabel: 'ในรถ · ทางด่วนกม.38',
+  locationLabel: 'รถของคุณ · ทางด่วนกม.38',
   tapeState: 'playing',
   doorState: 'locked',
   lightsOn: true,

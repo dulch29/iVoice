@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Headphones, Mic, MicOff, Plus } from 'lucide-react';
+import { Headphones, Mic, MicOff, Plus, Users } from 'lucide-react';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StorySelector } from '@/components/StorySelector';
 import { Button } from '@/components/ui/button';
@@ -38,10 +38,12 @@ export function StartScreen({
   initialStoryId,
   onNewGame,
   onResume,
+  onMultiplayer,
 }: {
   initialStoryId: string;
   onNewGame: (blueprint: StoryBlueprint) => void;
   onResume: (run: SavedRun, blueprint: StoryBlueprint) => void;
+  onMultiplayer: () => void;
 }) {
   const customStories = useCustomStories();
   const [selectedId, setSelectedId] = useState(initialStoryId);
@@ -286,6 +288,17 @@ export function StartScreen({
               เริ่มฟังเทป
             </Button>
           )}
+
+          <Button
+            type="button"
+            variant="secondary"
+            size="default"
+            onClick={onMultiplayer}
+            className="w-full"
+          >
+            <Users className="h-4 w-4 text-zinc-400" />
+            เล่นกับเพื่อน (2–4 คน)
+          </Button>
         </div>
       </section>
     </main>

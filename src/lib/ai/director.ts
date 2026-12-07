@@ -120,7 +120,10 @@ function applyWorldStateUpdate(
   };
 }
 
-function buildGameMasterPrompt(blueprint: StoryBlueprint): string {
+function buildGameMasterPrompt(
+  blueprint: StoryBlueprint,
+  playerNames?: string[]
+): string {
   const castLines = Object.values(blueprint.cast)
     .map((c) => `- ${c.id} (${c.name}): ${c.voiceDescription}`)
     .join('\n');
@@ -132,6 +135,11 @@ function buildGameMasterPrompt(blueprint: StoryBlueprint): string {
   const endClockTime =
     blueprint.beats[blueprint.beats.length - 1]?.clockTime ??
     formatClockForBlueprint(blueprint, 0);
+
+  const isCoop = Boolean(playerNames && playerNames.length > 1);
+  const coopBlock = isCoop
+    ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)`
+    : '';
 
   return `คุณคือ **AI Game Master + นักเขียนบทละครวิทยุสยองขวัญภาษาไทย** ของเกม "${blueprint.title}"
 
@@ -166,7 +174,7 @@ ${endingLines}
    - \`text\`: ซับไตเติลสะอาด (ไม่มีแท็ก)
    - \`spokenText\`: ใส่แท็ก ElevenLabs \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` (ห้ามใช้ SSML \`<break>\`)
 10. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ
-11. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น`;
+11. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น${coopBlock}`;
 }
 
 function pickNonTrueEnding(blueprint: StoryBlueprint) {
@@ -340,7 +348,8 @@ export async function generateNextTurn(
   blueprint: StoryBlueprint,
   state: GameState,
   playerInput: string,
-  choiceIndex?: number
+  choiceIndex?: number,
+  playerNames?: string[]
 ): Promise<DirectorTurnResponse> {
   const startedAt = Date.now();
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -371,6 +380,11 @@ export async function generateNextTurn(
       .map((h) => `${h.role === 'user' ? 'ผู้เล่น' : 'เหตุการณ์'}: ${h.summary}`)
       .join('\n');
 
+    const isCoop = Boolean(playerNames && playerNames.length > 1);
+    const coopStatusLine = isCoop
+      ? `\n- ผู้เล่นในเหตุการณ์ (${playerNames!.length} คน): ${playerNames!.join(', ')}`
+      : '';
+
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
@@ -380,17 +394,17 @@ export async function generateNextTurn(
 - ของที่มี: ${currentWorld.inventory.join(', ') || 'ไม่มี'}
 - เบาะแสที่พบแล้ว: ${state.cluesFound.join(' | ') || 'ยังไม่มี'}
 - ผลพวงที่เกิดขึ้นแล้ว: ${currentWorld.activeThreads.join(' | ') || 'ไม่มี'}
-- ความตึงเครียด: ${state.tension}/100
+- ความตึงเครียด: ${state.tension}/100${coopStatusLine}
 
 เหตุการณ์ล่าสุด:
 ${recentHistory}
 
-สิ่งที่ผู้เล่นเพิ่งพูด/ทำในเทิร์นนี้:
+${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ่งพูด/ทำในเทิร์นนี้:' : 'สิ่งที่ผู้เล่นเพิ่งพูด/ทำในเทิร์นนี้:'}
 "${playerInput}"
 
 จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อน`;
 
-    const systemInstruction = buildGameMasterPrompt(blueprint);
+    const systemInstruction = buildGameMasterPrompt(blueprint, playerNames);
     const parsed = await runWithGeminiRetry(async () => {
       const response = await ai.models.generateContent({
         model,

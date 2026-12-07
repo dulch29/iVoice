@@ -23,12 +23,15 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { EndingsProgress } from '@/components/EndingsProgress';
+import { MultiplayerLobby } from '@/components/MultiplayerLobby';
+import { MultiplayerStage } from '@/components/MultiplayerStage';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StartScreen } from '@/components/StartScreen';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WaveformVisualizer } from '@/components/WaveformVisualizer';
 import { HorrorAudioEngine } from '@/lib/audio/soundscape';
+import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
 import {
@@ -99,6 +102,12 @@ function makeTranscriptItem(
 
 export function GameStage() {
   const [started, setStarted] = useState(false);
+  const [mpMode, setMpMode] = useState<'none' | 'lobby' | 'stage'>('none');
+  const [mpInitialCode, setMpInitialCode] = useState('');
+  const [mpSession, setMpSession] = useState<{
+    room: RoomPublicView;
+    playerId: string;
+  } | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<StoryBlueprint>(
     CLUBROOM_404_BLUEPRINT
   );
@@ -985,18 +994,84 @@ export function GameStage() {
     saveRun(gameState, currentTurn, transcript);
   }, [started, gameState, currentTurn, transcript, isLoadingTurn]);
 
+  // Auto-open Co-op lobby when visiting an invite link (?room=XXXX)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = params
+      .get('room')
+      ?.trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 4);
+    if (inviteCode && inviteCode.length === 4) {
+      const t = setTimeout(() => {
+        setMpInitialCode(inviteCode);
+        setMpMode('lobby');
+      }, 0);
+      return () => clearTimeout(t);
+    }
+  }, []);
+
   // Keep the newest line of the notes drawer in view
   useEffect(() => {
     const box = notesBoxRef.current;
     if (box) box.scrollTop = box.scrollHeight;
   }, [showNotes, transcript.length]);
 
+  const handleUnlockMultiplayerAudio = useCallback(async () => {
+    await ensureEngine();
+  }, [ensureEngine]);
+
+  const handleEnterMultiplayerStage = useCallback(
+    (room: RoomPublicView, playerId: string) => {
+      setMpSession({ room, playerId });
+      setMpMode('stage');
+    },
+    []
+  );
+
+  const handleExitMultiplayer = useCallback(() => {
+    setMpSession(null);
+    setMpInitialCode('');
+    setMpMode('none');
+    if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('room');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
+
   if (!started) {
+    if (mpMode === 'stage' && mpSession) {
+      return (
+        <MultiplayerStage
+          initialRoom={mpSession.room}
+          playerId={mpSession.playerId}
+          ensureEngine={ensureEngine}
+          engineRef={engineRef}
+          onExit={handleExitMultiplayer}
+        />
+      );
+    }
+
+    if (mpMode === 'lobby') {
+      return (
+        <MultiplayerLobby
+          initialStoryId={gameState.storyId}
+          initialJoinCode={mpInitialCode}
+          onBack={handleExitMultiplayer}
+          onUnlockAudio={handleUnlockMultiplayerAudio}
+          onEnterStage={handleEnterMultiplayerStage}
+        />
+      );
+    }
+
     return (
       <StartScreen
         initialStoryId={gameState.storyId}
         onNewGame={handleStartGame}
         onResume={handleResumeGame}
+        onMultiplayer={() => setMpMode('lobby')}
       />
     );
   }

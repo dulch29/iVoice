@@ -85,6 +85,10 @@ flowchart TD
 - [x] **Task 8 [You + Friend · S]:** `/api/health`, Telemetry Logs, Spoiler-Free Share Card, Mobile QA & OG Tags
 - [x] **Checkpoint 3:** Production launch checklist complete
 
+### Phase 3B: Co-op Multiplayer Rooms (2–4 Players)
+> Detailed plan: [plan-phase3-multiplayer.md](./plan-phase3-multiplayer.md)
+- [ ] **Task M1–M5:** 4-Char Room Code Lobby, Simultaneous Co-op Actions, Multi-Player AI Weaving & Synced Audio Stage
+
 ---
 
 ## Risks and Mitigations

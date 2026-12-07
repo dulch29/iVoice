@@ -1,7 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   BlobNotFoundError,
-  BlobPreconditionFailedError,
   del as blobDel,
   get as blobGet,
   put as blobPut,
@@ -32,7 +31,7 @@ const MAX_CONCURRENT_ROOMS = 200;
 const DEFAULT_ROOM_TTL_MINUTES = 10;
 const REDIS_KEY_PREFIX = 'ivoice:room:';
 const BLOB_KEY_PREFIX = 'ivoice-rooms/';
-const MAX_CAS_RETRIES = 6;
+const RESOLVING_STALE_MS = 45_000;
 
 function getRoomTtlMs(): number {
   const raw = process.env.IVOICE_ROOM_TTL_MINUTES?.trim();
@@ -139,12 +138,15 @@ function pruneExpiredMemoryRooms(now: number): void {
   }
 }
 
-interface LoadedRoom {
-  room: MultiplayerRoom;
-  etag?: string;
+function normalizeLoadedRoom(room: MultiplayerRoom, now: number): MultiplayerRoom {
+  // Auto-recover if a previous serverless invocation timed out mid-resolve
+  if (room.status === 'resolving' && now - room.updatedAt > RESOLVING_STALE_MS) {
+    room.status = 'playing';
+  }
+  return room;
 }
 
-async function loadRoomWithEtag(code: string): Promise<LoadedRoom | null> {
+async function loadRoom(code: string): Promise<MultiplayerRoom | null> {
   const ttlMs = getRoomTtlMs();
   const now = Date.now();
 
@@ -162,7 +164,7 @@ async function loadRoomWithEtag(code: string): Promise<LoadedRoom | null> {
         void deleteRoom(code).catch(() => {});
         return null;
       }
-      return { room };
+      return normalizeLoadedRoom(room, now);
     } catch {
       return null;
     }
@@ -184,7 +186,7 @@ async function loadRoomWithEtag(code: string): Promise<LoadedRoom | null> {
         void deleteRoom(code).catch(() => {});
         return null;
       }
-      return { room, etag: result.blob.etag };
+      return normalizeLoadedRoom(room, now);
     } catch (error) {
       if (error instanceof BlobNotFoundError) {
         return null;
@@ -197,13 +199,10 @@ async function loadRoomWithEtag(code: string): Promise<LoadedRoom | null> {
   warnIfVercelWithoutSharedStore();
   pruneExpiredMemoryRooms(now);
   const memRoom = roomStore.get(code);
-  return memRoom ? { room: memRoom } : null;
+  return memRoom ? normalizeLoadedRoom(memRoom, now) : null;
 }
 
-async function saveRoomWithEtag(
-  room: MultiplayerRoom,
-  options?: { expectedEtag?: string; createOnly?: boolean }
-): Promise<void> {
+async function saveRoom(room: MultiplayerRoom): Promise<void> {
   const redis = getRedisConfig();
   if (redis) {
     const ttlSec = Math.max(60, Math.ceil(getRoomTtlMs() / 1000));
@@ -221,9 +220,8 @@ async function saveRoomWithEtag(
     await blobPut(blobPathForRoom(room.code), JSON.stringify(room), {
       access: 'private',
       addRandomSuffix: false,
-      allowOverwrite: !options?.createOnly,
+      allowOverwrite: true,
       contentType: 'application/json',
-      ...(options?.expectedEtag ? { ifMatch: options.expectedEtag } : {}),
     });
     return;
   }
@@ -260,58 +258,32 @@ async function hasRoom(code: string): Promise<boolean> {
     return exists > 0;
   }
   if (hasBlobStorage()) {
-    const existing = await loadRoomWithEtag(code);
+    const existing = await loadRoom(code);
     return existing !== null;
   }
   pruneExpiredMemoryRooms(Date.now());
   return roomStore.has(code);
 }
 
-/**
- * Atomic read-modify-write helper with ETag compare-and-swap retries on Vercel Blob
- * so concurrent joins/actions from 2–4 players never overwrite each other.
- */
 async function mutateRoom<T>(
   rawCode: string,
   mutator: (room: MultiplayerRoom) => { save: boolean; delete?: boolean; result: T }
 ): Promise<T> {
   const code = normalizeRoomCode(rawCode);
-
-  for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
-    const loaded = await loadRoomWithEtag(code);
-    if (!loaded) {
-      throw new RoomError(404, 'ROOM_NOT_FOUND', 'ไม่พบห้องนี้ หรือห้องหมดอายุแล้ว');
-    }
-
-    const outcome = mutator(loaded.room);
-    if (outcome.delete) {
-      await deleteRoom(code);
-      return outcome.result;
-    }
-    if (!outcome.save) {
-      return outcome.result;
-    }
-
-    try {
-      await saveRoomWithEtag(loaded.room, { expectedEtag: loaded.etag });
-      return outcome.result;
-    } catch (error) {
-      if (
-        error instanceof BlobPreconditionFailedError &&
-        attempt + 1 < MAX_CAS_RETRIES
-      ) {
-        await new Promise((r) => setTimeout(r, 25 + randomInt(45)));
-        continue;
-      }
-      throw error;
-    }
+  const room = await loadRoom(code);
+  if (!room) {
+    throw new RoomError(404, 'ROOM_NOT_FOUND', 'ไม่พบห้องนี้ หรือห้องหมดอายุแล้ว');
   }
 
-  throw new RoomError(
-    409,
-    'ROOM_CONFLICT',
-    'มีผู้เล่นหลายคนส่งคำสั่งพร้อมกัน กรุณาลองใหม่อีกครั้ง'
-  );
+  const outcome = mutator(room);
+  if (outcome.delete) {
+    await deleteRoom(code);
+    return outcome.result;
+  }
+  if (outcome.save) {
+    await saveRoom(room);
+  }
+  return outcome.result;
 }
 
 export function normalizeRoomCode(raw: string): string {
@@ -470,7 +442,7 @@ export async function createRoom(params: {
     updatedAt: now,
   };
 
-  await saveRoomWithEtag(room);
+  await saveRoom(room);
 
   return {
     code,
@@ -484,10 +456,10 @@ export async function getRoom(
   playerId?: string | null
 ): Promise<RoomPublicView | null> {
   const code = normalizeRoomCode(rawCode);
-  const loaded = await loadRoomWithEtag(code);
-  if (!loaded) return null;
+  const room = await loadRoom(code);
+  if (!room) return null;
 
-  return toPublicView(loaded.room, playerId);
+  return toPublicView(room, playerId);
 }
 
 export async function joinRoom(
@@ -857,7 +829,7 @@ export async function leaveRoom(
   playerId: string
 ): Promise<{ deleted: boolean; room: RoomPublicView | null }> {
   const code = normalizeRoomCode(rawCode);
-  const existing = await loadRoomWithEtag(code);
+  const existing = await loadRoom(code);
   if (!existing) {
     return { deleted: true, room: null };
   }

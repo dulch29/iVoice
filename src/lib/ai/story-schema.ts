@@ -32,6 +32,7 @@ export const SegmentSchema = z.object({
   deliveryNote: z.string().min(1),
   text: z.string().min(1),
   spokenText: z.string().min(1),
+  audioUrl: z.string().optional(),
   pauseMs: z.number().int().min(150).max(2000),
   sfx: SfxCueSchema.optional(),
 });

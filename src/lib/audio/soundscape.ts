@@ -608,6 +608,27 @@ export class HorrorAudioEngine {
     osc.stop(now + 0.16);
   }
 
+  public async playAudioUrl(
+    url: string,
+    isTapeEffect: boolean,
+    speaker: SpeakerId = isTapeEffect ? 'tape' : 'narrator'
+  ): Promise<boolean> {
+    await this.init();
+    if (!this.ctx || !this.voiceGain) return false;
+
+    let audioBuffer = this.sfxBuffers.get(`voice:${url}`) ?? null;
+    if (!audioBuffer) {
+      audioBuffer = await this.loadAudioBuffer(url);
+      if (audioBuffer) {
+        this.sfxBuffers.set(`voice:${url}`, audioBuffer);
+      }
+    }
+    if (!audioBuffer) return false;
+
+    await this.playDecodedVoiceBuffer(audioBuffer, isTapeEffect, speaker);
+    return true;
+  }
+
   public async playAudioBase64(
     base64: string,
     isTapeEffect: boolean,
@@ -623,7 +644,14 @@ export class HorrorAudioEngine {
     }
 
     const audioBuffer = await this.ctx.decodeAudioData(bytes.buffer.slice(0));
+    await this.playDecodedVoiceBuffer(audioBuffer, isTapeEffect, speaker);
+  }
 
+  private playDecodedVoiceBuffer(
+    audioBuffer: AudioBuffer,
+    isTapeEffect: boolean,
+    speaker: SpeakerId
+  ): Promise<void> {
     return new Promise((resolve) => {
       if (!this.ctx || !this.voiceGain) {
         resolve();
@@ -792,6 +820,7 @@ export class HorrorAudioEngine {
         resolve();
       };
 
+      window.speechSynthesis.resume();
       window.speechSynthesis.speak(utterance);
     });
   }

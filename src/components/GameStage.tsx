@@ -69,7 +69,7 @@ interface SpeechRecognitionLike {
   start: () => void;
   stop: () => void;
   onresult: ((e: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
@@ -135,6 +135,7 @@ export function GameStage() {
   const [drivingPaused, setDrivingPaused] = useState(false);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [turnError, setTurnError] = useState('');
+  const [micError, setMicError] = useState('');
   const [noThaiVoice, setNoThaiVoice] = useState(false);
 
   const micSupported = useSyncExternalStore(
@@ -334,6 +335,7 @@ export function GameStage() {
       type PrefetchedAudio = {
         fallback?: boolean;
         audioBase64?: string;
+        audioUrl?: string;
         provider?: VoiceProviderType;
       };
 
@@ -343,15 +345,25 @@ export function GameStage() {
       const fetchSegmentTts = (
         seg: NarrationSegment
       ): Promise<PrefetchedAudio> => {
+        if (seg.audioUrl) {
+          return Promise.resolve({
+            fallback: false,
+            audioUrl: seg.audioUrl,
+            provider: 'edge',
+          });
+        }
         const key = getCacheKey(seg);
         const cached = ttsCacheRef.current.get(key);
         if (cached) {
           return Promise.resolve(cached);
         }
         const castMember = storyBlueprint.cast[seg.speaker];
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         return fetch('/api/voice/tts', {
           method: 'POST',
           headers: getApiHeaders(),
+          signal: controller.signal,
           body: JSON.stringify({
             storyId: storyBlueprint.id,
             text: seg.text,
@@ -364,6 +376,7 @@ export function GameStage() {
           }),
         })
           .then(async (res) => {
+            clearTimeout(timeoutId);
             if (res.status === 401) {
               clearStoredPasscode();
               setNeedsPasscode(true);
@@ -380,7 +393,10 @@ export function GameStage() {
             }
             return data;
           })
-          .catch(() => ({ fallback: true, provider: 'browser' }));
+          .catch(() => {
+            clearTimeout(timeoutId);
+            return { fallback: true, provider: 'browser' };
+          });
       };
 
       let nextAudioPromise: Promise<PrefetchedAudio> | null =
@@ -417,7 +433,18 @@ export function GameStage() {
         }
 
         let needsBrowserVoice = true;
-        if (!data.fallback && data.audioBase64) {
+        if (!data.fallback && data.audioUrl) {
+          try {
+            const played = await engine.playAudioUrl(
+              data.audioUrl,
+              seg.speaker === 'tape',
+              seg.speaker
+            );
+            if (played) needsBrowserVoice = false;
+          } catch {
+            // fall through to browser fallback
+          }
+        } else if (!data.fallback && data.audioBase64) {
           try {
             await engine.playAudioBase64(
               data.audioBase64,
@@ -817,10 +844,18 @@ export function GameStage() {
         void submitDecision(spoken);
       };
 
-      rec.onerror = () => {
+      rec.onerror = (ev) => {
         clearAutoListenTimers();
         setIsListening(false);
         engineRef.current?.setSpeaking(false);
+        const code = ev?.error;
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setMicError('ไม่ได้รับสิทธิ์ใช้ไมค์ — กดอนุญาตไมค์ที่แถบ URL หรือพิมพ์โต้ตอบด้านล่าง');
+        } else if (code === 'audio-capture') {
+          setMicError('ไม่พบไมโครโฟนบนอุปกรณ์นี้');
+        } else if (code && code !== 'no-speech' && code !== 'aborted') {
+          setMicError('ไมค์ขัดข้องชั่วคราว สามารถพิมพ์โต้ตอบด้านล่างได้');
+        }
       };
 
       rec.onend = () => {
@@ -860,8 +895,15 @@ export function GameStage() {
       };
 
       recognitionRef.current = rec;
+      setMicError('');
       setIsListening(true);
-      rec.start();
+      try {
+        rec.start();
+      } catch {
+        setIsListening(false);
+        engineRef.current?.setSpeaking(false);
+        setMicError('เปิดไมค์ไม่สำเร็จ กรุณาลองกดใหม่หรือพิมพ์โต้ตอบ');
+      }
 
       if (opts?.autoTimeoutMs) {
         autoListenTimerRef.current = setTimeout(() => {
@@ -1415,7 +1457,7 @@ export function GameStage() {
 
             {/* Primary Voice + Text Input */}
             <div className="flex flex-col gap-3">
-              {micSupported && (
+              {micSupported ? (
                 <Button
                   type="button"
                   variant={isListening ? 'default' : 'secondary'}
@@ -1440,6 +1482,14 @@ export function GameStage() {
                     </>
                   )}
                 </Button>
+              ) : (
+                <p className="text-center text-xs text-zinc-500">
+                  เบราว์เซอร์นี้ไม่รองรับไมค์ — แนะนำเปิดใน Chrome / Safari หรือพิมพ์โต้ตอบด้านล่าง
+                </p>
+              )}
+
+              {micError && (
+                <p className="text-center text-xs text-red-400">{micError}</p>
               )}
 
               <form

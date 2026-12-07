@@ -22,7 +22,7 @@ export type SfxCue =
   | 'car_horn_distant'
   | 'brakes_screech';
 
-export type VoiceProviderType = 'elevenlabs' | 'gemini' | 'browser';
+export type VoiceProviderType = 'elevenlabs' | 'gemini' | 'edge' | 'browser';
 
 export type AmbientProfile = 'room' | 'car';
 
@@ -32,6 +32,7 @@ export interface NarrationSegment {
   deliveryNote: string;
   text: string;
   spokenText?: string;
+  audioUrl?: string;
   pauseMs: number;
   sfx?: SfxCue;
 }

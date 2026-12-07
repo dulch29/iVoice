@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { getStoryById } from '@/stories/registry';
 import type { MoodType, SpeakerId, VoiceProviderType } from '@/stories/types';
@@ -11,8 +12,10 @@ import { pcm16ToWavBase64 } from './wav';
 
 const MAX_TTS_CACHE_ENTRIES = 60;
 const ELEVENLABS_COOLDOWN_MS = 5 * 60_000;
+const GEMINI_TTS_COOLDOWN_MS = 10 * 60_000;
 const ttsCache = new Map<string, TtsResult>();
 let elevenLabsCooldownUntil = 0;
+let geminiTtsCooldownUntil = 0;
 
 export interface TtsRequest {
   storyId?: string;
@@ -209,10 +212,16 @@ async function synthesizeWithGemini(
   if (getGeminiKeyCount() === 0) {
     return { result: null, reason: 'missing_gemini_key' };
   }
+  if (Date.now() < geminiTtsCooldownUntil) {
+    return { result: null, reason: 'gemini_tts_cooldown' };
+  }
 
   try {
     const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-    const cleanText = req.text.replace(/\[[^\]]+\]/g, '').trim();
+    const cleanText = req.text
+      .replace(/\[[^\]]+\]/g, '')
+      .replace(/[&<>"]/g, ' ')
+      .trim();
 
     const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
 [อารมณ์: ${req.mood} | วิธีพากย์: ${req.deliveryNote}]
@@ -265,8 +274,73 @@ async function synthesizeWithGemini(
 
     return { result: null, reason: 'gemini_empty_audio' };
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error ?? '');
+    if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+      geminiTtsCooldownUntil = Date.now() + GEMINI_TTS_COOLDOWN_MS;
+    }
     console.warn('[iVoice TTS] Gemini TTS error:', error);
     return { result: null, reason: 'gemini_exception' };
+  }
+}
+
+async function synthesizeWithEdgeTts(
+  req: TtsRequest,
+  gender: 'male' | 'female'
+): Promise<{ result: TtsResult | null; reason?: string }> {
+  try {
+    const voice =
+      gender === 'female' ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
+    const cleanText = req.text
+      .replace(/\[[^\]]+\]/g, '')
+      .replace(/[&<>"]/g, ' ')
+      .trim();
+    const tts = new MsEdgeTTS();
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+
+    const { audioStream } = tts.toStream(cleanText);
+
+    const chunks: Buffer[] = [];
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          audioStream.destroy();
+          reject(new Error('edge_tts_timeout'));
+        }, 6000);
+        audioStream.on('data', (chunk: Buffer) => {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        });
+        audioStream.on('end', () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+        audioStream.on('error', (err: Error) => {
+          clearTimeout(timeout);
+          reject(err);
+        });
+      });
+    } finally {
+      try {
+        tts.close();
+      } catch {
+        // ignore
+      }
+    }
+
+    const audioBuffer = Buffer.concat(chunks);
+    if (audioBuffer.length === 0) {
+      return { result: null, reason: 'edge_empty_audio' };
+    }
+
+    return {
+      result: {
+        audioBase64: audioBuffer.toString('base64'),
+        mimeType: 'audio/mpeg',
+        provider: 'edge',
+      },
+    };
+  } catch (error) {
+    console.warn('[iVoice TTS] Edge Neural TTS error:', error);
+    return { result: null, reason: 'edge_exception' };
   }
 }
 
@@ -332,13 +406,27 @@ export async function synthesizeSpeech(
     return gemini.result;
   }
 
+  const edge = await synthesizeWithEdgeTts(req, gender);
+  if (edge.result) {
+    setTtsCache(cacheKey, edge.result);
+    logTtsTelemetry({
+      storyId: req.storyId,
+      speaker: req.speaker,
+      provider: 'edge',
+      cacheHit: false,
+      latencyMs: Date.now() - startedAt,
+      fallbackReason: gemini.reason ?? eleven.reason,
+    });
+    return edge.result;
+  }
+
   logTtsTelemetry({
     storyId: req.storyId,
     speaker: req.speaker,
     provider: 'browser',
     cacheHit: false,
     latencyMs: Date.now() - startedAt,
-    fallbackReason: gemini.reason ?? eleven.reason,
+    fallbackReason: edge.reason ?? gemini.reason ?? eleven.reason,
   });
   return null;
 }

@@ -22,7 +22,52 @@ const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 4;
 export const MAX_PLAYERS_PER_ROOM = 4;
 const MAX_CONCURRENT_ROOMS = 200;
-const ROOM_TTL_MS = 60 * 60_000; // 60 minutes of inactivity
+const DEFAULT_ROOM_TTL_MINUTES = 10;
+const REDIS_KEY_PREFIX = 'ivoice:room:';
+
+function getRoomTtlMs(): number {
+  const raw = process.env.IVOICE_ROOM_TTL_MINUTES?.trim();
+  const parsed = raw ? Number.parseFloat(raw) : Number.NaN;
+  const minutes =
+    Number.isFinite(parsed) && parsed >= 1 && parsed <= 180
+      ? parsed
+      : DEFAULT_ROOM_TTL_MINUTES;
+  return Math.round(minutes * 60_000);
+}
+
+function getRedisConfig(): { url: string; token: string } | null {
+  const url = (
+    process.env.UPSTASH_REDIS_REST_URL ?? process.env.KV_REST_API_URL
+  )?.trim();
+  const token = (
+    process.env.UPSTASH_REDIS_REST_TOKEN ?? process.env.KV_REST_API_TOKEN
+  )?.trim();
+  if (!url || !token) return null;
+  return { url: url.replace(/\/+$/, ''), token };
+}
+
+async function redisCommand<T = unknown>(
+  config: { url: string; token: string },
+  command: string[]
+): Promise<T> {
+  const res = await fetch(config.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(command),
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error(`Redis REST error (${res.status})`);
+  }
+  const payload = (await res.json()) as { result?: T; error?: string };
+  if (payload.error) {
+    throw new Error(`Redis command failed: ${payload.error}`);
+  }
+  return payload.result as T;
+}
 
 export class RoomError extends Error {
   status: number;
@@ -38,11 +83,103 @@ export class RoomError extends Error {
 
 const globalForRooms = globalThis as typeof globalThis & {
   __ivoiceRooms?: Map<string, MultiplayerRoom>;
+  __ivoiceWarnedNoRedis?: boolean;
 };
 
 const roomStore: Map<string, MultiplayerRoom> =
   globalForRooms.__ivoiceRooms ?? new Map<string, MultiplayerRoom>();
 globalForRooms.__ivoiceRooms = roomStore;
+
+function warnIfVercelWithoutRedis(): void {
+  if (
+    process.env.VERCEL &&
+    !getRedisConfig() &&
+    !globalForRooms.__ivoiceWarnedNoRedis
+  ) {
+    globalForRooms.__ivoiceWarnedNoRedis = true;
+    console.warn(
+      '[iVoice Multiplayer] Running on Vercel without UPSTASH_REDIS_REST_URL/KV_REST_API_URL. In-memory rooms will not persist across serverless instances.'
+    );
+  }
+}
+
+function pruneExpiredMemoryRooms(now: number): void {
+  const ttlMs = getRoomTtlMs();
+  for (const [code, room] of roomStore.entries()) {
+    if (now - room.updatedAt > ttlMs) {
+      roomStore.delete(code);
+    }
+  }
+  if (roomStore.size > MAX_CONCURRENT_ROOMS) {
+    const oldest = [...roomStore.values()].sort(
+      (a, b) => a.updatedAt - b.updatedAt
+    );
+    const excess = roomStore.size - MAX_CONCURRENT_ROOMS;
+    for (let i = 0; i < excess; i += 1) {
+      roomStore.delete(oldest[i].code);
+    }
+  }
+}
+
+async function loadRoom(code: string): Promise<MultiplayerRoom | null> {
+  const redis = getRedisConfig();
+  if (redis) {
+    const raw = await redisCommand<string | null>(redis, [
+      'GET',
+      `${REDIS_KEY_PREFIX}${code}`,
+    ]);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as MultiplayerRoom;
+    } catch {
+      return null;
+    }
+  }
+
+  warnIfVercelWithoutRedis();
+  pruneExpiredMemoryRooms(Date.now());
+  return roomStore.get(code) ?? null;
+}
+
+async function saveRoom(room: MultiplayerRoom): Promise<void> {
+  const redis = getRedisConfig();
+  if (redis) {
+    const ttlSec = Math.max(60, Math.ceil(getRoomTtlMs() / 1000));
+    await redisCommand(redis, [
+      'SET',
+      `${REDIS_KEY_PREFIX}${room.code}`,
+      JSON.stringify(room),
+      'EX',
+      String(ttlSec),
+    ]);
+    return;
+  }
+
+  warnIfVercelWithoutRedis();
+  pruneExpiredMemoryRooms(Date.now());
+  roomStore.set(room.code, room);
+}
+
+async function deleteRoom(code: string): Promise<void> {
+  const redis = getRedisConfig();
+  if (redis) {
+    await redisCommand(redis, ['DEL', `${REDIS_KEY_PREFIX}${code}`]);
+    return;
+  }
+  roomStore.delete(code);
+}
+
+async function hasRoom(code: string): Promise<boolean> {
+  const redis = getRedisConfig();
+  if (redis) {
+    const exists = await redisCommand<number>(redis, [
+      'EXISTS',
+      `${REDIS_KEY_PREFIX}${code}`,
+    ]);
+    return exists > 0;
+  }
+  return roomStore.has(code);
+}
 
 export function normalizeRoomCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -64,13 +201,13 @@ function generatePublicPlayerId(): string {
   return randomBytes(6).toString('hex');
 }
 
-function generateRoomCode(): string {
+async function generateRoomCode(): Promise<string> {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     let code = '';
     for (let i = 0; i < ROOM_CODE_LENGTH; i += 1) {
       code += ROOM_CODE_ALPHABET[randomInt(ROOM_CODE_ALPHABET.length)];
     }
-    if (!roomStore.has(code)) {
+    if (!(await hasRoom(code))) {
       return code;
     }
   }
@@ -79,23 +216,6 @@ function generateRoomCode(): string {
     'ROOM_CAPACITY',
     'ไม่สามารถสร้างรหัสห้องได้ในขณะนี้ กรุณาลองใหม่'
   );
-}
-
-function pruneExpiredRooms(now: number): void {
-  for (const [code, room] of roomStore.entries()) {
-    if (now - room.updatedAt > ROOM_TTL_MS) {
-      roomStore.delete(code);
-    }
-  }
-  if (roomStore.size > MAX_CONCURRENT_ROOMS) {
-    const oldest = [...roomStore.values()].sort(
-      (a, b) => a.updatedAt - b.updatedAt
-    );
-    const excess = roomStore.size - MAX_CONCURRENT_ROOMS;
-    for (let i = 0; i < excess; i += 1) {
-      roomStore.delete(oldest[i].code);
-    }
-  }
 }
 
 function formatSpeakerLabel(
@@ -169,11 +289,9 @@ function toPublicView(
   };
 }
 
-function getRoomOrThrow(rawCode: string): MultiplayerRoom {
-  const now = Date.now();
-  pruneExpiredRooms(now);
+async function getRoomOrThrow(rawCode: string): Promise<MultiplayerRoom> {
   const code = normalizeRoomCode(rawCode);
-  const room = roomStore.get(code);
+  const room = await loadRoom(code);
   if (!room) {
     throw new RoomError(404, 'ROOM_NOT_FOUND', 'ไม่พบห้องนี้ หรือห้องหมดอายุแล้ว');
   }
@@ -186,7 +304,6 @@ export async function createRoom(params: {
   customBlueprint?: StoryBlueprint;
 }): Promise<{ room: RoomPublicView; playerId: string; code: string }> {
   const now = Date.now();
-  pruneExpiredRooms(now);
 
   const blueprint = getStoryById(params.storyId) ?? params.customBlueprint;
   if (!blueprint) {
@@ -195,7 +312,7 @@ export async function createRoom(params: {
 
   const hostName = sanitizePlayerName(params.hostName);
   const hostId = generateSecretPlayerId();
-  const code = generateRoomCode();
+  const code = await generateRoomCode();
   const initialState = createGameState(blueprint);
 
   const hostPlayer: RoomPlayer = {
@@ -224,7 +341,7 @@ export async function createRoom(params: {
     updatedAt: now,
   };
 
-  roomStore.set(code, room);
+  await saveRoom(room);
 
   return {
     code,
@@ -237,16 +354,14 @@ export async function getRoom(
   rawCode: string,
   playerId?: string | null
 ): Promise<RoomPublicView | null> {
-  const now = Date.now();
-  pruneExpiredRooms(now);
   const code = normalizeRoomCode(rawCode);
-  const room = roomStore.get(code);
+  const room = await loadRoom(code);
   if (!room) return null;
 
   if (playerId) {
     const player = room.players.find((p) => p.id === playerId);
     if (player) {
-      player.lastSeenAt = now;
+      player.lastSeenAt = Date.now();
     }
   }
   return toPublicView(room, playerId);
@@ -256,7 +371,7 @@ export async function joinRoom(
   rawCode: string,
   rawName: string
 ): Promise<{ room: RoomPublicView; playerId: string }> {
-  const room = getRoomOrThrow(rawCode);
+  const room = await getRoomOrThrow(rawCode);
   const now = Date.now();
 
   if (room.status !== 'lobby') {
@@ -293,6 +408,8 @@ export async function joinRoom(
   });
   room.updatedAt = now;
 
+  await saveRoom(room);
+
   return {
     playerId,
     room: toPublicView(room, playerId),
@@ -303,7 +420,7 @@ export async function startRoom(
   rawCode: string,
   playerId: string
 ): Promise<RoomPublicView> {
-  const room = getRoomOrThrow(rawCode);
+  const room = await getRoomOrThrow(rawCode);
   if (room.hostId !== playerId) {
     throw new RoomError(403, 'HOST_ONLY', 'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มเกมได้');
   }
@@ -319,6 +436,8 @@ export async function startRoom(
   room.transcript = segmentsToTranscript(room.blueprint, room.currentTurn, 1);
   room.updatedAt = now;
 
+  await saveRoom(room);
+
   return toPublicView(room, playerId);
 }
 
@@ -326,7 +445,7 @@ export async function rematchRoom(
   rawCode: string,
   playerId: string
 ): Promise<RoomPublicView> {
-  const room = getRoomOrThrow(rawCode);
+  const room = await getRoomOrThrow(rawCode);
   if (room.hostId !== playerId) {
     throw new RoomError(403, 'HOST_ONLY', 'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มใหม่ได้');
   }
@@ -348,6 +467,8 @@ export async function rematchRoom(
   );
   room.updatedAt = now;
 
+  await saveRoom(room);
+
   return toPublicView(room, playerId);
 }
 
@@ -356,7 +477,7 @@ export async function resolveRoomTurn(
   requesterId: string,
   options?: { force?: boolean; timeoutAction?: string }
 ): Promise<RoomPublicView> {
-  const room = getRoomOrThrow(rawCode);
+  const room = await getRoomOrThrow(rawCode);
   const player = room.players.find((p) => p.id === requesterId);
   if (!player) {
     throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
@@ -390,9 +511,10 @@ export async function resolveRoomTurn(
     );
   }
 
-  // Atomic synchronous lock BEFORE any await to prevent double LLM calls
+  // Flip to resolving & persist BEFORE calling LLM to prevent duplicate calls
   room.status = 'resolving';
   room.updatedAt = Date.now();
+  await saveRoom(room);
 
   const combinedInput =
     submittedActions.length > 0
@@ -490,11 +612,14 @@ export async function resolveRoomTurn(
     room.status = turn.ended ? 'ended' : 'playing';
     room.updatedAt = Date.now();
 
+    await saveRoom(room);
+
     return toPublicView(room, requesterId);
   } catch (error) {
     // Release lock on unexpected error so room never freezes in resolving state
     room.status = 'playing';
     room.updatedAt = Date.now();
+    await saveRoom(room);
     throw error;
   }
 }
@@ -504,7 +629,7 @@ export async function submitRoomAction(
   playerId: string,
   rawText: string
 ): Promise<{ room: RoomPublicView; autoResolved: boolean }> {
-  const room = getRoomOrThrow(rawCode);
+  const room = await getRoomOrThrow(rawCode);
   const player = room.players.find((p) => p.id === playerId);
   if (!player) {
     throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
@@ -536,6 +661,8 @@ export async function submitRoomAction(
   };
   room.updatedAt = now;
 
+  await saveRoom(room);
+
   const allSubmitted = room.players.every((p) =>
     Boolean(room.pendingActions[p.id])
   );
@@ -553,7 +680,7 @@ export async function leaveRoom(
   playerId: string
 ): Promise<{ deleted: boolean; room: RoomPublicView | null }> {
   const code = normalizeRoomCode(rawCode);
-  const room = roomStore.get(code);
+  const room = await loadRoom(code);
   if (!room) {
     return { deleted: true, room: null };
   }
@@ -567,7 +694,7 @@ export async function leaveRoom(
   delete room.pendingActions[playerId];
 
   if (room.players.length === 0) {
-    roomStore.delete(code);
+    await deleteRoom(code);
     return { deleted: true, room: null };
   }
 
@@ -577,5 +704,6 @@ export async function leaveRoom(
   }
 
   room.updatedAt = Date.now();
+  await saveRoom(room);
   return { deleted: false, room: toPublicView(room, null) };
 }

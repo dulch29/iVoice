@@ -178,7 +178,7 @@ export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
           '[whispers] อย่าเพิ่งกลับ... [pauses] มีคนในห้องนี้... ยังไม่ได้กลับบ้าน...',
         audioUrl: '/audio/voices/clubroom-404/open-2.mp3',
         pauseMs: 700,
-        sfx: 'tape_click',
+        sfx: 'whisper_sting',
       },
       {
         speaker: 'knight',

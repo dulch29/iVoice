@@ -53,6 +53,7 @@ export class HorrorAudioEngine {
 
   private sfxBuffers = new Map<string, AudioBuffer>();
   private activeSource: AudioBufferSourceNode | null = null;
+  private activeAuxSources: AudioScheduledSourceNode[] = [];
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private thinkingNodes: {
     osc: OscillatorNode;
@@ -661,16 +662,18 @@ export class HorrorAudioEngine {
       const ctx = this.ctx;
       const source = ctx.createBufferSource();
       source.buffer = audioBuffer;
-      // Subtle playbackRate differentiation so all 4 roles have distinct cadence & tone
+      // Natural cadence per role (avoid speeding up male Edge voice which sounds metallic)
       source.playbackRate.value =
         speaker === 'narrator'
-          ? 0.95
+          ? 0.96
           : speaker === 'knight'
-            ? 1.03
+            ? 0.95
             : speaker === 'mint'
-              ? 1.04
-              : 0.9;
+              ? 1.03
+              : 0.88;
       this.activeSource = source;
+      const auxSources: AudioScheduledSourceNode[] = [];
+      this.activeAuxSources = auxSources;
 
       // Spatial stereo panning per character for headphone immersion
       const panner = ctx.createStereoPanner();
@@ -682,62 +685,126 @@ export class HorrorAudioEngine {
       } else if (speaker === 'knight') {
         panner.pan.setValueAtTime(0.35, now);
       } else if (speaker === 'tape' || isTapeEffect) {
-        panner.pan.setValueAtTime(-0.45, now);
-        panner.pan.linearRampToValueAtTime(0.45, now + clipDuration * 0.55);
-        panner.pan.linearRampToValueAtTime(-0.25, now + clipDuration);
+        panner.pan.setValueAtTime(-0.55, now);
+        panner.pan.linearRampToValueAtTime(0.55, now + clipDuration * 0.55);
+        panner.pan.linearRampToValueAtTime(-0.3, now + clipDuration);
       } else {
         panner.pan.setValueAtTime(0, now);
       }
 
       panner.connect(this.voiceGain);
 
-      let hissSource: AudioBufferSourceNode | null = null;
-
       if (isTapeEffect) {
+        // 1. Cassette bandpass + eerie unstable tape flutter (LFO on playbackRate)
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
-        hp.frequency.value = 350;
+        hp.frequency.value = 320;
 
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = 2600;
+        lp.frequency.value = 2400;
+
+        const flutterLfo = ctx.createOscillator();
+        flutterLfo.type = 'sine';
+        flutterLfo.frequency.value = 0.85;
+        const flutterDepth = ctx.createGain();
+        flutterDepth.gain.value = 0.011;
+        flutterLfo.connect(flutterDepth);
+        flutterDepth.connect(source.playbackRate);
+        flutterLfo.start(now);
+        auxSources.push(flutterLfo);
 
         source.connect(hp);
         hp.connect(lp);
         lp.connect(panner);
 
-        // Subtle cassette hiss layer while tape voice plays
+        // 2. Haunted hallway slapback echo
+        const delay = ctx.createDelay(0.5);
+        delay.delayTime.value = 0.16;
+        const echoFilter = ctx.createBiquadFilter();
+        echoFilter.type = 'lowpass';
+        echoFilter.frequency.value = 1350;
+        const echoGain = ctx.createGain();
+        echoGain.gain.value = 0.36;
+
+        lp.connect(delay);
+        delay.connect(echoFilter);
+        echoFilter.connect(echoGain);
+        echoGain.connect(panner);
+        echoGain.connect(delay);
+
+        // 3. Detuned ghostly shadow-whisper double voice in opposite ear
+        const shadowSource = ctx.createBufferSource();
+        shadowSource.buffer = audioBuffer;
+        shadowSource.playbackRate.value = 0.82;
+        const shadowFilter = ctx.createBiquadFilter();
+        shadowFilter.type = 'lowpass';
+        shadowFilter.frequency.value = 1500;
+        const shadowGain = ctx.createGain();
+        shadowGain.gain.value = 0.28;
+        const shadowPan = ctx.createStereoPanner();
+        shadowPan.pan.value = 0.55;
+
+        shadowSource.connect(shadowFilter);
+        shadowFilter.connect(shadowGain);
+        shadowGain.connect(shadowPan);
+        shadowPan.connect(this.voiceGain);
+        shadowSource.start(now + 0.085);
+        auxSources.push(shadowSource);
+
+        // 4. Analog cassette hiss bed while tape voice plays
         const hissLen = Math.max(1, Math.floor(ctx.sampleRate * 1.5));
         const hissBuf = ctx.createBuffer(1, hissLen, ctx.sampleRate);
         const hissData = hissBuf.getChannelData(0);
         for (let i = 0; i < hissLen; i++) {
-          hissData[i] = (Math.random() * 2 - 1) * 0.012;
+          hissData[i] = (Math.random() * 2 - 1) * 0.026;
         }
-        hissSource = ctx.createBufferSource();
+        const hissSource = ctx.createBufferSource();
         hissSource.buffer = hissBuf;
         hissSource.loop = true;
 
         const hissFilter = ctx.createBiquadFilter();
         hissFilter.type = 'bandpass';
-        hissFilter.frequency.value = 2200;
-        hissFilter.Q.value = 0.8;
+        hissFilter.frequency.value = 1900;
+        hissFilter.Q.value = 0.9;
 
         hissSource.connect(hissFilter);
         hissFilter.connect(panner);
-        hissSource.start();
+        hissSource.start(now);
+        auxSources.push(hissSource);
+      } else if (speaker === 'knight') {
+        // Warm vocal EQ to smooth metallic TTS sheen on Knight's voice
+        const warmth = ctx.createBiquadFilter();
+        warmth.type = 'lowshelf';
+        warmth.frequency.value = 180;
+        warmth.gain.value = 3.5;
+
+        const deharsh = ctx.createBiquadFilter();
+        deharsh.type = 'highshelf';
+        deharsh.frequency.value = 3800;
+        deharsh.gain.value = -4.0;
+
+        source.connect(warmth);
+        warmth.connect(deharsh);
+        deharsh.connect(panner);
       } else {
         source.connect(panner);
       }
 
-      this.setSpeaking(true);
-      source.onended = () => {
-        if (hissSource) {
+      const stopAux = () => {
+        for (const aux of auxSources) {
           try {
-            hissSource.stop();
+            aux.stop();
           } catch {
             // already stopped
           }
         }
+        auxSources.length = 0;
+      };
+
+      this.setSpeaking(true);
+      source.onended = () => {
+        stopAux();
         if (this.activeSource === source) {
           this.activeSource = null;
         }
@@ -843,6 +910,14 @@ export class HorrorAudioEngine {
       }
       this.activeSource = null;
     }
+    for (const aux of this.activeAuxSources) {
+      try {
+        aux.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    this.activeAuxSources = [];
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }

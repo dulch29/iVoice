@@ -51,12 +51,13 @@ interface SpeechRecognitionLike {
   start: () => void;
   stop: () => void;
   onresult: ((e: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
 const MAX_INPUT_LENGTH = 500;
-const POLL_INTERVAL_MS = 1500;
+const POLL_INTERVAL_MS = 2000;
+const MAX_CONSECUTIVE_404 = 3;
 const SFX_LEAD_MS = 400;
 
 function formatSpeakerLabel(
@@ -101,6 +102,7 @@ export function MultiplayerStage({
   const [shareCopied, setShareCopied] = useState(false);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [micError, setMicError] = useState('');
   const [needsAudioTap, setNeedsAudioTap] = useState(false);
   const [noThaiVoice, setNoThaiVoice] = useState(false);
 
@@ -112,6 +114,8 @@ export function MultiplayerStage({
 
   const queueRunRef = useRef(0);
   const lastPlayedVersionRef = useRef(0);
+  const missCountRef = useRef(0);
+  const roomRef = useRef<RoomPublicView>(initialRoom);
   const prevClueCountRef = useRef(initialRoom.gameState.cluesFound.length);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const notesBoxRef = useRef<HTMLDivElement | null>(null);
@@ -130,6 +134,10 @@ export function MultiplayerStage({
   const gameState = room.gameState;
   const currentTurn = room.currentTurn;
   const isResolving = room.status === 'resolving';
+
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
 
   useEffect(() => {
     isResolvingRef.current = isResolving;
@@ -175,6 +183,7 @@ export function MultiplayerStage({
       type PrefetchedAudio = {
         fallback?: boolean;
         audioBase64?: string;
+        audioUrl?: string;
         provider?: VoiceProviderType;
       };
 
@@ -184,14 +193,24 @@ export function MultiplayerStage({
       const fetchSegmentTts = (
         seg: NarrationSegment
       ): Promise<PrefetchedAudio> => {
+        if (seg.audioUrl) {
+          return Promise.resolve({
+            fallback: false,
+            audioUrl: seg.audioUrl,
+            provider: 'edge',
+          });
+        }
         const key = getCacheKey(seg);
         const cached = ttsCacheRef.current.get(key);
         if (cached) return Promise.resolve(cached);
 
         const castMember = storyBlueprint.cast[seg.speaker];
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         return fetch('/api/voice/tts', {
           method: 'POST',
           headers: getApiHeaders(),
+          signal: controller.signal,
           body: JSON.stringify({
             storyId: storyBlueprint.id,
             text: seg.text,
@@ -204,6 +223,7 @@ export function MultiplayerStage({
           }),
         })
           .then(async (res) => {
+            clearTimeout(timeoutId);
             if (res.status === 401) {
               clearStoredPasscode();
               setNeedsPasscode(true);
@@ -220,7 +240,10 @@ export function MultiplayerStage({
             }
             return data;
           })
-          .catch(() => ({ fallback: true, provider: 'browser' }));
+          .catch(() => {
+            clearTimeout(timeoutId);
+            return { fallback: true, provider: 'browser' };
+          });
       };
 
       let nextAudioPromise: Promise<PrefetchedAudio> | null =
@@ -249,7 +272,18 @@ export function MultiplayerStage({
         }
 
         let needsBrowserVoice = true;
-        if (!data.fallback && data.audioBase64) {
+        if (!data.fallback && data.audioUrl) {
+          try {
+            const played = await engine.playAudioUrl(
+              data.audioUrl,
+              seg.speaker === 'tape',
+              seg.speaker
+            );
+            if (played) needsBrowserVoice = false;
+          } catch {
+            // fall through to browser voice
+          }
+        } else if (!data.fallback && data.audioBase64) {
           try {
             await engine.playAudioBase64(
               data.audioBase64,
@@ -278,23 +312,24 @@ export function MultiplayerStage({
     [ensureEngine]
   );
 
-  // Sync audio playback whenever turnVersion advances
+  // Sync audio playback ONLY when turnVersion actually advances (never cancelled by polling)
   useEffect(() => {
     if (room.turnVersion <= lastPlayedVersionRef.current) return;
     if (room.status === 'lobby') return;
 
-    lastPlayedVersionRef.current = room.turnVersion;
+    const latest = roomRef.current;
+    lastPlayedVersionRef.current = latest.turnVersion;
     const engine = engineRef.current;
     engine?.stopThinkingLoop();
-    engine?.setAmbientProfile(room.blueprint.ambience ?? 'room');
-    engine?.setTension(room.gameState.tension);
-    if (room.gameState.ended) {
+    engine?.setAmbientProfile(latest.blueprint.ambience ?? 'room');
+    engine?.setTension(latest.gameState.tension);
+    if (latest.gameState.ended) {
       engine?.stopHeartbeat();
     }
 
-    if (room.gameState.cluesFound.length > prevClueCountRef.current) {
+    if (latest.gameState.cluesFound.length > prevClueCountRef.current) {
       const newest =
-        room.gameState.cluesFound[room.gameState.cluesFound.length - 1];
+        latest.gameState.cluesFound[latest.gameState.cluesFound.length - 1];
       engine?.playClueChime();
       const flashInit = setTimeout(() => {
         setClueFlash(true);
@@ -307,25 +342,14 @@ export function MultiplayerStage({
         () => setLatestClueToast(null),
         4200
       );
-      prevClueCountRef.current = room.gameState.cluesFound.length;
-      void playSegmentsQueue(room.currentTurn.segments, room.blueprint);
+      prevClueCountRef.current = latest.gameState.cluesFound.length;
+      void playSegmentsQueue(latest.currentTurn.segments, latest.blueprint);
       return () => clearTimeout(flashInit);
     }
 
-    prevClueCountRef.current = room.gameState.cluesFound.length;
-    const playTimer = setTimeout(() => {
-      void playSegmentsQueue(room.currentTurn.segments, room.blueprint);
-    }, 0);
-    return () => clearTimeout(playTimer);
-  }, [
-    room.turnVersion,
-    room.status,
-    room.blueprint,
-    room.currentTurn,
-    room.gameState,
-    engineRef,
-    playSegmentsQueue,
-  ]);
+    prevClueCountRef.current = latest.gameState.cluesFound.length;
+    void playSegmentsQueue(latest.currentTurn.segments, latest.blueprint);
+  }, [room.turnVersion, room.status, engineRef, playSegmentsQueue]);
 
   // Thinking loop sound while server is resolving turn
   useEffect(() => {
@@ -336,9 +360,11 @@ export function MultiplayerStage({
     }
   }, [isResolving, engineRef]);
 
-  // Poll room state every 1.5s
+  // Poll room state every 2s
   useEffect(() => {
     let cancelled = false;
+    missCountRef.current = 0;
+
     const poll = async () => {
       try {
         const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, {
@@ -350,12 +376,19 @@ export function MultiplayerStage({
         });
         if (cancelled) return;
         if (res.status === 404) {
-          setActionError('ห้องนี้หมดอายุหรือถูกปิดแล้ว');
+          missCountRef.current += 1;
+          if (missCountRef.current >= MAX_CONSECUTIVE_404) {
+            setActionError('ห้องนี้หมดอายุหรือถูกปิดแล้ว');
+          }
           return;
         }
         if (!res.ok) return;
         const data = (await res.json()) as { room?: RoomPublicView };
         if (cancelled || !data.room) return;
+        missCountRef.current = 0;
+        setActionError((prev) =>
+          prev === 'ห้องนี้หมดอายุหรือถูกปิดแล้ว' ? '' : prev
+        );
         setRoom(data.room);
       } catch {
         // transient network error
@@ -622,9 +655,19 @@ export function MultiplayerStage({
       }
     };
 
-    rec.onerror = () => {
+    rec.onerror = (ev) => {
       setIsListening(false);
       engineRef.current?.setSpeaking(false);
+      const code = ev?.error;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setMicError(
+          'ไม่ได้รับสิทธิ์ใช้ไมค์ — กดอนุญาตไมค์ที่แถบ URL หรือพิมพ์โต้ตอบด้านล่าง'
+        );
+      } else if (code === 'audio-capture') {
+        setMicError('ไม่พบไมโครโฟนบนอุปกรณ์นี้');
+      } else if (code && code !== 'no-speech' && code !== 'aborted') {
+        setMicError('ไมค์ขัดข้องชั่วคราว สามารถพิมพ์โต้ตอบด้านล่างได้');
+      }
     };
 
     rec.onend = () => {
@@ -633,8 +676,15 @@ export function MultiplayerStage({
     };
 
     recognitionRef.current = rec;
+    setMicError('');
     setIsListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setIsListening(false);
+      engineRef.current?.setSpeaking(false);
+      setMicError('เปิดไมค์ไม่สำเร็จ กรุณาลองกดใหม่หรือพิมพ์โต้ตอบ');
+    }
   }, [
     micSupported,
     isSubmittingAction,
@@ -1105,7 +1155,7 @@ export function MultiplayerStage({
             ) : (
               <>
                 <div className="flex flex-col gap-3">
-                  {micSupported && (
+                  {micSupported ? (
                     <Button
                       type="button"
                       variant={isListening ? 'default' : 'secondary'}
@@ -1132,6 +1182,16 @@ export function MultiplayerStage({
                         </>
                       )}
                     </Button>
+                  ) : (
+                    <p className="text-center text-xs text-zinc-500">
+                      เบราว์เซอร์นี้ไม่รองรับไมค์ — แนะนำเปิดใน Chrome / Safari หรือพิมพ์โต้ตอบด้านล่าง
+                    </p>
+                  )}
+
+                  {micError && (
+                    <p className="text-center text-xs text-red-400">
+                      {micError}
+                    </p>
                   )}
 
                   <form

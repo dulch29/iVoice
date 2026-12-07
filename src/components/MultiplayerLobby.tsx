@@ -27,7 +27,8 @@ import {
 } from '@/stories/registry';
 
 const BUILTIN_SUMMARIES = listStorySummaries();
-const POLL_INTERVAL_MS = 1500;
+const POLL_INTERVAL_MS = 2000;
+const MAX_CONSECUTIVE_404 = 3;
 const MP_NAME_STORAGE_KEY = 'ivoice:mp-name';
 
 function getSavedNickname(): string {
@@ -79,8 +80,14 @@ export function MultiplayerLobby({
   const [audioUnlocked, setAudioUnlocked] = useState(false);
 
   const enteredStageRef = useRef(false);
+  const missCountRef = useRef(0);
+  const roomRef = useRef<RoomPublicView | null>(room);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const linkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
 
   useEffect(() => {
     return () => {
@@ -107,21 +114,26 @@ export function MultiplayerLobby({
     );
   }, [selectedStoryId, customStories]);
 
+  const roomCode = room?.code ?? '';
+  const roomStatus = room?.status ?? null;
+
   // Poll room state while waiting in lobby
   useEffect(() => {
-    if (!room || !playerId) return;
-    if (room.status !== 'lobby') {
-      if (!enteredStageRef.current) {
+    if (!roomCode || !playerId || !roomStatus) return;
+    if (roomStatus !== 'lobby') {
+      if (!enteredStageRef.current && roomRef.current) {
         enteredStageRef.current = true;
-        onEnterStage(room, playerId);
+        onEnterStage(roomRef.current, playerId);
       }
       return;
     }
 
     let cancelled = false;
+    missCountRef.current = 0;
+
     const poll = async () => {
       try {
-        const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(roomCode)}`, {
           headers: {
             ...getApiHeaders(),
             'x-ivoice-player': playerId,
@@ -130,14 +142,18 @@ export function MultiplayerLobby({
         });
         if (cancelled) return;
         if (res.status === 404) {
-          setError('ห้องนี้ถูกปิดหรือหมดอายุแล้ว');
-          setRoom(null);
-          setPlayerId('');
+          missCountRef.current += 1;
+          if (missCountRef.current >= MAX_CONSECUTIVE_404) {
+            setError('ห้องนี้ถูกปิดหรือหมดอายุแล้ว');
+            setRoom(null);
+            setPlayerId('');
+          }
           return;
         }
         if (!res.ok) return;
         const data = (await res.json()) as { room?: RoomPublicView };
         if (cancelled || !data.room) return;
+        missCountRef.current = 0;
         setRoom(data.room);
         if (data.room.status !== 'lobby' && !enteredStageRef.current) {
           enteredStageRef.current = true;
@@ -156,7 +172,7 @@ export function MultiplayerLobby({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [room, playerId, onEnterStage]);
+  }, [roomCode, roomStatus, playerId, onEnterStage]);
 
   const handleUnlockAudio = async () => {
     try {

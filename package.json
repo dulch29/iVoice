@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
+    "@vercel/blob": "^2.9.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "inkjs": "^2.4.0",

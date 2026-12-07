@@ -1,3 +1,4 @@
+import { normalizeThaiForTts } from '@/lib/ai/thai-tts-normalize';
 import type {
   AmbientProfile,
   MoodType,
@@ -662,14 +663,14 @@ export class HorrorAudioEngine {
       const ctx = this.ctx;
       const source = ctx.createBufferSource();
       source.buffer = audioBuffer;
-      // Natural cadence per role (avoid speeding up male Edge voice which sounds metallic)
+      // Natural cadence per role (avoid speeding up voices which sounds metallic/chipmunky)
       source.playbackRate.value =
         speaker === 'narrator'
           ? 0.96
           : speaker === 'knight'
             ? 0.95
             : speaker === 'mint'
-              ? 1.03
+              ? 0.99
               : 0.88;
       this.activeSource = source;
       const auxSources: AudioScheduledSourceNode[] = [];
@@ -772,17 +773,21 @@ export class HorrorAudioEngine {
         hissFilter.connect(panner);
         hissSource.start(now);
         auxSources.push(hissSource);
-      } else if (speaker === 'knight') {
-        // Warm vocal EQ to smooth metallic TTS sheen on Knight's voice
+      } else if (speaker === 'knight' || speaker === 'mint' || speaker === 'narrator') {
+        // Warm de-harshing vocal EQ per role to smooth metallic TTS sheen
         const warmth = ctx.createBiquadFilter();
         warmth.type = 'lowshelf';
-        warmth.frequency.value = 180;
-        warmth.gain.value = 3.5;
+        warmth.frequency.value =
+          speaker === 'narrator' ? 150 : speaker === 'mint' ? 220 : 180;
+        warmth.gain.value =
+          speaker === 'narrator' ? 3.0 : speaker === 'mint' ? 2.5 : 3.5;
 
         const deharsh = ctx.createBiquadFilter();
         deharsh.type = 'highshelf';
-        deharsh.frequency.value = 3800;
-        deharsh.gain.value = -4.0;
+        deharsh.frequency.value =
+          speaker === 'narrator' ? 4200 : speaker === 'mint' ? 3400 : 3800;
+        deharsh.gain.value =
+          speaker === 'narrator' ? -3.0 : speaker === 'mint' ? -5.0 : -4.0;
 
         source.connect(warmth);
         warmth.connect(deharsh);
@@ -853,7 +858,8 @@ export class HorrorAudioEngine {
 
     return new Promise((resolve) => {
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
+      const spokenLine = normalizeThaiForTts(text) || text;
+      const utterance = new SpeechSynthesisUtterance(spokenLine);
       utterance.lang = 'th-TH';
 
       let rate = 0.96;

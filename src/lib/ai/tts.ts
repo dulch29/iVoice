@@ -8,6 +8,7 @@ import {
   getGeminiKeyCount,
   runWithGeminiKeyFailover,
 } from './gemini-keys';
+import { normalizeThaiForTts, splitThaiForGtts } from './thai-tts-normalize';
 import { pcm16ToWavBase64 } from './wav';
 
 const MAX_TTS_CACHE_ENTRIES = 60;
@@ -139,7 +140,9 @@ async function synthesizeWithElevenLabs(
 
   const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3';
   let voiceId = getElevenLabsVoiceId(req.speaker, gender);
-  const inputText = (req.spokenText || req.text).trim();
+  const inputText = normalizeThaiForTts(req.spokenText || req.text, {
+    keepAudioTags: true,
+  });
 
   const stability =
     req.mood === 'panic' || req.mood === 'whisper' ? 0.36 : 0.48;
@@ -218,10 +221,7 @@ async function synthesizeWithGemini(
 
   try {
     const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-    const cleanText = req.text
-      .replace(/\[[^\]]+\]/g, '')
-      .replace(/[&<>"]/g, ' ')
-      .trim();
+    const cleanText = normalizeThaiForTts(req.text);
 
     const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
 [อารมณ์: ${req.mood} | วิธีพากย์: ${req.deliveryNote}]
@@ -283,6 +283,23 @@ async function synthesizeWithGemini(
   }
 }
 
+function getEdgeProsody(
+  speaker: SpeakerId,
+  mood: MoodType
+): { rate: string; pitch: string } {
+  if (speaker === 'narrator') {
+    if (mood === 'whisper') return { rate: '-15%', pitch: '-7Hz' };
+    if (mood === 'panic') return { rate: '+2%', pitch: '-2Hz' };
+    if (mood === 'tense') return { rate: '-8%', pitch: '-4Hz' };
+    return { rate: '-10%', pitch: '-5Hz' };
+  }
+  // knight / other male characters
+  if (mood === 'panic') return { rate: '+9%', pitch: '+5Hz' };
+  if (mood === 'tense') return { rate: '+2%', pitch: '+3Hz' };
+  if (mood === 'whisper') return { rate: '-12%', pitch: '-3Hz' };
+  return { rate: '-3%', pitch: '+2Hz' };
+}
+
 async function synthesizeWithEdgeTts(
   req: TtsRequest,
   gender: 'male' | 'female'
@@ -293,14 +310,12 @@ async function synthesizeWithEdgeTts(
   }
   try {
     const voice = 'th-TH-NiwatNeural';
-    const cleanText = req.text
-      .replace(/\[[^\]]+\]/g, '')
-      .replace(/[&<>"]/g, ' ')
-      .trim();
+    const cleanText = normalizeThaiForTts(req.text);
+    const prosody = getEdgeProsody(req.speaker, req.mood);
     const tts = new MsEdgeTTS();
     await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 
-    const { audioStream } = tts.toStream(cleanText);
+    const { audioStream } = tts.toStream(cleanText, prosody);
 
     const chunks: Buffer[] = [];
     try {
@@ -347,43 +362,11 @@ async function synthesizeWithEdgeTts(
   }
 }
 
-function splitTextForGtts(text: string, maxLen = 170): string[] {
-  const cleaned = text.replace(/\[[^\]]+\]/g, '').replace(/\s+/g, ' ').trim();
-  if (cleaned.length <= maxLen) return [cleaned];
-
-  const pieces = cleaned.split(/(?<=[.!?…\s])/).filter(Boolean);
-  const chunks: string[] = [];
-  let current = '';
-
-  for (const piece of pieces) {
-    if ((current + piece).length > maxLen && current.trim()) {
-      chunks.push(current.trim());
-      current = piece;
-    } else {
-      current += piece;
-    }
-  }
-  if (current.trim()) chunks.push(current.trim());
-
-  // Hard-split any remaining overly long chunk
-  const finalChunks: string[] = [];
-  for (const c of chunks) {
-    if (c.length <= maxLen) {
-      finalChunks.push(c);
-    } else {
-      for (let i = 0; i < c.length; i += maxLen) {
-        finalChunks.push(c.slice(i, i + maxLen));
-      }
-    }
-  }
-  return finalChunks;
-}
-
 async function synthesizeWithGoogleTranslateTts(
   req: TtsRequest
 ): Promise<{ result: TtsResult | null; reason?: string }> {
   try {
-    const chunks = splitTextForGtts(req.text, 170);
+    const chunks = splitThaiForGtts(req.text, 160);
     const buffers: Buffer[] = [];
 
     for (const chunk of chunks) {

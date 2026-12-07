@@ -3,6 +3,10 @@ import { GoogleGenAI } from '@google/genai';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { getStoryById } from '@/stories/registry';
 import type { MoodType, SpeakerId, VoiceProviderType } from '@/stories/types';
+import {
+  getGeminiKeyCount,
+  runWithGeminiKeyFailover,
+} from './gemini-keys';
 import { pcm16ToWavBase64 } from './wav';
 
 const MAX_TTS_CACHE_ENTRIES = 60;
@@ -202,14 +206,11 @@ async function synthesizeWithGemini(
   req: TtsRequest,
   voiceName: string
 ): Promise<{ result: TtsResult | null; reason?: string }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return { result: null, reason: 'missing_gemini_key' };
+  if (getGeminiKeyCount() === 0) {
+    return { result: null, reason: 'missing_gemini_key' };
+  }
 
   try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { apiVersion: 'v1beta' },
-    });
     const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
     const cleanText = req.text.replace(/\[[^\]]+\]/g, '').trim();
 
@@ -217,19 +218,25 @@ async function synthesizeWithGemini(
 [อารมณ์: ${req.mood} | วิธีพากย์: ${req.deliveryNote}]
 "${cleanText}"`;
 
-    const response = await ai.models.generateContent({
-      model,
-      contents: directedPrompt,
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName,
+    const response = await runWithGeminiKeyFailover(async (apiKey) => {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { apiVersion: 'v1beta' },
+      });
+      return ai.models.generateContent({
+        model,
+        contents: directedPrompt,
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName,
+              },
             },
           },
         },
-      },
+      });
     });
 
     const parts = response.candidates?.[0]?.content?.parts ?? [];

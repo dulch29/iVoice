@@ -1,7 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import type { StoryBlueprint } from '@/stories/types';
-import { runWithGeminiRetry } from './retry';
+import {
+  getGeminiKeyCount,
+  runWithGeminiKeyFailover,
+} from './gemini-keys';
 import {
   CastMemberSchema,
   SegmentSchema,
@@ -205,10 +208,9 @@ export async function generateCustomEpisode(
 ): Promise<{ blueprint: StoryBlueprint; mode: 'gemini' | 'demo' }> {
   const startedAt = Date.now();
   const id = `custom-${Date.now().toString(36)}`;
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
 
-  if (!apiKey) {
+  if (getGeminiKeyCount() === 0) {
     const blueprint = buildFallbackCustomBlueprint(id, prompt);
     console.info(
       JSON.stringify({
@@ -224,10 +226,10 @@ export async function generateCustomEpisode(
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
     const systemPrompt = buildGeneratorPrompt(prompt);
 
-    const parsed = await runWithGeminiRetry(async () => {
+    const parsed = await runWithGeminiKeyFailover(async (apiKey) => {
+      const ai = new GoogleGenAI({ apiKey });
       const response = await ai.models.generateContent({
         model,
         contents: `สร้างตอนใหม่จากธีมนี้: "${prompt}"`,

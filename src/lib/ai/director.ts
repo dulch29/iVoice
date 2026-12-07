@@ -8,7 +8,10 @@ import type {
   StoryBlueprint,
   WorldState,
 } from '@/stories/types';
-import { runWithGeminiRetry } from './retry';
+import {
+  getGeminiKeyCount,
+  runWithGeminiKeyFailover,
+} from './gemini-keys';
 import { CrisisEventSchema, SegmentSchema } from './story-schema';
 
 const WorldStateUpdateSchema = z.object({
@@ -341,8 +344,55 @@ function logDirectorTelemetry(payload: {
   console.info(JSON.stringify({ event: 'director.turn', ...payload }));
 }
 
+async function callLocalOpenAiCompatible(
+  systemInstruction: string,
+  userPrompt: string
+): Promise<z.infer<typeof GameMasterOutputSchema> | null> {
+  const baseUrl = process.env.IVOICE_OPENAI_BASE_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl) return null;
+
+  const model = process.env.IVOICE_OPENAI_MODEL?.trim() || 'default';
+  const apiKey = process.env.IVOICE_OPENAI_API_KEY?.trim() || 'local';
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.85,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Local AI HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = data.choices?.[0]?.message?.content?.trim();
+    if (!raw) throw new Error('Empty Local AI response');
+    return GameMasterOutputSchema.parse(JSON.parse(raw));
+  } catch (error) {
+    console.warn('[iVoice Director] Local AI failed, falling back to Gemini:', error);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /**
- * World-State Sandbox Game Master (Gemini) with deterministic fallback (Demo Mode).
+ * World-State Sandbox Game Master (Local AI / Gemini Key Pool) with deterministic fallback (Demo Mode).
  */
 export async function generateNextTurn(
   blueprint: StoryBlueprint,
@@ -352,14 +402,17 @@ export async function generateNextTurn(
   playerNames?: string[]
 ): Promise<DirectorTurnResponse> {
   const startedAt = Date.now();
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
+  const hasLocalAi = Boolean(process.env.IVOICE_OPENAI_BASE_URL?.trim());
+  const hasGemini = getGeminiKeyCount() > 0;
+  const model = hasLocalAi
+    ? process.env.IVOICE_OPENAI_MODEL?.trim() || 'local-openai'
+    : process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
   const currentWorld = state.worldState || blueprint.initialWorldState;
   const endClockTime =
     blueprint.beats[blueprint.beats.length - 1]?.clockTime ??
     formatClockForBlueprint(blueprint, 0);
 
-  if (!apiKey) {
+  if (!hasLocalAi && !hasGemini) {
     const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);
     logDirectorTelemetry({
       storyId: blueprint.id,
@@ -373,11 +426,12 @@ export async function generateNextTurn(
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-
     const recentHistory = state.history
-      .slice(-8)
-      .map((h) => `${h.role === 'user' ? 'ผู้เล่น' : 'เหตุการณ์'}: ${h.summary}`)
+      .slice(-5)
+      .map(
+        (h) =>
+          `${h.role === 'user' ? 'ผู้เล่น' : 'เหตุการณ์'}: ${h.summary.slice(0, 220)}`
+      )
       .join('\n');
 
     const isCoop = Boolean(playerNames && playerNames.length > 1);
@@ -405,25 +459,34 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
 จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อน`;
 
     const systemInstruction = buildGameMasterPrompt(blueprint, playerNames);
-    const parsed = await runWithGeminiRetry(async () => {
-      const response = await ai.models.generateContent({
-        model,
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
-          temperature: 0.85,
-        },
-      });
+    const localParsed = hasLocalAi
+      ? await callLocalOpenAiCompatible(systemInstruction, userPrompt)
+      : null;
 
-      const rawText = response.text?.trim();
-      if (!rawText) {
-        throw new Error('Empty Game Master response');
-      }
+    const parsed =
+      localParsed ??
+      (await runWithGeminiKeyFailover(async (apiKey) => {
+        const ai = new GoogleGenAI({ apiKey });
+        const geminiModel =
+          process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
+        const response = await ai.models.generateContent({
+          model: geminiModel,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
+            temperature: 0.85,
+          },
+        });
 
-      return GameMasterOutputSchema.parse(JSON.parse(rawText));
-    });
+        const rawText = response.text?.trim();
+        if (!rawText) {
+          throw new Error('Empty Game Master response');
+        }
+
+        return GameMasterOutputSchema.parse(JSON.parse(rawText));
+      }));
 
     const nextWorld = applyWorldStateUpdate(
       currentWorld,

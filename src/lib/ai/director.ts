@@ -144,6 +144,11 @@ function buildGameMasterPrompt(
     ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)`
     : '';
 
+  const allowedSfxLine =
+    blueprint.ambience === 'car'
+      ? 'ใช้ได้เฉพาะ: none, radio_static, car_horn_distant, brakes_screech, phone_buzz, heartbeat_spike, whisper_sting, door_lock'
+      : 'ใช้ได้เฉพาะ: none, tape_click, door_lock, footsteps, knock, power_out, phone_buzz, heartbeat_spike, whisper_sting (ห้ามใช้ radio_static, car_horn_distant, brakes_screech ในฉากห้อง!)';
+
   return `คุณคือ **AI Game Master + นักเขียนบทละครวิทยุสยองขวัญภาษาไทย** ของเกม "${blueprint.title}"
 
 ฉากและบริบท:
@@ -166,17 +171,23 @@ ${endingLines}
    - **ล็อกหักมุม & True Ending:** ห้ามเฉลยจุดหักมุมสำคัญก่อนเทิร์น 3 และเบาะแส < 2 ชิ้น; ห้ามเข้า True Ending ก่อนเทิร์น 4 และเบาะแส < 2 ชิ้น
 4. **กลไกความสนุก — จังหวะวิกฤตนับถอยหลัง (\`crisis\`):**
    - เมื่อความตึงเครียดสูง (\`tension >= 55\`) และเป็นช่วงลุ้นระทึก (ห้ามใส่ในเทิร์นที่ 1 และห้ามใส่ติดกันทุกเทิร์น ควรมี 1–2 ครั้งต่อตอน) สามารถใส่ \`crisis: { seconds: 12, prompt: "คำถามสั้นเร่งด่วน 1 บรรทัด", timeoutAction: "ผลลัพธ์หากผู้เล่นนิ่งไม่ทันตอบ" }\` เพื่อบีบให้ผู้เล่นรีบตัดสินใจด้วยเสียง
-5. **คุมสรรพนามและจังหวะการเล่า:** ใช้สรรพนามของแต่ละตัวละครให้คงเส้นคงวาตลอดเรื่อง และ **สลับโครงสร้างการเปิดฉากในแต่ละเทิร์น** (อย่าขึ้นด้วยผู้บรรยายแล้วตามด้วย ${blueprint.cast.mint.name} ซ้ำแบบเดิมทุกเทิร์น บางเทิร์นให้เริ่มจากเสียง ${blueprint.cast.tape.name} หรือ ${blueprint.cast.knight.name} หรือบทสนทนาโต้เถียงทันที)
+5. **คุมสรรพนามและจังหวะการเล่า:**
+   - ตัวละครที่เป็นเพื่อนรุ่นเดียวกัน (${blueprint.cast.mint.name} / ${blueprint.cast.knight.name}) **ห้ามเรียกผู้เล่นว่า "คุณ" แบบทางการเด็ดขาด** ให้ใช้สรรพนามเพื่อนสนิทคงที่ตลอดเรื่อง (เช่น "เธอ/แก" หรือ "นาย/แก")
+   - **สลับโครงสร้างการเปิดฉากในแต่ละเทิร์น** (อย่าขึ้นด้วยผู้บรรยายแล้วตามด้วย ${blueprint.cast.mint.name} ซ้ำแบบเดิมทุกเทิร์น บางเทิร์นให้เริ่มจากเสียง ${blueprint.cast.tape.name} หรือ ${blueprint.cast.knight.name} หรือบทสนทนาโต้เถียงทันที)
+   - **SFX ต้องตรงฉาก:** ${allowedSfxLine}
 6. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ และเมื่อผู้เล่นจับพิรุธหรือค้นเจอหลักฐานจริง ให้ใส่ข้อความเบาะแสสั้นๆ ลงใน \`addClues\`
 7. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น) เพื่อนับถอยหลังสู่ ${endClockTime} น. หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศหลอนขึ้นตามสภาพปัจจุบัน
 8. **เงื่อนไขจบเกม (\`ended: true\`):**
    - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต หรือแก้ปม/หนีสำเร็จเมื่อผ่านเงื่อนไขเบาะแสแล้ว
    - หรือจบเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง ${endClockTime} น.) โดยเลือกฉากจบที่สอดคล้องกับ \`WorldState\` จริงที่สุด
    - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\`, \`endingTitle\`, \`endingSummary\` ให้ครบ (ห้ามใส่ \`crisis\`)
-9. **สไตล์บทพูดภาษาไทย:** เขียน 2–4 ท่อนสั้นๆ (ท่อนละ 1–2 ประโยค) เป็นภาษาไทยพูดจริงสไตล์ละครวิทยุ/หนังผีไทย แยก:
-   - \`text\`: ซับไตเติลสะอาด (ไม่มีแท็ก)
+9. **จังหวะภาษาพูดธรรมชาติ (ห้ามเหมือนคนอ่านสคริปต์!):**
+   - เขียน 2–3 ท่อนสั้นกระชับ (ท่อนละ 8–22 คำ ไม่ใช่เรียงความยาวเหยียด)
+   - ใช้ภาษาพูดคนไทยจริง มีคำลงท้ายและคำอุทานธรรมชาติ (เช่น "เดี๋ยวนะ...", "เฮ้ย...", "อ่ะ", "ป่ะ", "ดิ", "วะ") และเว้นจังหวะหายใจด้วย \`...\` ตรงจุดที่คนจริงชะงักหรือลังเล
+   - ตั้ง \`pauseMs\` ให้เหมือนคนคุยกันจริง (250–550 ระหว่างบทโต้ตอบเร็ว, 700–1100 เฉพาะหลังเสียงผีหรือจังหวะช็อก)
+   - \`text\`: ซับไตเติลสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**)
    - \`spokenText\`: ใส่แท็ก ElevenLabs \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` (ห้ามใช้ SSML \`<break>\`)
-10. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ
+10. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ และ **ห้ามใส่คำใบ้ที่สปอยล์จุดหักมุมตรงๆ ลงในตัวเลือก** (เช่น ห้ามเสนอให้ "เช็กเงาของมิ้นต์" หรือ "เช็กเบาะว่างข้างคนขับ" ก่อนที่ผู้เล่นจะพบพิรุธที่ชี้ไปทางนั้นจริง)
 11. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น${coopBlock}`;
 }
 
@@ -532,13 +543,25 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       ended: shouldEnd,
     });
 
+    const sanitizedSegments = parsed.segments.map((seg) => ({
+      ...seg,
+      text: seg.text.replace(/\[[^\]]+\]\s*/g, '').trim() || seg.text,
+      sfx:
+        blueprint.ambience !== 'car' &&
+        (seg.sfx === 'radio_static' ||
+          seg.sfx === 'car_horn_distant' ||
+          seg.sfx === 'brakes_screech')
+          ? 'tape_click'
+          : seg.sfx,
+    }));
+
     return {
       clockTime,
       currentBeat,
       tensionDelta: parsed.worldStateUpdate.tensionDelta ?? 8,
       trustDelta: parsed.worldStateUpdate.trustDelta,
       newClues: parsed.worldStateUpdate.addClues ?? [],
-      segments: parsed.segments,
+      segments: sanitizedSegments,
       choices: safeChoices,
       crisis:
         shouldEnd || state.turnCount < 2 || nextWorld.minutesLeft <= 1

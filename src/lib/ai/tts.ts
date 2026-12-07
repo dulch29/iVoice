@@ -287,9 +287,12 @@ async function synthesizeWithEdgeTts(
   req: TtsRequest,
   gender: 'male' | 'female'
 ): Promise<{ result: TtsResult | null; reason?: string }> {
+  // th-TH-PremwadeeNeural intermittently drops WS on long Thai lines; route female to gtts directly if needed
+  if (gender === 'female') {
+    return { result: null, reason: 'edge_female_skipped' };
+  }
   try {
-    const voice =
-      gender === 'female' ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
+    const voice = 'th-TH-NiwatNeural';
     const cleanText = req.text
       .replace(/\[[^\]]+\]/g, '')
       .replace(/[&<>"]/g, ' ')
@@ -341,6 +344,78 @@ async function synthesizeWithEdgeTts(
   } catch (error) {
     console.warn('[iVoice TTS] Edge Neural TTS error:', error);
     return { result: null, reason: 'edge_exception' };
+  }
+}
+
+function splitTextForGtts(text: string, maxLen = 170): string[] {
+  const cleaned = text.replace(/\[[^\]]+\]/g, '').replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxLen) return [cleaned];
+
+  const pieces = cleaned.split(/(?<=[.!?…\s])/).filter(Boolean);
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const piece of pieces) {
+    if ((current + piece).length > maxLen && current.trim()) {
+      chunks.push(current.trim());
+      current = piece;
+    } else {
+      current += piece;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+
+  // Hard-split any remaining overly long chunk
+  const finalChunks: string[] = [];
+  for (const c of chunks) {
+    if (c.length <= maxLen) {
+      finalChunks.push(c);
+    } else {
+      for (let i = 0; i < c.length; i += maxLen) {
+        finalChunks.push(c.slice(i, i + maxLen));
+      }
+    }
+  }
+  return finalChunks;
+}
+
+async function synthesizeWithGoogleTranslateTts(
+  req: TtsRequest
+): Promise<{ result: TtsResult | null; reason?: string }> {
+  try {
+    const chunks = splitTextForGtts(req.text, 170);
+    const buffers: Buffer[] = [];
+
+    for (const chunk of chunks) {
+      if (!chunk) continue;
+      const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=th&client=tw-ob&q=${encodeURIComponent(chunk)}`;
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        },
+      });
+      if (!res.ok) {
+        return { result: null, reason: `gtts_http_${res.status}` };
+      }
+      buffers.push(Buffer.from(await res.arrayBuffer()));
+    }
+
+    const merged = Buffer.concat(buffers);
+    if (merged.length === 0) {
+      return { result: null, reason: 'gtts_empty_audio' };
+    }
+
+    return {
+      result: {
+        audioBase64: merged.toString('base64'),
+        mimeType: 'audio/mpeg',
+        provider: 'gtts',
+      },
+    };
+  } catch (error) {
+    console.warn('[iVoice TTS] Google Thai TTS error:', error);
+    return { result: null, reason: 'gtts_exception' };
   }
 }
 
@@ -420,13 +495,27 @@ export async function synthesizeSpeech(
     return edge.result;
   }
 
+  const gtts = await synthesizeWithGoogleTranslateTts(req);
+  if (gtts.result) {
+    setTtsCache(cacheKey, gtts.result);
+    logTtsTelemetry({
+      storyId: req.storyId,
+      speaker: req.speaker,
+      provider: 'gtts',
+      cacheHit: false,
+      latencyMs: Date.now() - startedAt,
+      fallbackReason: edge.reason ?? gemini.reason ?? eleven.reason,
+    });
+    return gtts.result;
+  }
+
   logTtsTelemetry({
     storyId: req.storyId,
     speaker: req.speaker,
     provider: 'browser',
     cacheHit: false,
     latencyMs: Date.now() - startedAt,
-    fallbackReason: edge.reason ?? gemini.reason ?? eleven.reason,
+    fallbackReason: gtts.reason ?? edge.reason ?? gemini.reason ?? eleven.reason,
   });
   return null;
 }

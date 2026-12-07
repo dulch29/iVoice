@@ -176,6 +176,7 @@ export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
         text: 'อย่าเพิ่งกลับ... มีคนในห้องนี้ยังไม่ได้กลับบ้าน...',
         spokenText:
           '[whispers] อย่าเพิ่งกลับ... [pauses] มีคนในห้องนี้... ยังไม่ได้กลับบ้าน...',
+        audioUrl: '/audio/voices/clubroom-404/open-2.mp3',
         pauseMs: 700,
         sfx: 'tape_click',
       },
@@ -186,6 +187,7 @@ export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
         text: 'เฮ้ย อย่าเพิ่งไปแตะเครื่องอัดเสียงนะ... แกได้ยินใช่ไหม เมื่อกี้มันเสียงพี่พราว',
         spokenText:
           'เฮ้ย อย่าเพิ่งไปแตะเครื่องอัดเสียงนะ... [pauses] แกได้ยินใช่ไหม... เมื่อกี้มันเสียงพี่พราว',
+        audioUrl: '/audio/voices/clubroom-404/open-3.mp3',
         pauseMs: 450,
         sfx: 'none',
       },

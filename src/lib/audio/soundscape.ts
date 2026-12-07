@@ -661,6 +661,15 @@ export class HorrorAudioEngine {
       const ctx = this.ctx;
       const source = ctx.createBufferSource();
       source.buffer = audioBuffer;
+      // Subtle playbackRate differentiation so all 4 roles have distinct cadence & tone
+      source.playbackRate.value =
+        speaker === 'narrator'
+          ? 0.95
+          : speaker === 'knight'
+            ? 1.03
+            : speaker === 'mint'
+              ? 1.04
+              : 0.9;
       this.activeSource = source;
 
       // Spatial stereo panning per character for headphone immersion

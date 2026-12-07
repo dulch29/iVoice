@@ -581,6 +581,33 @@ export class HorrorAudioEngine {
     }
   }
 
+  public playImmediateAck(ambience: AmbientProfile): void {
+    if (this.muted) return;
+    this.playSfx(ambience === 'car' ? 'radio_static' : 'tape_click');
+  }
+
+  public playCrisisTick(urgent: boolean): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (!ctx || !sfxGain || this.muted) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = urgent ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(urgent ? 120 : 75, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(urgent ? 0.14 : 0.08, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+    osc.connect(gain);
+    gain.connect(sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
   public async playAudioBase64(
     base64: string,
     isTapeEffect: boolean,

@@ -80,6 +80,12 @@ export interface GameState {
   endingSummary?: string;
 }
 
+export interface CrisisEvent {
+  seconds: number;
+  prompt: string;
+  timeoutAction: string;
+}
+
 export interface DirectorTurnResponse {
   clockTime: string;
   currentBeat: number;
@@ -91,6 +97,7 @@ export interface DirectorTurnResponse {
   newClues?: string[];
   segments: NarrationSegment[];
   choices: StoryChoice[];
+  crisis?: CrisisEvent;
   worldState?: WorldState;
   inkStateJson?: string;
   ended: boolean;

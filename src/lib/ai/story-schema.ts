@@ -71,6 +71,12 @@ export const StoryEndingSchema = z.object({
   conditionSummary: z.string().min(1),
 });
 
+export const CrisisEventSchema = z.object({
+  seconds: z.number().int().min(8).max(20),
+  prompt: z.string().min(1).max(160),
+  timeoutAction: z.string().min(1).max(160),
+});
+
 export const DirectorTurnResponseSchema = z.object({
   clockTime: z.string().min(1),
   currentBeat: z.number().int().min(1),
@@ -90,6 +96,7 @@ export const DirectorTurnResponseSchema = z.object({
       hint: z.string().optional(),
     })
   ),
+  crisis: CrisisEventSchema.optional(),
   worldState: WorldStateSchema.optional(),
   inkStateJson: z.string().optional(),
   ended: z.boolean(),

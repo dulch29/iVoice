@@ -62,8 +62,12 @@ function buildGeneratorPrompt(userPrompt: string): string {
 4. beats: 5 ช่วงเวลา (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า (เช่น 01:00 -> 01:15)
 5. endings: 4 ฉากจบที่มี id, title, conditionSummary ชัดเจน
 6. truthSheet: ความจริง 5-6 ข้อที่ห้ามขัดแย้ง (ใครโกหก, ความลับ, สาเหตุ, วิธีรอด)
-7. openingSegments: 2-3 ท่อนสั้นๆ ภาษาไทยพูดจริง แยก text (ซับไตเติลสะอาด) และ spokenText (ใส่แท็ก ElevenLabs เช่น [whispers], [nervous], [pauses], ... ห้ามใช้ <break>)
-8. openingChoices: 3 ตัวเลือกสั้นๆ สำหรับเริ่มโต้ตอบ
+7. openingSegments: 3 ท่อนสั้นๆ สไตล์ Fears to Fathom (1st-person Grounded Intro) เพื่อไม่ให้ผู้เล่นงง:
+   - ท่อน 1 (narrator, mood: 'calm'): บอกชัดใน 1-2 ประโยคว่า "คุณคือใคร อยู่กับใคร ที่ไหน และมาทำภารกิจปกติอะไรคืนนี้"
+   - ท่อน 2 (mint, mood: 'tense'): ตัวละครคุยกับ "คุณ" ตรงๆ จากเรื่องปกติแล้วเริ่มสะดุดกับความผิดปกติแรกเล็กๆ พร้อมถามความเห็นคุณ
+   - ท่อน 3 (tape, mood: 'eerie'): สัญญาณหรือเสียงปริศนาแรกสั้นๆ (ยังไม่เฉลยผีเต็มตัว)
+   แยก text (ซับไตเติลสะอาด) และ spokenText (ใส่แท็ก ElevenLabs เช่น [whispers], [nervous], [pauses], ... ห้ามใช้ <break>)
+8. openingChoices: 3 ตัวเลือกสั้นๆ ที่เป็นธรรมชาติและสมจริงสำหรับเริ่มโต้ตอบ
 
 ตอบเป็น JSON เท่านั้น`;
 }

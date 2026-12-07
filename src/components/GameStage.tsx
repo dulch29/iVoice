@@ -119,6 +119,8 @@ export function GameStage() {
   const [voiceProvider, setVoiceProvider] =
     useState<VoiceProviderType>('browser');
   const [clueFlash, setClueFlash] = useState(false);
+  const [latestClueToast, setLatestClueToast] = useState<string | null>(null);
+  const [crisisSecondsLeft, setCrisisSecondsLeft] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const [drivingMode, setDrivingMode] = useState(false);
   const [drivingPaused, setDrivingPaused] = useState(false);
@@ -148,6 +150,7 @@ export function GameStage() {
   const notesBoxRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clueToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoListenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoListenDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -218,6 +221,7 @@ export function GameStage() {
       recognitionRef.current?.stop();
       void wakeLockRef.current?.release().catch(() => {});
       if (clueFlashTimerRef.current) clearTimeout(clueFlashTimerRef.current);
+      if (clueToastTimerRef.current) clearTimeout(clueToastTimerRef.current);
       if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
     };
   }, [clearAutoListenTimers]);
@@ -587,8 +591,9 @@ export function GameStage() {
       clearAutoListenTimers();
       consecutiveSilentTimeoutsRef.current = 0;
       engineRef.current?.stopSpeech();
-      engineRef.current?.playSfx('tape_click');
+      engineRef.current?.playImmediateAck(blueprint.ambience ?? 'room');
       engineRef.current?.startThinkingLoop();
+      setCrisisSecondsLeft(null);
       isPlayingQueueRef.current = false;
       setIsPlayingQueue(false);
       setTurnError('');
@@ -686,8 +691,19 @@ export function GameStage() {
         };
 
         if (mergedClues.length > gameState.cluesFound.length) {
+          const newestClue =
+            turn.newClues?.[turn.newClues.length - 1] ??
+            mergedClues[mergedClues.length - 1];
           engineRef.current?.playClueChime();
           setClueFlash(true);
+          if (newestClue) {
+            setLatestClueToast(newestClue);
+            if (clueToastTimerRef.current) clearTimeout(clueToastTimerRef.current);
+            clueToastTimerRef.current = setTimeout(
+              () => setLatestClueToast(null),
+              4200
+            );
+          }
           if (clueFlashTimerRef.current) clearTimeout(clueFlashTimerRef.current);
           clueFlashTimerRef.current = setTimeout(() => setClueFlash(false), 2600);
         }
@@ -888,6 +904,43 @@ export function GameStage() {
     if (target?.closest('button, a, input, form')) return;
     handleToggleMic();
   };
+
+  // Timed Crisis countdown: auto-triggers consequence if player freezes past 0s
+  useEffect(() => {
+    const crisis = currentTurn.crisis;
+    if (!started || !crisis || isPlayingQueue || isLoadingTurn || gameState.ended) {
+      return;
+    }
+
+    let remaining = crisis.seconds;
+    const initTimer = setTimeout(() => setCrisisSecondsLeft(remaining), 0);
+    const interval = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearInterval(interval);
+        setCrisisSecondsLeft(null);
+        void submitDecision(crisis.timeoutAction);
+        return;
+      }
+      setCrisisSecondsLeft(remaining);
+      if (remaining <= 5) {
+        engineRef.current?.playCrisisTick(remaining <= 3);
+      }
+    }, 1000);
+
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+      setCrisisSecondsLeft(null);
+    };
+  }, [
+    started,
+    currentTurn,
+    isPlayingQueue,
+    isLoadingTurn,
+    gameState.ended,
+    submitDecision,
+  ]);
 
   // Spacebar Push-to-Talk when not typing in an input
   useEffect(() => {
@@ -1172,7 +1225,9 @@ export function GameStage() {
         <div className="min-h-20 max-w-lg">
           {isLoadingTurn ? (
             <p className="text-sm text-muted-foreground">
-              เสียงรอบตัวเริ่มเปลี่ยนไป...
+              {blueprint.ambience === 'car'
+                ? 'เสียงยางบดถนนดังขึ้นในความเงียบ...'
+                : 'เสียงฝนข้างนอกกระทบกระจก...'}
             </p>
           ) : activeSegment ? (
             <p className="text-lg leading-relaxed text-zinc-100 md:text-xl">
@@ -1180,6 +1235,31 @@ export function GameStage() {
             </p>
           ) : null}
         </div>
+
+        {currentTurn.crisis &&
+          crisisSecondsLeft !== null &&
+          !isPlayingQueue &&
+          !isLoadingTurn &&
+          !gameState.ended && (
+            <div
+              role="alert"
+              className="flex w-full max-w-md items-center justify-between gap-4 border-l-2 border-red-700 bg-card px-3 py-2 text-left text-xs"
+            >
+              <span className="text-zinc-200">{currentTurn.crisis.prompt}</span>
+              <span className="shrink-0 font-mono text-red-400">
+                {crisisSecondsLeft}s
+              </span>
+            </div>
+          )}
+
+        {latestClueToast && !gameState.ended && (
+          <p
+            role="status"
+            className="border-l border-zinc-700 pl-3 text-xs text-zinc-300"
+          >
+            เบาะแสใหม่: {latestClueToast}
+          </p>
+        )}
 
         {drivingMode && !gameState.ended && (
           <p className="text-xs text-zinc-500">

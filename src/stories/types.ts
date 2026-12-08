@@ -162,6 +162,7 @@ export interface StoryBlueprint {
   premise: string;
   openingSummary?: string;
   ambience?: AmbientProfile;
+  backgroundImage?: string;
   truthSheet: string;
   initialWorldState: WorldState;
   cast: Record<SpeakerId, CastMember>;

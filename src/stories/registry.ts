@@ -37,6 +37,16 @@ export function getStoryOrDefault(id?: string): StoryBlueprint {
   return CLUBROOM_404_BLUEPRINT;
 }
 
+export const DEFAULT_MENU_BACKGROUND = '/images/menu-bg.jpg';
+
+export function getStoryBackgroundImage(
+  story?: Pick<StoryBlueprint, 'backgroundImage' | 'ambience'> | null
+): string {
+  if (story?.backgroundImage) return story.backgroundImage;
+  if (story?.ambience === 'car') return '/images/bg-highway-2am.jpg';
+  return DEFAULT_MENU_BACKGROUND;
+}
+
 export function listStorySummaries(): StorySummary[] {
   return Object.values(STORIES).map((story) => ({
     id: story.id,

@@ -7,7 +7,6 @@ import {
   Headphones,
   Mic,
   MicOff,
-  Play,
   Plus,
   Users,
   Volume2,
@@ -24,12 +23,16 @@ import {
   saveCustomStory,
   useCustomStories,
   useSavedRun,
+  useSavedStoryIds,
   type SavedRun,
 } from '@/lib/storage/progress';
 import {
+  DEFAULT_MENU_BACKGROUND,
+  getStoryBackgroundImage,
   getStoryById,
   listStorySummaries,
   STORIES,
+  STORY_THEME_LABELS,
   type StorySummary,
 } from '@/stories/registry';
 import type { StoryBlueprint } from '@/stories/types';
@@ -148,6 +151,28 @@ export function StartScreen({
   }, [selectedId, customStories]);
 
   const savedRun = useSavedRun(blueprint.id);
+  const allStoryIds = useMemo(
+    () => allSummaries.map((s) => s.id),
+    [allSummaries]
+  );
+  const savedStoryIds = useSavedStoryIds(allStoryIds);
+  const hasAnySavedRun = savedStoryIds.size > 0;
+
+  const activeBackground =
+    activePanel === 'episodes'
+      ? getStoryBackgroundImage(blueprint)
+      : DEFAULT_MENU_BACKGROUND;
+
+  const allBackgrounds = useMemo(() => {
+    const urls = new Set<string>([DEFAULT_MENU_BACKGROUND]);
+    for (const story of Object.values(STORIES)) {
+      urls.add(getStoryBackgroundImage(story));
+    }
+    for (const story of customStories) {
+      urls.add(getStoryBackgroundImage(story));
+    }
+    return Array.from(urls);
+  }, [customStories]);
 
   const handleToggleVoicePrompt = () => {
     if (isListeningPrompt) {
@@ -264,12 +289,20 @@ export function StartScreen({
 
   return (
     <main className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-zinc-950 text-foreground">
-      {/* Full-bleed dark VHS midnight backdrop */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-cover bg-center bg-no-repeat"
-        style={{ backgroundImage: "url('/images/menu-bg.jpg')" }}
-      />
+      {/* Full-bleed dark VHS midnight backdrops with smooth crossfade per episode */}
+      {allBackgrounds.map((bgUrl) => {
+        const isActive = bgUrl === activeBackground;
+        return (
+          <div
+            key={bgUrl}
+            aria-hidden="true"
+            className={`pointer-events-none fixed inset-0 bg-cover bg-center bg-no-repeat transition-opacity duration-700 ease-out motion-reduce:transition-none ${
+              isActive ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{ backgroundImage: `url('${bgUrl}')` }}
+          />
+        );
+      })}
       {/* Dark atmospheric vignette for razor-sharp text contrast */}
       <div
         aria-hidden="true"
@@ -310,7 +343,11 @@ export function StartScreen({
       <header className="relative z-20 mx-auto flex w-full max-w-5xl items-center justify-between px-6 pt-6 sm:px-10">
         <div className="flex items-center gap-2.5 font-mono text-xs text-zinc-300">
           <span className="h-2 w-2 rounded-full bg-red-600" />
-          <span>REC · {blueprint.openingTurn.clockTime}</span>
+          <span>
+            {activePanel === 'episodes'
+              ? `REC · ${blueprint.openingTurn.clockTime}`
+              : 'REC · IVOICE'}
+          </span>
           <span className="hidden text-zinc-500 sm:inline">·</span>
           <span className="hidden items-center gap-1.5 text-zinc-400 sm:inline-flex">
             <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
@@ -353,58 +390,41 @@ export function StartScreen({
 
       {/* Center Two-Column Fears-to-Fathom Stage */}
       <section className="relative z-20 mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-10 px-6 py-10 md:grid-cols-12 sm:px-10">
-        {/* Left Column: Title Lockup */}
+        {/* Left Column: Brand Intro on Main Menu, Episode Preview in Episodes */}
         <div className="flex flex-col gap-3 md:col-span-7">
           <span className="font-mono text-xs tracking-[0.22em] text-zinc-300 uppercase">
-            An Episodic Audio Horror
+            {activePanel === 'episodes' && blueprint.theme
+              ? STORY_THEME_LABELS[blueprint.theme]
+              : 'An Episodic Audio Horror'}
           </span>
 
           <h1 className="ivoice-title-crt text-5xl font-black tracking-tighter text-rose-500 sm:text-6xl md:text-7xl">
             IVOICE
           </h1>
 
-          <p className="text-sm font-semibold tracking-wide text-amber-400 sm:text-base">
-            {blueprint.title}
-          </p>
+          <div
+            key={activePanel === 'episodes' ? `ep-${blueprint.id}` : 'brand-intro'}
+            className="ivoice-fade-in flex flex-col gap-2"
+          >
+            <p className="text-sm font-semibold tracking-wide text-amber-400 sm:text-base">
+              {activePanel === 'episodes'
+                ? blueprint.title
+                : 'ละครวิทยุสยองขวัญที่คุณกำหนดชะตาด้วยเสียง'}
+            </p>
 
-          <p className="mt-1 max-w-md text-sm leading-relaxed text-zinc-300">
-            {blueprint.premise}
-          </p>
+            <p className="max-w-md text-sm leading-relaxed text-zinc-300">
+              {activePanel === 'episodes'
+                ? blueprint.premise
+                : 'สวมหูฟัง เปิดไมค์ แล้วก้าวเข้าไปอยู่ในเหตุการณ์จริง — ทุกคำพูด คำถาม และการตัดสินใจของคุณจะเปลี่ยนเรื่องราวสดๆ ในเวลา 15 นาที'}
+            </p>
 
-          {activePanel === null && (
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              {savedRun ? (
-                <Button
-                  type="button"
-                  variant="default"
-                  size="default"
-                  onClick={() => onResume(savedRun, blueprint)}
-                >
-                  <Play className="h-4 w-4" />
-                  เล่นต่อ ({savedRun.gameState.clockTime})
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="default"
-                  size="default"
-                  onClick={() => onNewGame(blueprint)}
-                >
-                  <Play className="h-4 w-4" />
-                  เริ่มฟังเทปนี้
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="secondary"
-                size="default"
-                onClick={onMultiplayer}
-              >
-                <Users className="h-4 w-4" />
-                Co-op 2–4 คน
-              </Button>
-            </div>
-          )}
+            {activePanel === 'episodes' && blueprint.goal && (
+              <p className="mt-1 max-w-md border-l border-red-800/80 pl-3 text-xs leading-relaxed text-zinc-400">
+                <span className="font-medium text-zinc-200">เป้าหมาย: </span>
+                {blueprint.goal}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Right Column: Main Menu OR Active Sub-Panel */}
@@ -414,25 +434,35 @@ export function StartScreen({
               aria-label="Main menu"
               className="flex flex-col items-start gap-2 md:pl-8"
             >
-              {menuItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseEnter={() => onUiClick?.('hover')}
-                  onClick={() => {
-                    onUiClick?.('select');
-                    setActivePanel(item.id);
-                  }}
-                  className="group flex w-full cursor-pointer flex-col items-start border-l-2 border-transparent py-1.5 pl-3 text-left transition-all duration-150 ease-out hover:border-rose-500 hover:pl-4 focus-visible:border-rose-500 focus-visible:outline-none"
-                >
-                  <span className="text-2xl font-bold tracking-tight text-zinc-100 transition-colors duration-150 group-hover:text-white sm:text-3xl">
-                    {item.label}
-                  </span>
-                  <span className="text-xs text-zinc-400 transition-colors duration-150 group-hover:text-zinc-300">
-                    {item.hint}
-                  </span>
-                </button>
-              ))}
+              {menuItems.map((item) => {
+                const showContinue = item.id === 'episodes' && hasAnySavedRun;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseEnter={() => onUiClick?.('hover')}
+                    onClick={() => {
+                      onUiClick?.('select');
+                      setActivePanel(item.id);
+                    }}
+                    className="group flex w-full cursor-pointer flex-col items-start border-l-2 border-transparent py-1.5 pl-3 text-left transition-[transform,border-color,color] duration-150 ease-out hover:translate-x-1 hover:border-rose-500 focus-visible:border-rose-500 focus-visible:outline-none motion-reduce:transition-none motion-reduce:hover:translate-x-0"
+                  >
+                    <span className="flex items-baseline gap-3">
+                      <span className="text-2xl font-bold tracking-tight text-zinc-100 transition-colors duration-150 group-hover:text-white sm:text-3xl">
+                        {item.label}
+                      </span>
+                      {showContinue && (
+                        <span className="font-mono text-xs font-medium text-amber-400">
+                          Continue
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-xs text-zinc-400 transition-colors duration-150 group-hover:text-zinc-300">
+                      {item.hint}
+                    </span>
+                  </button>
+                );
+              })}
             </nav>
           ) : (
             <div
@@ -465,6 +495,7 @@ export function StartScreen({
                   <StorySelector
                     stories={allSummaries}
                     selectedId={blueprint.id}
+                    savedStoryIds={savedStoryIds}
                     onSelect={setSelectedId}
                   />
 

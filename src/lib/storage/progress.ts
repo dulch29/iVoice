@@ -133,6 +133,28 @@ export function useSavedRun(storyId: string): SavedRun | null {
   return useMemo(() => parseSavedRun(raw, storyId), [raw, storyId]);
 }
 
+export function useSavedStoryIds(storyIds: string[]): Set<string> {
+  const keyList = storyIds.join('|');
+  const snapshot = useSyncExternalStore(
+    subscribeProgress,
+    () => {
+      const saved: string[] = [];
+      for (const id of storyIds) {
+        if (parseSavedRun(readRaw(saveKey(id)), id)) {
+          saved.push(id);
+        }
+      }
+      return saved.join('|');
+    },
+    () => ''
+  );
+  return useMemo(
+    () => new Set(snapshot ? snapshot.split('|') : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [snapshot, keyList]
+  );
+}
+
 export function useUnlockedEndingIds(storyId: string): string[] {
   const raw = useSyncExternalStore(
     subscribeProgress,

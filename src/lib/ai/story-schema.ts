@@ -127,6 +127,7 @@ export const StoryBlueprintSchema = z.object({
   premise: z.string().min(1).max(1000),
   openingSummary: z.string().max(500).optional(),
   ambience: z.enum(['room', 'car']).optional(),
+  backgroundImage: z.string().max(300).optional(),
   truthSheet: z.string().min(1).max(4000),
   initialWorldState: WorldStateSchema,
   cast: z.object({

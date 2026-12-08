@@ -10,8 +10,6 @@ import {
 } from 'react';
 import {
   ArrowLeft,
-  Check,
-  Copy,
   FastForward,
   Headphones,
   Mic,
@@ -23,7 +21,10 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { CaseTapeSummary } from '@/components/CaseTapeSummary';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
+import { TurnProcessingBeat } from '@/components/TurnProcessingBeat';
+import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,6 +33,7 @@ import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
+import { getGameOptions, useGameOptions } from '@/lib/storage/options';
 import type {
   NarrationSegment,
   SpeakerId,
@@ -59,6 +61,14 @@ const MAX_INPUT_LENGTH = 500;
 const POLL_INTERVAL_MS = 2000;
 const MAX_CONSECUTIVE_404 = 3;
 const SFX_LEAD_MS = 400;
+const IMPACT_SFX = new Set([
+  'power_out',
+  'knock',
+  'heartbeat_spike',
+  'brakes_screech',
+  'whisper_sting',
+  'door_lock',
+]);
 
 function formatSpeakerLabel(
   blueprint: StoryBlueprint,
@@ -105,6 +115,11 @@ export function MultiplayerStage({
   const [micError, setMicError] = useState('');
   const [needsAudioTap, setNeedsAudioTap] = useState(false);
   const [noThaiVoice, setNoThaiVoice] = useState(false);
+  const [impactFlash, setImpactFlash] = useState(false);
+  const [skippedCurrent, setSkippedCurrent] = useState(false);
+  const gameOptions = useGameOptions();
+  const impactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastWhisperRef = useRef<string | null>(null);
 
   const micSupported = useSyncExternalStore(
     () => () => {},
@@ -154,8 +169,34 @@ export function MultiplayerStage({
       if (clueFlashTimerRef.current) clearTimeout(clueFlashTimerRef.current);
       if (clueToastTimerRef.current) clearTimeout(clueToastTimerRef.current);
       if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+      if (impactTimerRef.current) clearTimeout(impactTimerRef.current);
     };
   }, [engineRef]);
+
+  const triggerHorrorImpact = useCallback(() => {
+    if (!getGameOptions().vhsEffects) return;
+    setImpactFlash(true);
+    if (impactTimerRef.current) clearTimeout(impactTimerRef.current);
+    impactTimerRef.current = setTimeout(() => setImpactFlash(false), 210);
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate([50, 35, 90]);
+      } catch {
+        // ignore vibration permission failures
+      }
+    }
+  }, []);
+
+  // Subtle whisper sting when this player receives a private Secret Whisper
+  useEffect(() => {
+    if (
+      room.selfSecretWhisper &&
+      room.selfSecretWhisper !== lastWhisperRef.current
+    ) {
+      lastWhisperRef.current = room.selfSecretWhisper;
+      engineRef.current?.playSfx('whisper_sting');
+    }
+  }, [room.selfSecretWhisper, engineRef]);
 
   const getWaveformData = useCallback(
     (target: Uint8Array<ArrayBuffer>) =>
@@ -256,6 +297,7 @@ export function MultiplayerStage({
         nextAudioPromise =
           i + 1 < segments.length ? fetchSegmentTts(segments[i + 1]) : null;
 
+        setSkippedCurrent(false);
         setActiveSegment(seg);
 
         const data = currentAudioPromise
@@ -267,8 +309,13 @@ export function MultiplayerStage({
 
         if (seg.sfx && seg.sfx !== 'none') {
           engine.playSfx(seg.sfx);
+          if (IMPACT_SFX.has(seg.sfx)) {
+            triggerHorrorImpact();
+          }
           await new Promise((r) => setTimeout(r, SFX_LEAD_MS));
           if (isStale()) break;
+        } else if (seg.mood === 'panic') {
+          triggerHorrorImpact();
         }
 
         let needsBrowserVoice = true;
@@ -309,7 +356,7 @@ export function MultiplayerStage({
         setIsPlayingQueue(false);
       }
     },
-    [ensureEngine]
+    [ensureEngine, triggerHorrorImpact]
   );
 
   // Sync audio playback ONLY when turnVersion actually advances (never cancelled by polling)
@@ -678,6 +725,7 @@ export function MultiplayerStage({
     recognitionRef.current = rec;
     setMicError('');
     setIsListening(true);
+    engineRef.current?.playMicClick('open');
     try {
       rec.start();
     } catch {
@@ -700,6 +748,7 @@ export function MultiplayerStage({
     if (isListening && recognitionRef.current) {
       recognitionRef.current.stop();
       setIsListening(false);
+      engineRef.current?.playMicClick('close');
       engineRef.current?.setSpeaking(false);
     }
   }, [isListening, engineRef]);
@@ -747,6 +796,7 @@ export function MultiplayerStage({
     queueRunRef.current += 1;
     engineRef.current?.stopSpeech();
     setIsPlayingQueue(false);
+    setSkippedCurrent(true);
     const lastSeg =
       currentTurn.segments[currentTurn.segments.length - 1] || null;
     setActiveSegment(lastSeg);
@@ -779,7 +829,17 @@ export function MultiplayerStage({
   const flickers = lightsOut && gameState.tension >= 50;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-between px-6 py-6">
+    <main
+      className={`mx-auto flex min-h-screen max-w-2xl flex-col justify-between px-6 py-6 ${
+        impactFlash ? 'ivoice-shake' : ''
+      }`}
+    >
+      {impactFlash && gameOptions.vhsEffects && (
+        <div
+          aria-hidden="true"
+          className="ivoice-glitch-flash pointer-events-none fixed inset-0 z-30"
+        />
+      )}
       {needsPasscode && (
         <PasscodePrompt
           onSubmit={() => {
@@ -966,11 +1026,19 @@ export function MultiplayerStage({
         )}
 
         <div className="flex items-center gap-2 text-xs tracking-wide">
+          {isListening && (
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
+              REC
+            </span>
+          )}
           <span
             className={
-              isTapeSpeaking
+              isTapeSpeaking || activeSegment?.mood === 'panic'
                 ? 'font-medium text-red-400'
-                : 'text-muted-foreground'
+                : activeSegment?.mood === 'revelation'
+                  ? 'font-medium text-amber-400'
+                  : 'text-muted-foreground'
             }
           >
             {activeSegment
@@ -983,21 +1051,43 @@ export function MultiplayerStage({
           getWaveformData={getWaveformData}
           isSpeaking={isPlayingQueue}
           isListening={isListening}
+          isProcessing={isResolving}
           isTape={isTapeSpeaking}
           tension={gameState.tension}
         />
 
-        <div className="min-h-20 max-w-lg">
+        <div className="min-h-20 w-full max-w-lg">
           {isResolving ? (
-            <p className="text-sm text-muted-foreground">
-              กำลังร้อยเรียงการกระทำของทุกคนในห้อง...
-            </p>
+            <TurnProcessingBeat
+              actions={
+                room.lastTurnActions.length > 0
+                  ? room.lastTurnActions
+                  : undefined
+              }
+            />
           ) : activeSegment ? (
-            <p className="text-lg leading-relaxed text-zinc-100 md:text-xl">
-              {activeSegment.text}
-            </p>
+            <TypewriterSubtitle
+              text={activeSegment.text}
+              isPlaying={isPlayingQueue}
+              mood={activeSegment.mood}
+              instant={skippedCurrent}
+            />
           ) : null}
         </div>
+
+        {room.selfSecretWhisper && !isResolving && !gameState.ended && (
+          <div
+            role="status"
+            className="w-full max-w-md border-l-2 border-red-700 bg-red-950/20 px-3 py-2 text-left text-xs"
+          >
+            <span className="block font-mono text-red-400">
+              เสียงกระซิบถึงคุณคนเดียว
+            </span>
+            <span className="mt-0.5 block italic text-zinc-200">
+              “{room.selfSecretWhisper}”
+            </span>
+          </div>
+        )}
 
         {room.lastTurnActions.length > 0 && !isResolving && !gameState.ended && (
           <div className="flex flex-wrap justify-center gap-2 text-xs text-zinc-500">
@@ -1069,47 +1159,31 @@ export function MultiplayerStage({
       {/* Co-op Action Footer */}
       <footer className="border-t border-zinc-900 pt-5">
         {gameState.ended ? (
-          <div className="flex flex-col items-center gap-4 py-2 text-center">
-            <span className="font-mono text-xs text-red-400">
-              {gameState.clockTime} น.
-            </span>
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">
-              {gameState.endingTitle}
-            </h2>
-            <p className="max-w-md text-sm leading-relaxed text-zinc-400">
-              {gameState.endingSummary}
-            </p>
-            <Button variant="secondary" onClick={() => void handleCopyShare()}>
-              {shareCopied ? (
-                <>
-                  <Check className="h-4 w-4 text-red-400" />
-                  คัดลอกแล้ว
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4" />
-                  คัดลอกผลลัพธ์ไปอวดเพื่อน
-                </>
-              )}
-            </Button>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              {room.isHost && (
-                <Button
-                  variant="default"
-                  disabled={isRematching}
-                  onClick={() => void handleRematch()}
-                >
-                  {isRematching ? 'กำลังเริ่มใหม่...' : 'เล่นใหม่อีกครั้งพร้อมกัน'}
-                </Button>
-              )}
-              <Button
-                variant="secondary"
-                onClick={() => void handleLeaveRoom()}
-              >
-                ออกจากห้อง
-              </Button>
-            </div>
-          </div>
+          <CaseTapeSummary
+            storyTitle={blueprint.title}
+            clockTime={gameState.clockTime}
+            endingTitle={gameState.endingTitle}
+            endingSummary={gameState.endingSummary}
+            cluesCount={gameState.cluesFound.length}
+            peakTension={room.peakTension}
+            players={room.players.map((p) => ({
+              name: p.name,
+              isHost: p.isHost,
+            }))}
+            shareCopied={shareCopied}
+            onCopyShare={() => void handleCopyShare()}
+            primaryActionLabel={
+              room.isHost
+                ? isRematching
+                  ? 'กำลังเริ่มใหม่...'
+                  : 'เล่นใหม่อีกครั้งพร้อมกัน'
+                : undefined
+            }
+            primaryActionDisabled={isRematching}
+            onPrimaryAction={room.isHost ? () => void handleRematch() : undefined}
+            secondaryActionLabel="ออกจากห้อง"
+            onSecondaryAction={() => void handleLeaveRoom()}
+          />
         ) : (
           <div className="flex flex-col gap-4">
             {actionError && (

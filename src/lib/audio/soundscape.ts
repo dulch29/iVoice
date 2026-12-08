@@ -73,6 +73,7 @@ export class HorrorAudioEngine {
   } | null = null;
 
   private muted = false;
+  private masterVolume = 0.88;
   private tension = 25;
   private speaking = false;
   private initialized = false;
@@ -98,7 +99,7 @@ export class HorrorAudioEngine {
     const ctx = this.ctx;
 
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.88;
+    this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
     this.masterGain.connect(ctx.destination);
 
     this.analyser = ctx.createAnalyser();
@@ -350,11 +351,22 @@ export class HorrorAudioEngine {
     osc2.start();
   }
 
+  public setMasterVolume(volume: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, volume));
+    if (this.ctx && this.masterGain && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(
+        this.masterVolume,
+        this.ctx.currentTime,
+        0.05
+      );
+    }
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.ctx && this.masterGain) {
       this.masterGain.gain.setTargetAtTime(
-        muted ? 0 : 0.88,
+        muted ? 0 : this.masterVolume,
         this.ctx.currentTime,
         0.05
       );
@@ -586,6 +598,90 @@ export class HorrorAudioEngine {
   public playImmediateAck(ambience: AmbientProfile): void {
     if (this.muted) return;
     this.playSfx(ambience === 'car' ? 'radio_static' : 'tape_click');
+  }
+
+  /** Subtle mechanical VHS/tape-deck UI click for Fears-to-Fathom menu navigation. */
+  public playUiClick(type: 'hover' | 'select' | 'back' = 'select'): void {
+    if (this.muted || !this.ctx || !this.sfxGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    if (type === 'hover') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.025);
+      gain.gain.setValueAtTime(0.022, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.032);
+      return;
+    }
+
+    osc.type = 'triangle';
+    const startFreq = type === 'back' ? 240 : 320;
+    const endFreq = type === 'back' ? 110 : 145;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.045);
+    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.052);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.058);
+  }
+
+  /** Walkie-talkie / tape recorder relay click when opening or closing mic. */
+  public playMicClick(state: 'open' | 'close'): void {
+    if (this.muted || !this.ctx || !this.sfxGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    if (state === 'open') {
+      osc.frequency.setValueAtTime(680, now);
+      osc.frequency.setValueAtTime(920, now + 0.018);
+    } else {
+      osc.frequency.setValueAtTime(760, now);
+      osc.frequency.setValueAtTime(480, now + 0.018);
+    }
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1400;
+    filter.Q.value = 1.6;
+
+    gain.gain.setValueAtTime(0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.05);
+  }
+
+  /** Low-level night ambience for the main menu (35% of normal in-game level). */
+  public async startMenuAmbience(enabled: boolean): Promise<void> {
+    if (!enabled) {
+      this.stopMenuAmbience();
+      return;
+    }
+    await this.init();
+    if (!this.ctx || !this.ambientGain || !this.droneGain) return;
+    const now = this.ctx.currentTime;
+    this.ambientGain.gain.setTargetAtTime(0.14, now, 0.45);
+    this.droneGain.gain.setTargetAtTime(0.06, now, 0.45);
+  }
+
+  public stopMenuAmbience(): void {
+    if (!this.ctx || !this.ambientGain || !this.droneGain) return;
+    const now = this.ctx.currentTime;
+    this.ambientGain.gain.setTargetAtTime(0.0001, now, 0.25);
+    this.droneGain.gain.setTargetAtTime(0.0001, now, 0.25);
   }
 
   public playCrisisTick(urgent: boolean): void {

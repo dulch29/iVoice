@@ -6,6 +6,7 @@ interface WaveformVisualizerProps {
   getWaveformData: (target: Uint8Array<ArrayBuffer>) => boolean;
   isSpeaking: boolean;
   isListening?: boolean;
+  isProcessing?: boolean;
   isTape: boolean;
   tension: number;
 }
@@ -14,6 +15,7 @@ export function WaveformVisualizer({
   getWaveformData,
   isSpeaking,
   isListening = false,
+  isProcessing = false,
   isTape,
   tension,
 }: WaveformVisualizerProps) {
@@ -45,7 +47,9 @@ export function WaveformVisualizer({
       ctx.stroke();
 
       const hasAudio = isSpeaking ? getWaveformData(buffer) : false;
-      const useCrimson = isTape || isListening || tension >= 75;
+      const showProcessingWave = isProcessing && !isListening && !isSpeaking;
+      const useCrimson =
+        isTape || isListening || showProcessingWave || tension >= 75;
       ctx.strokeStyle = useCrimson ? '#b91c1c' : '#a1a1aa';
       ctx.lineWidth = 1.5;
 
@@ -90,6 +94,18 @@ export function WaveformVisualizer({
             else ctx.lineTo(x, y);
           }
         }
+      } else if (showProcessingWave) {
+        phase += 0.11;
+        for (let x = 0; x <= width; x += 4) {
+          const env = Math.sin((x / width) * Math.PI);
+          const y =
+            midY +
+            Math.sin(x * 0.04 + phase) * 8 * env +
+            Math.sin(x * 0.13 - phase * 1.7) * 2.5 * env +
+            Math.cos(x * 0.085 + phase * 2.3) * 1.5 * env;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
       } else {
         phase += 0.025;
         for (let x = 0; x <= width; x += 6) {
@@ -105,7 +121,7 @@ export function WaveformVisualizer({
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [getWaveformData, isSpeaking, isListening, isTape, tension]);
+  }, [getWaveformData, isSpeaking, isListening, isProcessing, isTape, tension]);
 
   return (
     <div className="w-full py-2">

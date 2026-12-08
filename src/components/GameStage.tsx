@@ -11,8 +11,6 @@ import {
 import {
   ArrowLeft,
   Car,
-  Check,
-  Copy,
   FastForward,
   Mic,
   MicOff,
@@ -22,11 +20,14 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { CaseTapeSummary } from '@/components/CaseTapeSummary';
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
 import { MultiplayerStage } from '@/components/MultiplayerStage';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StartScreen } from '@/components/StartScreen';
+import { TurnProcessingBeat } from '@/components/TurnProcessingBeat';
+import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WaveformVisualizer } from '@/components/WaveformVisualizer';
@@ -34,6 +35,7 @@ import { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
+import { getGameOptions, useGameOptions } from '@/lib/storage/options';
 import {
   clearSavedRun,
   getCustomStoryById,
@@ -81,6 +83,14 @@ interface WakeLockSentinelLike {
 const MAX_INPUT_LENGTH = 500;
 // Sound effect leads the voice line slightly, but only starts once the voice is ready
 const SFX_LEAD_MS = 400;
+const IMPACT_SFX = new Set([
+  'power_out',
+  'knock',
+  'heartbeat_spike',
+  'brakes_screech',
+  'whisper_sting',
+  'door_lock',
+]);
 
 function formatSpeakerLabel(
   blueprint: StoryBlueprint,
@@ -137,6 +147,11 @@ export function GameStage() {
   const [turnError, setTurnError] = useState('');
   const [micError, setMicError] = useState('');
   const [noThaiVoice, setNoThaiVoice] = useState(false);
+  const [peakTension, setPeakTension] = useState(25);
+  const [impactFlash, setImpactFlash] = useState(false);
+  const [skippedCurrent, setSkippedCurrent] = useState(false);
+  const gameOptions = useGameOptions();
+  const impactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const micSupported = useSyncExternalStore(
     () => () => {},
@@ -233,8 +248,23 @@ export function GameStage() {
       if (clueFlashTimerRef.current) clearTimeout(clueFlashTimerRef.current);
       if (clueToastTimerRef.current) clearTimeout(clueToastTimerRef.current);
       if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+      if (impactTimerRef.current) clearTimeout(impactTimerRef.current);
     };
   }, [clearAutoListenTimers]);
+
+  const triggerHorrorImpact = useCallback(() => {
+    if (!getGameOptions().vhsEffects) return;
+    setImpactFlash(true);
+    if (impactTimerRef.current) clearTimeout(impactTimerRef.current);
+    impactTimerRef.current = setTimeout(() => setImpactFlash(false), 210);
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate([50, 35, 90]);
+      } catch {
+        // ignore vibration permission failures
+      }
+    }
+  }, []);
 
   // Screen Wake Lock while Driving Mode is active
   useEffect(() => {
@@ -286,6 +316,7 @@ export function GameStage() {
     if (!engineRef.current) {
       engineRef.current = new HorrorAudioEngine();
     }
+    engineRef.current.setMasterVolume(getGameOptions().masterVolume);
     await engineRef.current.init();
     return engineRef.current;
   }, []);
@@ -409,6 +440,7 @@ export function GameStage() {
         nextAudioPromise =
           i + 1 < segments.length ? fetchSegmentTts(segments[i + 1]) : null;
 
+        setSkippedCurrent(false);
         setActiveSegment(seg);
         if (record) {
           pendingTranscriptRef.current.segments.shift();
@@ -428,8 +460,13 @@ export function GameStage() {
         // Play the cue only now that the voice is ready, so effects never run ahead of it
         if (seg.sfx && seg.sfx !== 'none') {
           engine.playSfx(seg.sfx);
+          if (IMPACT_SFX.has(seg.sfx)) {
+            triggerHorrorImpact();
+          }
           await new Promise((r) => setTimeout(r, SFX_LEAD_MS));
           if (isStale()) break;
+        } else if (seg.mood === 'panic') {
+          triggerHorrorImpact();
         }
 
         let needsBrowserVoice = true;
@@ -492,11 +529,16 @@ export function GameStage() {
         }, 280);
       }
     },
-    [ensureEngine, clearAutoListenTimers, micSupported]
+    [ensureEngine, clearAutoListenTimers, micSupported, triggerHorrorImpact]
   );
 
-  const handleStartGame = async (storyBlueprint: StoryBlueprint) => {
+  const handleStartGame = async (
+    storyBlueprint: StoryBlueprint,
+    opts?: { drivingMode?: boolean }
+  ) => {
     const freshState = createGameState(storyBlueprint);
+    const nextDriving =
+      opts?.drivingMode ?? getGameOptions().defaultDrivingMode;
     sessionRef.current += 1;
     queueRunRef.current += 1;
     pendingTranscriptRef.current = { blueprint: null, segments: [] };
@@ -508,6 +550,9 @@ export function GameStage() {
     setActiveSegment(null);
     setShowNotes(false);
     setTurnError('');
+    setPeakTension(freshState.tension);
+    setSkippedCurrent(false);
+    setDrivingMode(nextDriving);
     setDrivingPaused(false);
     setStarted(true);
 
@@ -555,7 +600,8 @@ export function GameStage() {
 
   const handleResumeGame = async (
     run: SavedRun,
-    selectedBlueprint: StoryBlueprint
+    selectedBlueprint: StoryBlueprint,
+    opts?: { drivingMode?: boolean }
   ) => {
     const resolved =
       getStoryById(run.gameState.storyId) ??
@@ -573,6 +619,11 @@ export function GameStage() {
       run.currentTurn.segments[run.currentTurn.segments.length - 1] ?? null
     );
     setTurnError('');
+    setPeakTension(run.gameState.tension);
+    setSkippedCurrent(true);
+    if (opts?.drivingMode !== undefined) {
+      setDrivingMode(opts.drivingMode);
+    }
     setDrivingPaused(false);
     setStarted(true);
 
@@ -587,6 +638,7 @@ export function GameStage() {
     engineRef.current?.stopSpeech();
     isPlayingQueueRef.current = false;
     setIsPlayingQueue(false);
+    setSkippedCurrent(true);
     const lastSeg =
       currentTurn.segments[currentTurn.segments.length - 1] || null;
     setActiveSegment(lastSeg);
@@ -756,6 +808,7 @@ export function GameStage() {
         ]);
         engineRef.current?.stopThinkingLoop();
         setGameState(updatedState);
+        setPeakTension((prev) => Math.max(prev, nextTension));
         setCurrentTurn(turn);
         engineRef.current?.setTension(nextTension);
         isLoadingTurnRef.current = false;
@@ -897,6 +950,7 @@ export function GameStage() {
       recognitionRef.current = rec;
       setMicError('');
       setIsListening(true);
+      engineRef.current?.playMicClick('open');
       try {
         rec.start();
       } catch {
@@ -934,6 +988,7 @@ export function GameStage() {
     if (isListening && recognitionRef.current) {
       recognitionRef.current.stop();
       setIsListening(false);
+      engineRef.current?.playMicClick('close');
       engineRef.current?.setSpeaking(false);
     }
   }, [isListening, clearAutoListenTimers]);
@@ -1114,6 +1169,15 @@ export function GameStage() {
         onNewGame={handleStartGame}
         onResume={handleResumeGame}
         onMultiplayer={() => setMpMode('lobby')}
+        onVolumeChange={(v) => engineRef.current?.setMasterVolume(v)}
+        onUiClick={(type) => engineRef.current?.playUiClick(type)}
+        onMenuAmbienceToggle={(enabled) => {
+          if (enabled) {
+            void ensureEngine().then((eng) => eng.startMenuAmbience(true));
+          } else {
+            engineRef.current?.stopMenuAmbience();
+          }
+        }}
       />
     );
   }
@@ -1124,7 +1188,17 @@ export function GameStage() {
   const flickers = lightsOut && gameState.tension >= 50;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-between px-6 py-6">
+    <main
+      className={`mx-auto flex min-h-screen max-w-2xl flex-col justify-between px-6 py-6 ${
+        impactFlash ? 'ivoice-shake' : ''
+      }`}
+    >
+      {impactFlash && gameOptions.vhsEffects && (
+        <div
+          aria-hidden="true"
+          className="ivoice-glitch-flash pointer-events-none fixed inset-0 z-30"
+        />
+      )}
       {needsPasscode && (
         <PasscodePrompt
           onSubmit={() => {
@@ -1318,11 +1392,19 @@ export function GameStage() {
         }`}
       >
         <div className="flex items-center gap-2 text-xs tracking-wide">
+          {isListening && (
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
+              REC
+            </span>
+          )}
           <span
             className={
-              isTapeSpeaking
+              isTapeSpeaking || activeSegment?.mood === 'panic'
                 ? 'font-medium text-red-400'
-                : 'text-muted-foreground'
+                : activeSegment?.mood === 'revelation'
+                  ? 'font-medium text-amber-400'
+                  : 'text-muted-foreground'
             }
           >
             {activeSegment
@@ -1335,21 +1417,21 @@ export function GameStage() {
           getWaveformData={getWaveformData}
           isSpeaking={isPlayingQueue}
           isListening={isListening}
+          isProcessing={isLoadingTurn}
           isTape={isTapeSpeaking}
           tension={gameState.tension}
         />
 
-        <div className="min-h-20 max-w-lg">
+        <div className="min-h-20 w-full max-w-lg">
           {isLoadingTurn ? (
-            <p className="text-sm text-muted-foreground">
-              {blueprint.ambience === 'car'
-                ? 'เสียงยางบดถนนดังขึ้นในความเงียบ...'
-                : 'เสียงฝนข้างนอกกระทบกระจก...'}
-            </p>
+            <TurnProcessingBeat />
           ) : activeSegment ? (
-            <p className="text-lg leading-relaxed text-zinc-100 md:text-xl">
-              {activeSegment.text}
-            </p>
+            <TypewriterSubtitle
+              text={activeSegment.text}
+              isPlaying={isPlayingQueue}
+              mood={activeSegment.mood}
+              instant={skippedCurrent}
+            />
           ) : null}
         </div>
 
@@ -1417,38 +1499,20 @@ export function GameStage() {
       {/* Voice-First Interaction Footer */}
       <footer className="border-t border-zinc-900 pt-5">
         {gameState.ended ? (
-          <div className="flex flex-col items-center gap-4 py-2 text-center">
-            <span className="font-mono text-xs text-red-400">
-              {gameState.clockTime} น.
-            </span>
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">
-              {gameState.endingTitle}
-            </h2>
-            <p className="max-w-md text-sm leading-relaxed text-zinc-400">
-              {gameState.endingSummary}
-            </p>
-            <Button variant="secondary" onClick={handleCopyShare}>
-              {shareCopied ? (
-                <>
-                  <Check className="h-4 w-4 text-red-400" />
-                  คัดลอกแล้ว
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4" />
-                  คัดลอกผลลัพธ์ไปอวดเพื่อน
-                </>
-              )}
-            </Button>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Button variant="default" onClick={() => handleStartGame(blueprint)}>
-                เล่นใหม่อีกครั้ง
-              </Button>
-              <Button variant="secondary" onClick={handleBackToMenu}>
-                เลือกตลับเทปอื่น
-              </Button>
-            </div>
-          </div>
+          <CaseTapeSummary
+            storyTitle={blueprint.title}
+            clockTime={gameState.clockTime}
+            endingTitle={gameState.endingTitle}
+            endingSummary={gameState.endingSummary}
+            cluesCount={gameState.cluesFound.length}
+            peakTension={peakTension}
+            shareCopied={shareCopied}
+            onCopyShare={() => void handleCopyShare()}
+            primaryActionLabel="เล่นใหม่อีกครั้ง"
+            onPrimaryAction={() => void handleStartGame(blueprint)}
+            secondaryActionLabel="เลือกตลับเทปอื่น"
+            onSecondaryAction={handleBackToMenu}
+          />
         ) : (
           <div className="flex flex-col gap-5">
             {turnError && (

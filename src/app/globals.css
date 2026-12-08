@@ -156,37 +156,48 @@ body {
 @keyframes ivoice-tracking-shift {
   0%,
   100% {
-    background-position: 0 0;
-    opacity: 0.55;
+    background-position: 0 0, 0 0;
+    opacity: 0.14;
   }
-  25% {
-    background-position: 18px 0;
-    opacity: 0.7;
+  30% {
+    background-position: 37px 0, -23px 0;
+    opacity: 0.22;
   }
-  50% {
-    background-position: -12px 0;
-    opacity: 0.45;
+  65% {
+    background-position: -19px 0, 41px 0;
+    opacity: 0.1;
   }
-  75% {
-    background-position: 28px 0;
-    opacity: 0.65;
+  82% {
+    background-position: 53px 0, -11px 0;
+    opacity: 0.26;
   }
 }
 
 .ivoice-vhs-tracking {
-  height: 3px;
-  background-image: repeating-linear-gradient(
-    to right,
-    rgba(244, 244, 245, 0.85) 0px,
-    rgba(244, 244, 245, 0.85) 14px,
-    transparent 14px,
-    transparent 32px,
-    rgba(244, 244, 245, 0.5) 32px,
-    rgba(244, 244, 245, 0.5) 40px,
-    transparent 40px,
-    transparent 64px
-  );
-  animation: ivoice-tracking-shift 0.45s steps(2, end) infinite;
+  height: 2px;
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      rgba(244, 244, 245, 0.35) 0px,
+      rgba(244, 244, 245, 0.35) 3px,
+      transparent 3px,
+      transparent 29px,
+      rgba(225, 29, 72, 0.22) 29px,
+      rgba(225, 29, 72, 0.22) 34px,
+      transparent 34px,
+      transparent 89px
+    ),
+    repeating-linear-gradient(
+      to right,
+      transparent 0px,
+      transparent 52px,
+      rgba(244, 244, 245, 0.22) 52px,
+      rgba(244, 244, 245, 0.22) 70px,
+      transparent 70px,
+      transparent 149px
+    );
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), transparent);
+  animation: ivoice-tracking-shift 2.4s steps(3, end) infinite;
 }
 
 .ivoice-title-crt {

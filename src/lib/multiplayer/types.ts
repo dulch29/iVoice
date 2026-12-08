@@ -1,6 +1,7 @@
 import type {
   DirectorTurnResponse,
   GameState,
+  SecretWhisper,
   StoryBlueprint,
 } from '@/stories/types';
 
@@ -46,7 +47,9 @@ export interface MultiplayerRoom {
   hostId: string;
   players: RoomPlayer[];
   gameState: GameState;
+  peakTension: number;
   currentTurn: DirectorTurnResponse;
+  secretWhisper: SecretWhisper | null;
   turnVersion: number;
   pendingActions: Record<string, PendingAction>;
   lastTurnActions: RoomActionSummary[];
@@ -80,6 +83,8 @@ export interface RoomPublicView {
   totalPlayers: number;
   turnVersion: number;
   gameState: GameState;
+  peakTension: number;
+  selfSecretWhisper: string | null;
   currentTurn: DirectorTurnResponse;
   lastTurnActions: RoomActionSummary[];
   transcript: RoomTranscriptEntry[];

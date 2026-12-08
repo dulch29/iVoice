@@ -368,6 +368,16 @@ function toPublicView(
     ? room.players.find((p) => p.id === viewerPlayerId) ?? null
     : null;
   const selfPending = self ? room.pendingActions[self.id] : undefined;
+  const selfSecretWhisper =
+    self &&
+    room.secretWhisper &&
+    room.secretWhisper.targetPlayerName.trim().toLowerCase() ===
+      self.name.trim().toLowerCase()
+      ? room.secretWhisper.text
+      : null;
+
+  const publicCurrentTurn: DirectorTurnResponse = { ...room.currentTurn };
+  delete publicCurrentTurn.secretWhisper;
 
   return {
     code: room.code,
@@ -392,7 +402,9 @@ function toPublicView(
     totalPlayers: room.players.length,
     turnVersion: room.turnVersion,
     gameState: room.gameState,
-    currentTurn: room.currentTurn,
+    peakTension: room.peakTension ?? room.gameState.tension,
+    selfSecretWhisper,
+    currentTurn: publicCurrentTurn,
     lastTurnActions: room.lastTurnActions,
     transcript: room.transcript,
     updatedAt: room.updatedAt,
@@ -433,7 +445,9 @@ export async function createRoom(params: {
     hostId,
     players: [hostPlayer],
     gameState: initialState,
+    peakTension: initialState.tension,
     currentTurn: blueprint.openingTurn,
+    secretWhisper: null,
     turnVersion: 0,
     pendingActions: {},
     lastTurnActions: [],
@@ -529,6 +543,8 @@ export async function startRoom(
 
     const now = Date.now();
     room.status = 'playing';
+    room.peakTension = room.gameState.tension;
+    room.secretWhisper = null;
     room.turnVersion = 1;
     room.pendingActions = {};
     room.lastTurnActions = [];
@@ -553,7 +569,9 @@ export async function rematchRoom(
 
     const now = Date.now();
     room.gameState = createGameState(room.blueprint);
+    room.peakTension = room.gameState.tension;
     room.currentTurn = room.blueprint.openingTurn;
+    room.secretWhisper = null;
     room.status = 'playing';
     room.turnVersion += 1;
     room.pendingActions = {};
@@ -736,8 +754,16 @@ export async function resolveRoomTurn(
         nextVersion
       );
 
+      const sanitizedTurn: DirectorTurnResponse = { ...turn };
+      delete sanitizedTurn.secretWhisper;
+
+      room.peakTension = Math.max(
+        room.peakTension ?? room.gameState.tension,
+        nextTension
+      );
+      room.secretWhisper = turn.secretWhisper ?? null;
       room.gameState = updatedState;
-      room.currentTurn = turn;
+      room.currentTurn = sanitizedTurn;
       room.turnVersion = nextVersion;
       room.pendingActions = {};
       room.lastTurnActions = actionSummaries;

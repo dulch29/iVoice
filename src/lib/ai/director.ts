@@ -13,6 +13,7 @@ import {
   runWithGeminiKeyFailover,
 } from './gemini-keys';
 import { CrisisEventSchema, SegmentSchema } from './story-schema';
+import { getStoryDesignRulesPrompt } from './story-rules';
 
 const WorldStateUpdateSchema = z.object({
   location: z.string().optional(),
@@ -49,6 +50,12 @@ const GameMasterOutputSchema = z.object({
     )
     .max(3),
   crisis: CrisisEventSchema.optional(),
+  secretWhisper: z
+    .object({
+      targetPlayerName: z.string().min(1).max(32),
+      text: z.string().min(4).max(200),
+    })
+    .optional(),
   ended: z.boolean(),
   endingId: z.string().optional(),
   endingTitle: z.string().optional(),
@@ -141,7 +148,8 @@ function buildGameMasterPrompt(
 
   const isCoop = Boolean(playerNames && playerNames.length > 1);
   const coopBlock = isCoop
-    ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)`
+    ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)
+   - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดเพียง 1–2 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน`
     : '';
 
   const allowedSfxLine =
@@ -149,12 +157,16 @@ function buildGameMasterPrompt(
       ? 'ใช้ได้เฉพาะ: none, radio_static, car_horn_distant, brakes_screech, phone_buzz, heartbeat_spike, whisper_sting, door_lock'
       : 'ใช้ได้เฉพาะ: none, tape_click, door_lock, footsteps, knock, power_out, phone_buzz, heartbeat_spike, whisper_sting (ห้ามใช้ radio_static, car_horn_distant, brakes_screech ในฉากห้อง!)';
 
+  const storyDesignRules = getStoryDesignRulesPrompt();
+
   return `คุณคือ **AI Game Master + นักเขียนบทละครวิทยุสยองขวัญภาษาไทย** ของเกม "${blueprint.title}"
 
 ฉากและบริบท:
 ${blueprint.setting}
 
 ${blueprint.truthSheet}
+
+${storyDesignRules}
 
 ตัวละคร:
 ${castLines}
@@ -567,6 +579,10 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         shouldEnd || state.turnCount < 2 || nextWorld.minutesLeft <= 1
           ? undefined
           : parsed.crisis,
+      secretWhisper:
+        !shouldEnd && isCoop && state.turnCount >= 2
+          ? parsed.secretWhisper
+          : undefined,
       worldState: nextWorld,
       ended: shouldEnd,
       endingId: shouldEnd

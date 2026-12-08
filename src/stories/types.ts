@@ -87,6 +87,11 @@ export interface CrisisEvent {
   timeoutAction: string;
 }
 
+export interface SecretWhisper {
+  targetPlayerName: string;
+  text: string;
+}
+
 export interface DirectorTurnResponse {
   clockTime: string;
   currentBeat: number;
@@ -99,6 +104,7 @@ export interface DirectorTurnResponse {
   segments: NarrationSegment[];
   choices: StoryChoice[];
   crisis?: CrisisEvent;
+  secretWhisper?: SecretWhisper;
   worldState?: WorldState;
   inkStateJson?: string;
   ended: boolean;

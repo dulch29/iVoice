@@ -12,6 +12,7 @@ import {
   StoryEndingSchema,
   WorldStateSchema,
 } from './story-schema';
+import { getStoryDesignRulesPrompt } from './story-rules';
 
 const GeneratedBlueprintSchema = z.object({
   title: z.string().min(2),
@@ -45,8 +46,11 @@ const GeneratedBlueprintSchema = z.object({
 const GENERATED_BLUEPRINT_JSON_SCHEMA = z.toJSONSchema(GeneratedBlueprintSchema);
 
 function buildGeneratorPrompt(userPrompt: string): string {
+  const storyDesignRules = getStoryDesignRulesPrompt();
   return `คุณคือผู้สร้างบทละครวิทยุสยองขวัญภาษาไทย (Project iVoice)
 จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${userPrompt}"
+
+${storyDesignRules}
 
 ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
 1. cast ต้องมีครบ 4 คีย์คือ narrator, mint, knight, tape (แต่ละตัวมี id ตรงกับคีย์, gender เป็น 'male' หรือ 'female', voiceName เป็น 'Charon' | 'Aoede' | 'Fenrir' | 'Kore')

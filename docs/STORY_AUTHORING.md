@@ -1,5 +1,7 @@
 # Story Authoring Guide (10-Minute Episode Template)
 
+> Before designing a new episode, read the narrative & bounded-sandbox rules in [STORY_DESIGN_RULES.md](./STORY_DESIGN_RULES.md) (shared by both authors and the AI Game Master).
+
 Project iVoice uses self-contained `StoryBlueprint` cartridges in `src/stories/` registered via `src/stories/registry.ts`. You can author and ship a new episode without touching any AI or API code.
 
 ## 1. Create `src/stories/<your-story-id>.ts`

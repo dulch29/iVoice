@@ -22,7 +22,14 @@ export type SfxCue =
   | 'car_horn_distant'
   | 'brakes_screech';
 
-export type VoiceProviderType = 'elevenlabs' | 'gemini' | 'edge' | 'gtts' | 'browser';
+export type VoiceProviderType =
+  | 'elevenlabs'
+  | 'gemini'
+  | 'openai'
+  | 'azure'
+  | 'edge'
+  | 'gtts'
+  | 'browser';
 
 export type AmbientProfile = 'room' | 'car';
 

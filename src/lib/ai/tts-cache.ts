@@ -1,0 +1,118 @@
+import {
+  BlobNotFoundError,
+  get as blobGet,
+  put as blobPut,
+} from '@vercel/blob';
+import type { VoiceProviderType } from '@/stories/types';
+
+export type ServerTtsProvider = Exclude<VoiceProviderType, 'browser'>;
+
+export interface CachedTtsAudio {
+  audioBase64: string;
+  mimeType: string;
+  provider: ServerTtsProvider;
+}
+
+export type CacheLayer = 'ram' | 'blob' | 'miss';
+
+const MAX_RAM_CACHE_ENTRIES = 80;
+const BLOB_CACHE_PREFIX = 'ivoice-tts-cache/';
+
+const PERSISTENT_PROVIDERS = new Set<ServerTtsProvider>([
+  'elevenlabs',
+  'gemini',
+  'openai',
+  'azure',
+]);
+
+const globalForTtsCache = globalThis as typeof globalThis & {
+  __ivoiceTtsRamCache?: Map<string, CachedTtsAudio>;
+};
+
+const ramCache: Map<string, CachedTtsAudio> =
+  globalForTtsCache.__ivoiceTtsRamCache ?? new Map<string, CachedTtsAudio>();
+globalForTtsCache.__ivoiceTtsRamCache = ramCache;
+
+export function isTtsBlobCacheEnabled(): boolean {
+  if (process.env.IVOICE_TTS_BLOB_CACHE?.trim() === 'false') {
+    return false;
+  }
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
+}
+
+function setRamCache(key: string, value: CachedTtsAudio): void {
+  if (ramCache.has(key)) {
+    ramCache.delete(key);
+  } else if (ramCache.size >= MAX_RAM_CACHE_ENTRIES) {
+    const oldestKey = ramCache.keys().next().value;
+    if (oldestKey) ramCache.delete(oldestKey);
+  }
+  ramCache.set(key, value);
+}
+
+function blobPathForKey(key: string): string {
+  return `${BLOB_CACHE_PREFIX}${key}.json`;
+}
+
+export async function getCachedTtsAudio(
+  key: string
+): Promise<{ result: CachedTtsAudio; layer: 'ram' | 'blob' } | null> {
+  const fromRam = ramCache.get(key);
+  if (fromRam) {
+    return { result: fromRam, layer: 'ram' };
+  }
+
+  if (!isTtsBlobCacheEnabled()) {
+    return null;
+  }
+
+  try {
+    const res = await blobGet(blobPathForKey(key), {
+      access: 'private',
+      useCache: true,
+    });
+    if (!res || res.statusCode !== 200 || !res.stream) {
+      return null;
+    }
+    const raw = await new Response(res.stream).text();
+    const parsed = JSON.parse(raw) as Partial<CachedTtsAudio>;
+    if (
+      typeof parsed.audioBase64 === 'string' &&
+      parsed.audioBase64.length > 0 &&
+      typeof parsed.mimeType === 'string' &&
+      typeof parsed.provider === 'string'
+    ) {
+      const hydrated: CachedTtsAudio = {
+        audioBase64: parsed.audioBase64,
+        mimeType: parsed.mimeType,
+        provider: parsed.provider as ServerTtsProvider,
+      };
+      setRamCache(key, hydrated);
+      return { result: hydrated, layer: 'blob' };
+    }
+  } catch (error) {
+    if (!(error instanceof BlobNotFoundError)) {
+      console.warn('[iVoice TTS Cache] Blob read failed:', error);
+    }
+  }
+
+  return null;
+}
+
+export function storeCachedTtsAudio(key: string, value: CachedTtsAudio): void {
+  setRamCache(key, value);
+
+  if (!isTtsBlobCacheEnabled() || !PERSISTENT_PROVIDERS.has(value.provider)) {
+    return;
+  }
+
+  // Fire-and-forget persistence so playback latency stays minimal
+  void blobPut(blobPathForKey(key), JSON.stringify(value), {
+    access: 'private',
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType: 'application/json',
+  }).catch((error) => {
+    console.warn('[iVoice TTS Cache] Blob write failed:', error);
+  });
+}

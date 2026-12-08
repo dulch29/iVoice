@@ -8,10 +8,14 @@ Project iVoice uses self-contained `StoryBlueprint` cartridges in `src/stories/`
 
 Every episode exports a `StoryBlueprint` (`src/stories/types.ts`) with 6 key parts:
 
-1. **Metadata (`id`, `title`, `subtitle`, `setting`, `premise`, `ambience`)**
+1. **Metadata & Story Design Contract (`id`, `title`, `subtitle`, `theme`, `goal`, `deadline`, `containment`, `specialRules`, `keyClues`, `setting`, `premise`, `ambience`)**
+   - `theme`: `'classic-horror' | 'psychological-horror' | 'mystery'` (aligned with [STORY_DESIGN_RULES.md](./STORY_DESIGN_RULES.md)).
+   - `goal` & `deadline`: Clear primary objective understood from Turn 1 + 15-minute countdown framing.
+   - `containment` & `specialRules`: Why the player cannot casually walk out, plus "Yes, And — With Cost" rules for risky actions.
+   - `keyClues`: 3–4 canonical clues discoverable via investigation or questioning.
    - `ambience`: `'room'` (rain + drone) or `'car'` (highway rain + cabin ambience).
 2. **`truthSheet` (The Canonical Facts)**
-   - Write 5–8 numbered facts that Gemini (`director.ts`) must never contradict: culprit/cause, character secrets, key objects, and locations.
+   - Write 5–8 numbered facts that Gemini (`director.ts`) must never contradict: culprit/cause, character secrets, containment, key objects, and locations.
 3. **`cast` (`narrator | mint | knight | tape`)**
    - Keep the 4 role IDs (`narrator`, `mint`, `knight`, `tape`), and customize each character's `name`, `gender` (`'male' | 'female'`), `role`, `voiceName` (Gemini TTS voice such as `'Charon'`, `'Aoede'`, `'Fenrir'`, `'Kore'`), and `voiceDescription`.
 4. **`initialWorldState`**

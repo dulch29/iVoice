@@ -133,6 +133,7 @@ export function StartScreen({
       id: story.id,
       title: story.title,
       subtitle: story.subtitle,
+      theme: story.theme,
       endingIds: story.endings.map((e) => e.id),
     }));
     return [...BUILTIN_SUMMARIES, ...customSummaries];

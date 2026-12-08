@@ -107,10 +107,22 @@ export const DirectorTurnResponseSchema = z.object({
   mode: z.enum(['gemini', 'demo']),
 });
 
+export const StoryThemeSchema = z.enum([
+  'classic-horror',
+  'psychological-horror',
+  'mystery',
+]);
+
 export const StoryBlueprintSchema = z.object({
   id: z.string().min(1).max(100),
   title: z.string().min(1).max(200),
   subtitle: z.string().min(1).max(200),
+  theme: StoryThemeSchema.optional(),
+  goal: z.string().max(400).optional(),
+  deadline: z.string().max(200).optional(),
+  containment: z.string().max(1000).optional(),
+  specialRules: z.array(z.string().max(300)).max(6).optional(),
+  keyClues: z.array(z.string().max(300)).max(6).optional(),
   setting: z.string().min(1).max(1000),
   premise: z.string().min(1).max(1000),
   openingSummary: z.string().max(500).optional(),

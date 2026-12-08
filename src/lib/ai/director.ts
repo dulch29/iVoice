@@ -159,11 +159,50 @@ function buildGameMasterPrompt(
 
   const storyDesignRules = getStoryDesignRulesPrompt();
 
+  const themeGuideMap: Record<NonNullable<StoryBlueprint['theme']>, string> = {
+    'classic-horror':
+      'Classic Horror — ไต่ระดับจากความผิดปกติเล็กๆ สู่ความสยองขวัญชัดเจนจากสิ่งลี้ลับ/คำสาป/วัตถุอาถรรพ์',
+    'psychological-horror':
+      'Psychological Horror — เน้นความระแวง พิรุธของคนใกล้ตัว คำโกหก ความทรงจำบิดเบือน และความไม่น่าไว้ใจ',
+    mystery:
+      'Mystery (Hybrid) — เน้นสืบสวน จับพิรุธคำให้การ และปะติดปะต่อเบาะแสให้ต่อกันได้จริงโดยไม่เฉลยตรงๆ ก่อนจังหวะ',
+  };
+
+  const designContractLines: string[] = [];
+  if (blueprint.theme) {
+    designContractLines.push(`- ธีมหลัก: ${themeGuideMap[blueprint.theme]}`);
+  }
+  if (blueprint.goal) {
+    designContractLines.push(`- เป้าหมายหลักของผู้เล่น: ${blueprint.goal}`);
+  }
+  if (blueprint.deadline) {
+    designContractLines.push(`- เส้นตาย (Deadline): ${blueprint.deadline}`);
+  }
+  if (blueprint.containment) {
+    designContractLines.push(`- กรอบพื้นที่ (Containment): ${blueprint.containment}`);
+  }
+  if (blueprint.specialRules && blueprint.specialRules.length > 0) {
+    designContractLines.push(
+      `- กฎพิเศษของตอน:\n${blueprint.specialRules.map((r) => `  • ${r}`).join('\n')}`
+    );
+  }
+  if (blueprint.keyClues && blueprint.keyClues.length > 0) {
+    designContractLines.push(
+      `- เบาะแสหลักที่ผู้เล่นค้นพบได้ (ใส่ลง addClues เมื่อผู้เล่นถามถูกจุดหรือสำรวจเจอจริง):\n${blueprint.keyClues
+        .map((c, idx) => `  ${idx + 1}. ${c}`)
+        .join('\n')}`
+    );
+  }
+  const designContractBlock =
+    designContractLines.length > 0
+      ? `\nโครงสร้างตอน (Story Design Contract):\n${designContractLines.join('\n')}\n`
+      : '';
+
   return `คุณคือ **AI Game Master + นักเขียนบทละครวิทยุสยองขวัญภาษาไทย** ของเกม "${blueprint.title}"
 
 ฉากและบริบท:
 ${blueprint.setting}
-
+${designContractBlock}
 ${blueprint.truthSheet}
 
 ${storyDesignRules}

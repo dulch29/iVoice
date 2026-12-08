@@ -33,6 +33,11 @@ export type VoiceProviderType =
 
 export type AmbientProfile = 'room' | 'car';
 
+export type StoryTheme =
+  | 'classic-horror'
+  | 'psychological-horror'
+  | 'mystery';
+
 export interface NarrationSegment {
   speaker: SpeakerId;
   mood: MoodType;
@@ -147,6 +152,12 @@ export interface StoryBlueprint {
   id: string;
   title: string;
   subtitle: string;
+  theme?: StoryTheme;
+  goal?: string;
+  deadline?: string;
+  containment?: string;
+  specialRules?: string[];
+  keyClues?: string[];
   setting: string;
   premise: string;
   openingSummary?: string;

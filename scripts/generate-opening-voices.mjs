@@ -99,6 +99,38 @@ const LINES = [
     deliveryNote: 'นุ่มเหมือนพิธีกรวิทยุดึก แต่เย็นยะเยือก',
     text: 'สวัสดีค่ะคนที่ยังขับรถอยู่ตอนตีสอง... นี่คือคลื่นดึกบนทางด่วน คืนนี้พี่ขอรับสายผู้ฟังคนสุดท้ายนะคะ',
   },
+  {
+    storyId: 'apartment-904',
+    file: 'open-0.wav',
+    speaker: 'narrator',
+    mood: 'calm',
+    deliveryNote: 'พูดช้า นิ่ง เล่าจากมุมมองบุคคลที่หนึ่งตอนเพิ่งสะดุ้งตื่น',
+    text: 'ตีหนึ่งสิบห้า... คุณสะดุ้งตื่นบนโซฟาในคอนโดห้องเก้าร้อยสี่ หลังกินยาแก้แพ้หลับไปตอนห้าทุ่ม ข้างนอกฝนเทลงมาหนัก แต่ในครัวกลับมีเสียงคนชงชา ทั้งที่คุณจำได้ว่าล็อกห้องอยู่คนเดียว',
+  },
+  {
+    storyId: 'apartment-904',
+    file: 'open-1.wav',
+    speaker: 'mint',
+    mood: 'calm',
+    deliveryNote: 'น้ำเสียงอ่อนโยนเป็นห่วงเหมือนเพื่อนสนิท แต่ดูนิ่งเกินไปนิดหนึ่ง',
+    text: 'อ้าว ตื่นแล้วเหรอแก... ฉันเอง เมย์ไง ก็ฉันขอมาค้างด้วยตั้งแต่สามทุ่มก่อนฝนจะตก แกกินยาแล้วลืมอีกแล้วป่ะเนี่ย อ่ะ ดื่มชาอุ่นๆ ก่อนดิ จะได้หายมึน',
+  },
+  {
+    storyId: 'apartment-904',
+    file: 'open-2.wav',
+    speaker: 'knight',
+    mood: 'tense',
+    deliveryNote: 'เสียงผ่านอินเตอร์คอม จริงจัง กดต่ำและรีบร้อน',
+    text: 'ขอโทษนะครับห้องเก้าร้อยสี่ ผมเอกยามกะดึกข้างล่าง เมื่อยี่สิบนาทีก่อนมีผู้หญิงใส่เสื้อกันฝนสีเทาใช้คีย์การ์ดสำรองห้องคุณแตะขึ้นลิฟต์ไปชั้นเก้า... ตอนนี้ในห้องมีคนอยู่กับคุณหรือเปล่าครับ',
+  },
+  {
+    storyId: 'apartment-904',
+    file: 'open-3.wav',
+    speaker: 'mint',
+    mood: 'tense',
+    deliveryNote: 'เสียงยังเบาและนุ่ม แต่รอยยิ้มแข็งค้าง พูดช้าลงอย่างกดดัน',
+    text: 'วางหูเถอะแก... ยามคนนั้นมันเพี้ยน เคยมีคนร้องเรียนว่ามันชอบแอบดูลูกบ้านตอนดึกด้วย อย่าไปเชื่อมันเลยนะ เชื่อฉันสิ',
+  },
 ];
 
 const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -110,11 +142,15 @@ if (!apiKey) {
 const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
 const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
 
+const storyFilter = process.argv[2]?.trim();
+
 for (const line of LINES) {
+  if (storyFilter && line.storyId !== storyFilter) continue;
   const dir = path.join('public', 'audio', 'voices', line.storyId);
   await mkdir(dir, { recursive: true });
   const outPath = path.join(dir, line.file);
-  if (existsSync(outPath)) {
+  const mp3Sibling = outPath.replace(/\.wav$/, '.mp3');
+  if (existsSync(outPath) || existsSync(mp3Sibling)) {
     console.log(`SKIP (exists) ${outPath}`);
     continue;
   }

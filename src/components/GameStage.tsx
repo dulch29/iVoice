@@ -1320,6 +1320,12 @@ export function GameStage() {
               endingIds={blueprint.endings.map((ending) => ending.id)}
             />
           </div>
+          {blueprint.goal && (
+            <div className="mb-3 border-l border-red-800 pl-3">
+              <div className="mb-1 font-medium text-zinc-200">เป้าหมายหลัก</div>
+              <div className="text-zinc-400">{blueprint.goal}</div>
+            </div>
+          )}
           {gameState.worldState.inventory.length > 0 && (
             <div className="mb-3">
               <div className="mb-1 font-medium text-zinc-300">ของติดตัว</div>

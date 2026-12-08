@@ -1,20 +1,29 @@
+import { APARTMENT_904_BLUEPRINT } from './apartment-904';
 import { CLUBROOM_404_BLUEPRINT } from './clubroom-404';
 import { HIGHWAY_2AM_BLUEPRINT } from './highway-2am';
-import type { StoryBlueprint } from './types';
+import type { StoryBlueprint, StoryTheme } from './types';
 
 export const DEFAULT_STORY_ID = CLUBROOM_404_BLUEPRINT.id;
 
 export const STORIES: Record<string, StoryBlueprint> = {
   [CLUBROOM_404_BLUEPRINT.id]: CLUBROOM_404_BLUEPRINT,
   [HIGHWAY_2AM_BLUEPRINT.id]: HIGHWAY_2AM_BLUEPRINT,
+  [APARTMENT_904_BLUEPRINT.id]: APARTMENT_904_BLUEPRINT,
 };
 
 export interface StorySummary {
   id: string;
   title: string;
   subtitle: string;
+  theme?: StoryTheme;
   endingIds: string[];
 }
+
+export const STORY_THEME_LABELS: Record<StoryTheme, string> = {
+  'classic-horror': 'Classic Horror',
+  'psychological-horror': 'Psychological Horror',
+  mystery: 'Mystery',
+};
 
 export function getStoryById(id: string): StoryBlueprint | undefined {
   return Object.hasOwn(STORIES, id) ? STORIES[id] : undefined;
@@ -33,6 +42,7 @@ export function listStorySummaries(): StorySummary[] {
     id: story.id,
     title: story.title,
     subtitle: story.subtitle,
+    theme: story.theme,
     endingIds: story.endings.map((ending) => ending.id),
   }));
 }

@@ -10,6 +10,7 @@ import {
   SegmentSchema,
   StoryBeatSchema,
   StoryEndingSchema,
+  StoryThemeSchema,
   WorldStateSchema,
 } from './story-schema';
 import { getStoryDesignRulesPrompt } from './story-rules';
@@ -17,6 +18,12 @@ import { getStoryDesignRulesPrompt } from './story-rules';
 const GeneratedBlueprintSchema = z.object({
   title: z.string().min(2),
   subtitle: z.string().min(2),
+  theme: StoryThemeSchema,
+  goal: z.string().min(5),
+  deadline: z.string().min(5),
+  containment: z.string().min(10),
+  specialRules: z.array(z.string().min(4)).min(1).max(4),
+  keyClues: z.array(z.string().min(4)).min(3).max(4),
   setting: z.string().min(10),
   premise: z.string().min(10),
   openingSummary: z.string().min(5),
@@ -53,28 +60,32 @@ function buildGeneratorPrompt(userPrompt: string): string {
 ${storyDesignRules}
 
 ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
-1. cast ต้องมีครบ 4 คีย์คือ narrator, mint, knight, tape (แต่ละตัวมี id ตรงกับคีย์, gender เป็น 'male' หรือ 'female', voiceName เป็น 'Charon' | 'Aoede' | 'Fenrir' | 'Kore')
+1. theme: เลือก 1 ธีมหลักให้ชัด ('classic-horror' | 'psychological-horror' | 'mystery')
+2. goal & deadline: กำหนดเป้าหมายหลักที่ผู้เล่นเข้าใจตั้งแต่เทิร์น 1 และเส้นตาย 15 นาทีให้ชัด
+3. containment & specialRules: ระบุเหตุผลที่ยังหนีออกไปง่ายๆ ไม่ได้ และกฎพิเศษ/ราคาของการกระทำเสี่ยง 2-3 ข้อ
+4. keyClues: เบาะแสหลัก 3-4 ชิ้นที่หาได้จากการซักถามหรือสำรวจจริง (ห้ามเฉลยตรงๆ ตั้งแต่ต้น)
+5. cast ต้องมีครบ 4 คีย์คือ narrator, mint, knight, tape (แต่ละตัวมี id ตรงกับคีย์, gender เป็น 'male' หรือ 'female', voiceName เป็น 'Charon' | 'Aoede' | 'Fenrir' | 'Kore')
    - narrator: ผู้บรรยาย (male, Charon)
    - mint: เพื่อนหรือคนใกล้ตัวที่อยู่ในเหตุการณ์ (female, Aoede)
    - knight: บุคคลที่สามที่ติดต่อเข้ามาหรือซ่อนความลับ (male, Fenrir)
    - tape: เสียงปริศนา/เทป/วิทยุ/ระบบสื่อสารในเรื่อง (female, Kore)
-2. ambience: เลือก 'car' ถ้าเหตุการณ์อยู่ในรถ/บนถนน หรือ 'room' ถ้าอยู่ในอาคาร/ห้อง/ลิฟต์/โรงพยาบาล
-3. initialWorldState:
+6. ambience: เลือก 'car' ถ้าเหตุการณ์อยู่ในรถ/บนถนน หรือ 'room' ถ้าอยู่ในอาคาร/ห้อง/ลิฟต์/โรงพยาบาล
+7. initialWorldState:
    - minutesLeft: 15
    - tapeState: 'playing' | 'stopped'
    - doorState: 'locked' | 'forced_open' | 'barricaded'
    - lightsOn: true หรือ false ตามฉาก
-   - inventory: ของติดตัว 2-3 ชิ้น
-   - activeThreads: ปมเริ่มต้น 2 ข้อ
-4. beats: 5 ช่วงเวลา (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า (เช่น 01:00 -> 01:15)
-5. endings: 4 ฉากจบที่มี id, title, conditionSummary ชัดเจน
-6. truthSheet: ความจริง 5-6 ข้อที่ห้ามขัดแย้ง (ใครโกหก, ความลับ, สาเหตุ, วิธีรอด)
-7. openingSegments: 3 ท่อนสั้นๆ สไตล์ Fears to Fathom (1st-person Grounded Intro) เพื่อไม่ให้ผู้เล่นงง:
+   - inventory: ของติดตัวสมจริง 2-3 ชิ้น
+   - activeThreads: ปมเริ่มต้น 2-3 ข้อ (ข้อแรกต้องระบุเป้าหมายหลักชัดเจน)
+8. beats: 5 ช่วงเวลา (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า (เช่น 01:00 -> 01:15)
+9. endings: 4 ฉากจบครบ 4 แบบ (True Ending, Survival Ending, Dark Twist, Bad Ending) ที่มี id, title, conditionSummary ชัดเจน
+10. truthSheet: ความจริง 5-8 ข้อที่ห้ามขัดแย้ง (สาเหตุของเรื่อง, ความลับของตัวละคร, วัตถุ/สถานที่สำคัญ, วิธีคลี่คลาย)
+11. openingSegments: 3 ท่อนสั้นๆ สไตล์ Fears to Fathom (1st-person Grounded Intro) เพื่อไม่ให้ผู้เล่นงง:
    - ท่อน 1 (narrator, mood: 'calm'): บอกชัดใน 1-2 ประโยคว่า "คุณคือใคร อยู่กับใคร ที่ไหน และมาทำภารกิจปกติอะไรคืนนี้"
    - ท่อน 2 (mint, mood: 'tense'): ตัวละครคุยกับ "คุณ" ตรงๆ จากเรื่องปกติแล้วเริ่มสะดุดกับความผิดปกติแรกเล็กๆ พร้อมถามความเห็นคุณ
    - ท่อน 3 (tape, mood: 'eerie'): สัญญาณหรือเสียงปริศนาแรกสั้นๆ (ยังไม่เฉลยผีเต็มตัว)
    แยก text (ซับไตเติลสะอาด) และ spokenText (ใส่แท็ก ElevenLabs เช่น [whispers], [nervous], [pauses], ... ห้ามใช้ <break>)
-8. openingChoices: 3 ตัวเลือกสั้นๆ ที่เป็นธรรมชาติและสมจริงสำหรับเริ่มโต้ตอบ
+12. openingChoices: 3 ตัวเลือกสั้นๆ ที่เป็นธรรมชาติและสมจริงสำหรับเริ่มโต้ตอบ
 
 ตอบเป็น JSON เท่านั้น`;
 }
@@ -88,6 +99,21 @@ function buildFallbackCustomBlueprint(
     id,
     title: userPrompt.slice(0, 48),
     subtitle: 'Custom Tape Episode',
+    theme: 'mystery',
+    goal: `คลี่คลายความจริงเบื้องหลัง "${userPrompt.slice(0, 40)}" และหาทางออกไปให้ได้ก่อน 01:15 น.`,
+    deadline: '15 นาที (01:00 → 01:15 น.) ก่อนที่สัญญาณและทางออกจะถูกปิดตาย',
+    containment: isCar
+      ? 'รถวิ่งอยู่บนถนนเปลี่ยวตอนดึกที่ไม่มีรถคันอื่นและสัญญาณขาดๆ หายๆ หากพยายามหักหลบหรือฝ่าออกไปแบบไม่ระวังอาจเกิดอุบัติเหตุ'
+      : 'ทางออกหลักถูกล็อกจากด้านในและสัญญาณมือถืออ่อนมาก หากพังทางออกหนีไปโดยไม่แก้ปม เสียงปริศนาจะยังคงตามติดกลับไป',
+    specialRules: [
+      'การทำลายอุปกรณ์สื่อสารไม่ทำให้เสียงปริศนาหายไป แต่จะย้ายไปดังผ่านมือถือหรือจุดใกล้ตัวแทน',
+      'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้เพื่อนร่วมทางระแวงมากขึ้น',
+    ],
+    keyClues: [
+      'คำพูดของมินขัดแย้งกับเวลาที่เกิดเหตุเมื่อหนึ่งปีก่อน',
+      'สายโทรเข้าจากก้องเผยข้อมูลสำคัญที่ถูกปกปิดไว้ในพื้นที่นี้',
+      'บันทึกหรือวัตถุตกหล่นในฉากยืนยันว่าใครเป็นคนเริ่มเหตุการณ์ทั้งหมด',
+    ],
     setting: `01:00 น. ท่ามกลางบรรยากาศของ "${userPrompt}" ที่เงียบผิดปกติและเหมือนมีบางอย่างกำลังจับตาดูอยู่`,
     premise: `คุณติดอยู่ในสถานการณ์ "${userPrompt}" พร้อมเสียงปริศนาที่แทรกเข้ามาทางเครื่องบันทึกเสียงและเพื่อนร่วมทางที่ดูเหมือนกำลังปิดบังบางอย่าง`,
     ambience: isCar ? 'car' : 'room',
@@ -158,17 +184,22 @@ function buildFallbackCustomBlueprint(
       {
         id: 'ending_truth',
         title: 'ความจริงที่ถูกเปิดเผย (True Ending)',
-        conditionSummary: 'รวบรวมเบาะแสและกล้าเผชิญหน้ากับความจริงจนรอดออกมาได้',
-      },
-      {
-        id: 'ending_silence',
-        title: 'กลืนหายไปในความมืด',
-        conditionSummary: 'ปล่อยให้เวลาหมดโดยไม่ตัดสินใจหรือหลงเชื่อคำลวง',
+        conditionSummary: 'รวบรวมเบาะแสและกล้าเผชิญหน้ากับความจริงจนรอดออกมาได้ก่อน 01:15 น.',
       },
       {
         id: 'ending_escape',
-        title: 'หนีรอดแบบไร้คำตอบ',
-        conditionSummary: 'ฝ่าทางออกหนีออกมาได้ทันเวลา แต่ความจริงยังคงถูกปิดตาย',
+        title: 'หนีรอดแบบไร้คำตอบ (Survival Ending)',
+        conditionSummary: 'ฝ่าทางออกหนีออกมาได้ทันเวลา แต่ความจริงยังคงถูกปิดตายและตามหลอกหลอน',
+      },
+      {
+        id: 'ending_dark_twist',
+        title: 'คนที่อยู่ข้างคุณ (Dark Twist)',
+        conditionSummary: 'เชื่อผิดคนจนถึง 01:15 น. และพบความจริงที่น่าขนลุกเกี่ยวกับเพื่อนร่วมทาง',
+      },
+      {
+        id: 'ending_silence',
+        title: 'กลืนหายไปในความมืด (Bad Ending)',
+        conditionSummary: 'ตัดสินใจเสี่ยงอันตรายสุดโต่งหรือปล่อยให้เวลาหมดโดยไม่คลี่คลายปม',
       },
     ],
     openingTurn: {
@@ -254,6 +285,12 @@ export async function generateCustomEpisode(
       id,
       title: parsed.title,
       subtitle: parsed.subtitle,
+      theme: parsed.theme,
+      goal: parsed.goal,
+      deadline: parsed.deadline,
+      containment: parsed.containment,
+      specialRules: parsed.specialRules,
+      keyClues: parsed.keyClues,
       setting: parsed.setting,
       premise: parsed.premise,
       openingSummary: parsed.openingSummary,

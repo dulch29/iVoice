@@ -1,6 +1,7 @@
 import { APARTMENT_904_BLUEPRINT } from './apartment-904';
 import { CLUBROOM_404_BLUEPRINT } from './clubroom-404';
 import { HIGHWAY_2AM_BLUEPRINT } from './highway-2am';
+import { VAULT_B2_BLUEPRINT } from './vault-b2';
 import type { StoryBlueprint, StoryTheme } from './types';
 
 export const DEFAULT_STORY_ID = CLUBROOM_404_BLUEPRINT.id;
@@ -9,6 +10,7 @@ export const STORIES: Record<string, StoryBlueprint> = {
   [CLUBROOM_404_BLUEPRINT.id]: CLUBROOM_404_BLUEPRINT,
   [HIGHWAY_2AM_BLUEPRINT.id]: HIGHWAY_2AM_BLUEPRINT,
   [APARTMENT_904_BLUEPRINT.id]: APARTMENT_904_BLUEPRINT,
+  [VAULT_B2_BLUEPRINT.id]: VAULT_B2_BLUEPRINT,
 };
 
 export interface StorySummary {

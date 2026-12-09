@@ -374,10 +374,17 @@ ${allBeatsSummary}
 >> ${nextLine}\n`;
 }
 
+export interface SecretRoleRosterEntry {
+  playerName: string;
+  roleId: 'survivor' | 'saboteur';
+  roleTitle: string;
+}
+
 export function buildDirectorSystemPrompt(
   blueprint: StoryBlueprint,
   playerNames?: string[],
-  currentBeat = 1
+  currentBeat = 1,
+  secretRoleRoster?: SecretRoleRosterEntry[]
 ): string {
   const castLines = Object.values(blueprint.cast)
     .map(
@@ -395,9 +402,13 @@ export function buildDirectorSystemPrompt(
     formatClockForBlueprint(blueprint, 0);
 
   const isCoop = Boolean(playerNames && playerNames.length > 1);
+  const saboteurEntry = secretRoleRoster?.find((r) => r.roleId === 'saboteur');
+  const secretRoleGuide = saboteurEntry
+    ? `\n   - **ระบบบทบาทลับ (Werewolf-Lite — ข้อมูลลับเฉพาะ GM):** ผู้เล่นชื่อ "${saboteurEntry.playerName}" มีบทบาทลับคือ **${saboteurEntry.roleTitle}** (คนอื่นคือผู้เอาตัวรอด) — **กติกาเหล็ก: ห้ามเฉลยตรงๆ ในบทพากย์สาธารณะว่า "${saboteurEntry.playerName}" เป็นหนอนหรือคนทรยศ!** แต่ให้ตอบสนองและให้รางวัลหากเขาแอบปั่น/แอบซ่อน/หักหลังได้แนบเนียน และใช้ \`secretWhisper\` เพื่อยื่นข้อเสนอลับให้เขาหรือใบ้พิรุธเล็กๆ ให้เพื่อนบางคนระแวงกันเอง`
+    : '';
   const coopBlock = isCoop
     ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)
-   - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดไม่เกิน 2 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน`
+   - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดไม่เกิน 2 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน${secretRoleGuide}`
     : '';
 
   const allowedSfxLine =
@@ -937,7 +948,8 @@ export async function generateNextTurn(
   state: GameState,
   playerInput: string,
   choiceIndex?: number,
-  playerNames?: string[]
+  playerNames?: string[],
+  secretRoleRoster?: SecretRoleRosterEntry[]
 ): Promise<DirectorTurnResponse> {
   const startedAt = Date.now();
   const hasLocalAi = Boolean(process.env.IVOICE_OPENAI_BASE_URL?.trim());
@@ -1021,7 +1033,8 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const systemInstruction = buildDirectorSystemPrompt(
       blueprint,
       playerNames,
-      activeBeatNum
+      activeBeatNum,
+      secretRoleRoster
     );
     const localParsed = hasLocalAi
       ? await callLocalOpenAiCompatible(systemInstruction, userPrompt, blueprint)

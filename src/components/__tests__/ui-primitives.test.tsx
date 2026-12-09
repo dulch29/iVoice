@@ -347,6 +347,20 @@ describe('Option 3 Stage UI Polish', () => {
           { name: 'มิ้นต์', value: 70 },
           { name: 'ไนท์', value: 45 },
         ]}
+        revealedRoles={[
+          {
+            publicId: 'p1',
+            name: 'ปอนด์',
+            roleId: 'saboteur',
+            roleTitle: 'หนอนบ่อนไส้ (ผู้ทรยศ)',
+          },
+          {
+            publicId: 'p2',
+            name: 'บีม',
+            roleId: 'survivor',
+            roleTitle: 'สมาชิกทีม (ผู้เอาตัวรอด)',
+          },
+        ]}
         shareCopied={false}
         onCopyShare={vi.fn()}
         secondaryActionLabel="เลือกตลับเทปอื่น"
@@ -357,6 +371,8 @@ describe('Option 3 Stage UI Polish', () => {
     expect(screen.getByText('True Ending')).toBeInTheDocument();
     expect(screen.getByText('3 / 4 ชิ้น')).toBeInTheDocument();
     expect(screen.getByText('ความไว้ใจท้ายเรื่อง')).toBeInTheDocument();
+    expect(screen.getByText('เฉลยบทบาทลับ (Role Reveal)')).toBeInTheDocument();
+    expect(screen.getByText('หนอนบ่อนไส้ (ผู้ทรยศ)')).toBeInTheDocument();
     expect(screen.getByText(/ยังมีฉากจบอื่นซ่อนอยู่/)).toBeInTheDocument();
 
     cleanup();

@@ -7,6 +7,21 @@ import type {
 
 export type RoomStatus = 'lobby' | 'playing' | 'resolving' | 'ended';
 
+export type SecretRoleId = 'survivor' | 'saboteur';
+
+export interface PlayerSecretRole {
+  id: SecretRoleId;
+  title: string;
+  objective: string;
+}
+
+export interface RevealedPlayerRole {
+  publicId: string;
+  name: string;
+  roleId: SecretRoleId;
+  roleTitle: string;
+}
+
 export interface RoomPlayer {
   /** Secret opaque token returned only to this player on create/join. */
   id: string;
@@ -55,6 +70,8 @@ export interface MultiplayerRoom {
   peakTension: number;
   currentTurn: DirectorTurnResponse;
   secretWhisper: RoomSecretWhisper | null;
+  /** Secret role per player.id (server-side only; never leaked to other players while playing). */
+  secretRoles?: Record<string, PlayerSecretRole>;
   turnVersion: number;
   pendingActions: Record<string, PendingAction>;
   lastTurnActions: RoomActionSummary[];
@@ -90,6 +107,8 @@ export interface RoomPublicView {
   gameState: GameState;
   peakTension: number;
   selfSecretWhisper: string | null;
+  selfSecretRole?: PlayerSecretRole | null;
+  revealedRoles?: RevealedPlayerRole[] | null;
   currentTurn: DirectorTurnResponse;
   pendingActionSummaries: RoomActionSummary[];
   lastTurnActions: RoomActionSummary[];

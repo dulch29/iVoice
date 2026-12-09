@@ -7,12 +7,14 @@ import { getCurrentInkChoices, advanceInkStory } from '@/lib/narrative/ink-engin
 import { APARTMENT_904_BLUEPRINT } from '@/stories/apartment-904';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { HIGHWAY_2AM_BLUEPRINT } from '@/stories/highway-2am';
+import { VAULT_B2_BLUEPRINT } from '@/stories/vault-b2';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 
 const ALL_BLUEPRINTS = [
   CLUBROOM_404_BLUEPRINT,
   HIGHWAY_2AM_BLUEPRINT,
   APARTMENT_904_BLUEPRINT,
+  VAULT_B2_BLUEPRINT,
 ];
 
 describe('Story Blueprints validation & consistency', () => {
@@ -91,6 +93,12 @@ describe('Story Blueprints validation & consistency', () => {
     expect(ep3OpeningSfx).not.toContain('phone_buzz');
     expect(ep3OpeningSfx).toContain('teacup_clink');
     expect(ep3OpeningSfx).toContain('intercom_buzz');
+
+    // Ep 4: Vault B2 (Social Thriller, no ghosts)
+    expect(VAULT_B2_BLUEPRINT.theme).toBe('social-thriller');
+    expect(VAULT_B2_BLUEPRINT.cast.knight.dspProfile).toBe('car_radio');
+    expect(VAULT_B2_BLUEPRINT.cast.tape.dspProfile).toBe('intercom');
+    expect(VAULT_B2_BLUEPRINT.truthSheet).toContain('ไม่มีผี');
   });
 
   it('aligns Clubroom 404 Turn-1 choices with Ink Beat 1 and matches freeform keywords cleanly', () => {

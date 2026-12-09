@@ -19,6 +19,8 @@ import type {
 import type {
   MultiplayerRoom,
   PendingAction,
+  PlayerSecretRole,
+  RevealedPlayerRole,
   RoomActionSummary,
   RoomPlayer,
   RoomPublicView,
@@ -555,6 +557,51 @@ function isHostStale(room: MultiplayerRoom, now: number): boolean {
   return now - host.lastSeenAt > HOST_STALE_MS;
 }
 
+export function assignSecretRoles(
+  players: RoomPlayer[],
+  blueprint: StoryBlueprint
+): Record<string, PlayerSecretRole> {
+  if (players.length < 2) {
+    return {};
+  }
+
+  const isSocialThriller = blueprint.theme === 'social-thriller';
+  const saboteurRole: PlayerSecretRole = isSocialThriller
+    ? {
+        id: 'saboteur',
+        title: 'หนอนบ่อนไส้ (ผู้ทรยศ)',
+        objective:
+          'แอบปั่นความระแวง กีดกันเบาะแส หรือชิงของสำคัญหนีคนเดียวโดยอย่าให้เพื่อนจับได้',
+      }
+    : {
+        id: 'saboteur',
+        title: 'ผู้ถูกครอบงำ (คนทรยศลับ)',
+        objective:
+          'แอบชักนำเพื่อนเข้าสู่ความเสี่ยง ซ่อนความจริง หรือเอาตัวรอดคนเดียวโดยไม่ให้เพื่อนรู้ตัว',
+      };
+
+  const survivorRole: PlayerSecretRole = isSocialThriller
+    ? {
+        id: 'survivor',
+        title: 'สมาชิกทีม (ผู้เอาตัวรอด)',
+        objective:
+          'ช่วยกันเก็บเบาะแส จับพิรุธหนอนบ่อนไส้ในกลุ่ม และหาทางรอดไปด้วยกันก่อนหมดเวลา',
+      }
+    : {
+        id: 'survivor',
+        title: 'ผู้รอดชีวิต (ทีมหลัก)',
+        objective:
+          'ช่วยกันสืบหาเบาะแส ระวังคนในกลุ่มที่ทำตัวมีพิรุธ และเอาชีวิตรอดก่อนหมดเวลา',
+      };
+
+  const saboteurIdx = randomInt(players.length);
+  const assigned: Record<string, PlayerSecretRole> = {};
+  players.forEach((p, idx) => {
+    assigned[p.id] = idx === saboteurIdx ? saboteurRole : survivorRole;
+  });
+  return assigned;
+}
+
 function toPublicView(
   room: MultiplayerRoom,
   viewerPlayerId?: string | null
@@ -577,6 +624,26 @@ function toPublicView(
       selfSecretWhisper = room.secretWhisper.text;
     }
   }
+
+  const selfSecretRole: PlayerSecretRole | null =
+    self && room.secretRoles?.[self.id] ? room.secretRoles[self.id] : null;
+
+  const isEnded = room.status === 'ended' || room.gameState.ended;
+  const revealedRoles: RevealedPlayerRole[] | null =
+    isEnded && room.secretRoles && Object.keys(room.secretRoles).length > 0
+      ? room.players
+          .map((p) => {
+            const role = room.secretRoles?.[p.id];
+            if (!role) return null;
+            return {
+              publicId: p.publicId,
+              name: p.name,
+              roleId: role.id,
+              roleTitle: role.title,
+            };
+          })
+          .filter((r): r is RevealedPlayerRole => r !== null)
+      : null;
 
   const publicCurrentTurn: DirectorTurnResponse = { ...room.currentTurn };
   delete publicCurrentTurn.secretWhisper;
@@ -611,6 +678,8 @@ function toPublicView(
     gameState: room.gameState,
     peakTension: room.peakTension ?? room.gameState.tension,
     selfSecretWhisper,
+    selfSecretRole,
+    revealedRoles,
     currentTurn: publicCurrentTurn,
     pendingActionSummaries: getPendingActionSummaries(room),
     lastTurnActions: room.lastTurnActions,
@@ -660,6 +729,7 @@ export async function createRoom(params: {
       peakTension: initialState.tension,
       currentTurn: blueprint.openingTurn,
       secretWhisper: null,
+      secretRoles: {},
       turnVersion: 0,
       pendingActions: {},
       lastTurnActions: [],
@@ -803,6 +873,7 @@ export async function startRoom(
     room.status = 'playing';
     room.peakTension = room.gameState.tension;
     room.secretWhisper = null;
+    room.secretRoles = assignSecretRoles(room.players, room.blueprint);
     room.turnVersion = 1;
     room.pendingActions = {};
     room.lastTurnActions = [];
@@ -847,6 +918,7 @@ export async function rematchRoom(
     room.peakTension = room.gameState.tension;
     room.currentTurn = room.blueprint.openingTurn;
     room.secretWhisper = null;
+    room.secretRoles = assignSecretRoles(room.players, room.blueprint);
     room.status = 'playing';
     room.turnVersion += 1;
     room.pendingActions = {};
@@ -875,6 +947,11 @@ export async function resolveRoomTurn(
         blueprint: StoryBlueprint;
         gameState: GameState;
         playerNames: string[];
+        secretRoleRoster?: Array<{
+          playerName: string;
+          roleId: 'survivor' | 'saboteur';
+          roleTitle: string;
+        }>;
         submittedActions: PendingAction[];
         timeoutText?: string;
       };
@@ -938,6 +1015,28 @@ export async function resolveRoomTurn(
         blueprint: room.blueprint,
         gameState: room.gameState,
         playerNames: room.players.map((p) => p.name),
+        secretRoleRoster:
+          room.secretRoles && Object.keys(room.secretRoles).length > 0
+            ? room.players
+                .map((p) => {
+                  const role = room.secretRoles?.[p.id];
+                  if (!role) return null;
+                  return {
+                    playerName: p.name,
+                    roleId: role.id,
+                    roleTitle: role.title,
+                  };
+                })
+                .filter(
+                  (
+                    r
+                  ): r is {
+                    playerName: string;
+                    roleId: 'survivor' | 'saboteur';
+                    roleTitle: string;
+                  } => r !== null
+                )
+            : undefined,
         submittedActions,
         timeoutText,
       },
@@ -967,7 +1066,8 @@ export async function resolveRoomTurn(
       claimed.gameState,
       combinedInput,
       undefined,
-      claimed.playerNames
+      claimed.playerNames,
+      claimed.secretRoleRoster
     );
 
     // Phase 2: Persist resolved turn via CAS (preserves any player who late-joined during LLM generation)

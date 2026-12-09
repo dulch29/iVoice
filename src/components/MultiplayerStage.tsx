@@ -7,7 +7,7 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import { FastForward, Headphones, RotateCcw } from 'lucide-react';
+import { Eye, EyeOff, FastForward, Headphones, RotateCcw } from 'lucide-react';
 import { CaseTapeSummary } from '@/components/CaseTapeSummary';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StageActionBar } from '@/components/stage/StageActionBar';
@@ -21,6 +21,7 @@ import {
 } from '@/components/stage/useVoicePlayback';
 import { TurnProcessingBeat } from '@/components/TurnProcessingBeat';
 import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { WaveformVisualizer } from '@/components/WaveformVisualizer';
 import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
@@ -102,6 +103,7 @@ export function MultiplayerStage({
   const [actionError, setActionError] = useState('');
   const [endingRevealed, setEndingRevealed] = useState(false);
   const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
+  const [showSecretRole, setShowSecretRole] = useState(false);
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
@@ -631,6 +633,7 @@ export function MultiplayerStage({
       lastWhisperRef.current = null;
       setEndingRevealed(false);
       setConsequences([]);
+      setShowSecretRole(false);
       setRoom(data.room);
       setIsRematching(false);
     } catch {
@@ -968,6 +971,49 @@ export function MultiplayerStage({
         </button>
       )}
 
+      {room.selfSecretRole && !gameState.ended && (
+        <button
+          type="button"
+          onClick={() => setShowSecretRole((v) => !v)}
+          aria-expanded={showSecretRole}
+          aria-label={
+            showSecretRole ? 'ซ่อนบทบาทลับของคุณ' : 'เปิดดูบทบาทลับของคุณ'
+          }
+          className={`relative z-20 mt-2 flex min-h-[44px] w-full cursor-pointer flex-col gap-1.5 rounded border px-3 py-2 text-left text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            showSecretRole && room.selfSecretRole.id === 'saboteur'
+              ? 'border-red-900/70 bg-red-950/20'
+              : 'border-border/80 bg-card/85 hover:border-zinc-700'
+          }`}
+        >
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="flex items-center gap-2 font-medium text-zinc-200">
+              {showSecretRole ? (
+                <EyeOff className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
+              )}
+              {showSecretRole ? 'บทบาทลับของคุณ' : 'บทบาทลับของคุณ (เห็นคนเดียว)'}
+            </span>
+            {showSecretRole ? (
+              <Badge
+                variant={
+                  room.selfSecretRole.id === 'saboteur' ? 'crimson' : 'muted'
+                }
+              >
+                {room.selfSecretRole.title}
+              </Badge>
+            ) : (
+              <span className="text-muted-foreground">แตะเพื่อเปิดดู</span>
+            )}
+          </div>
+          {showSecretRole && (
+            <p className="leading-relaxed text-muted-foreground">
+              {room.selfSecretRole.objective}
+            </p>
+          )}
+        </button>
+      )}
+
       <StageNotesDrawer
         open={showNotes}
         onClose={() => setShowNotes(false)}
@@ -1213,6 +1259,7 @@ export function MultiplayerStage({
                 name: p.name,
                 isHost: p.isHost,
               }))}
+              revealedRoles={room.revealedRoles}
               shareCopied={shareCopied}
               onCopyShare={() => void handleCopyShare()}
               onOpenNotes={() => setShowNotes(true)}

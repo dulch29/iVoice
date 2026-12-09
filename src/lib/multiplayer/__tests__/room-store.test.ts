@@ -309,4 +309,53 @@ describe('multiplayer/room-store', () => {
       expect(view!.gameState.history.length).toBeLessThanOrEqual(50);
     });
   });
+
+  describe('Werewolf-lite secret roles', () => {
+    it('assigns exactly 1 saboteur in 2+ player rooms, hides other roles while playing, and reveals all roles on ending', async () => {
+      const created = await createRoom({
+        hostName: 'ปอนด์',
+        storyId: 'vault-b2',
+      });
+      const p2 = await joinRoom(created.code, 'บีม');
+      const p3 = await joinRoom(created.code, 'มิว');
+
+      const hostPlaying = await startRoom(created.code, created.playerId);
+      const p2Playing = await getRoom(created.code, p2.playerId);
+      const p3Playing = await getRoom(created.code, p3.playerId);
+
+      // Every player sees their own role, and nobody sees revealedRoles while playing
+      const roles = [
+        hostPlaying.selfSecretRole,
+        p2Playing!.selfSecretRole,
+        p3Playing!.selfSecretRole,
+      ];
+      expect(roles.every((r) => Boolean(r))).toBe(true);
+      expect(roles.filter((r) => r?.id === 'saboteur')).toHaveLength(1);
+      expect(roles.filter((r) => r?.id === 'survivor')).toHaveLength(2);
+      expect(hostPlaying.revealedRoles).toBeNull();
+      expect(p2Playing!.revealedRoles).toBeNull();
+
+      // Resolve an ending turn -> revealedRoles must expose all 3 roles
+      mockedGenerateNextTurn.mockResolvedValueOnce(
+        makeTurn({
+          ended: true,
+          choices: [],
+          endingId: 'ending_clean_cut',
+          endingTitle: 'หักเหลี่ยมคนวางแผน',
+          endingSummary: 'คุณเปิดโปงหนอนและหนีออกจากชั้น B2 ได้สำเร็จ',
+        })
+      );
+
+      await submitRoomAction(created.code, created.playerId, 'ตรวจสอบวิทยุ');
+      await submitRoomAction(created.code, p2.playerId, 'ถามฟ้าตรงๆ');
+      const endedRes = await submitRoomAction(created.code, p3.playerId, 'ดู Log ประตู');
+
+      expect(endedRes.autoResolved).toBe(true);
+      expect(endedRes.room.status).toBe('ended');
+      expect(endedRes.room.revealedRoles).toHaveLength(3);
+      expect(
+        endedRes.room.revealedRoles!.filter((r) => r.roleId === 'saboteur')
+      ).toHaveLength(1);
+    });
+  });
 });

@@ -3,6 +3,7 @@
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import type { RevealedPlayerRole } from '@/lib/multiplayer/types';
 
 export interface CaseTapePlayer {
   name: string;
@@ -57,6 +58,7 @@ export interface CaseTapeSummaryProps {
   peakTension: number;
   castTrust?: CaseTapeTrustItem[];
   players?: CaseTapePlayer[];
+  revealedRoles?: RevealedPlayerRole[] | null;
   shareCopied: boolean;
   onCopyShare: () => void;
   onOpenNotes?: () => void;
@@ -80,6 +82,7 @@ export function CaseTapeSummary({
   peakTension,
   castTrust,
   players,
+  revealedRoles,
   shareCopied,
   onCopyShare,
   onOpenNotes,
@@ -165,6 +168,27 @@ export function CaseTapeSummary({
         <p className="border-l-2 border-zinc-700 pl-3 text-xs leading-relaxed text-muted-foreground">
           ยังมีฉากจบอื่นซ่อนอยู่ — ลองเก็บเบาะแสให้ครบหรือเลือกเส้นทางตรงข้ามในรอบถัดไป
         </p>
+      )}
+
+      {revealedRoles && revealedRoles.length > 0 && (
+        <div className="space-y-2 rounded-md border border-border bg-zinc-950/80 p-3">
+          <p className="text-xs font-medium text-zinc-200">
+            เฉลยบทบาทลับ (Role Reveal)
+          </p>
+          <ul className="flex flex-col gap-1.5 text-xs">
+            {revealedRoles.map((r) => (
+              <li
+                key={r.publicId}
+                className="flex flex-wrap items-center justify-between gap-2"
+              >
+                <span className="font-medium text-foreground">{r.name}</span>
+                <Badge variant={r.roleId === 'saboteur' ? 'crimson' : 'muted'}>
+                  {r.roleTitle}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {players && players.length > 0 && (

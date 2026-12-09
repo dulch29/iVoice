@@ -470,4 +470,76 @@ describe('Phase C Stage Regression Tests', () => {
     });
     expect(fetchMock.mock.calls.length).toBe(callsAfterSkip);
   });
+
+  it('triggers choice 0 on desktop key "1" when unfocused, and ignores "1" when focused in text input', async () => {
+    const submittedActions: string[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/voice/tts')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ fallback: true, provider: 'browser' }),
+        };
+      }
+      if (init?.method === 'POST' && url.includes('/api/rooms/ABCD/action')) {
+        const body = JSON.parse(String(init.body)) as {
+          text?: string;
+        };
+        if (body.text) {
+          submittedActions.push(body.text);
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            room: makeRoom({
+              selfHasSubmitted: true,
+              selfSubmittedText: body.text ?? null,
+              readyCount: 1,
+            }),
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ room: makeRoom() }),
+      };
+    });
+
+    const mockEngine = createMockEngine();
+    const engineRef = { current: mockEngine };
+    const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+
+    render(
+      <MultiplayerStage
+        initialRoom={makeRoom()}
+        playerId="player-secret-12345678"
+        ensureEngine={ensureEngine}
+        engineRef={engineRef}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    // Focusing input and pressing '1' must NOT submit a choice
+    const textInput = screen.getByLabelText('พิมพ์การกระทำของคุณในเทิร์นนี้');
+    textInput.focus();
+    fireEvent.keyDown(textInput, { key: '1' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(submittedActions).toHaveLength(0);
+
+    // Blurring input and pressing '1' on window MUST submit choice 0
+    textInput.blur();
+    fireEvent.keyDown(window, { key: '1' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(submittedActions).toEqual(['เดินไปดูที่ช่องตาแมว']);
+  });
 });

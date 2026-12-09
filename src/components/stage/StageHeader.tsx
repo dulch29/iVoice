@@ -1,15 +1,37 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Car,
   ScrollText,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { RoomPublicPlayer } from '@/lib/multiplayer/types';
+
+export function formatCompactLocation(
+  episodeTitle: string,
+  locationLabel: string
+): string {
+  const cleanLoc = locationLabel.trim();
+  if (!cleanLoc) return '';
+  const parts = cleanLoc
+    .split(/\s*[·•—–-]\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length > 1) {
+    const first = parts[0];
+    if (episodeTitle.includes(first) || first.includes(episodeTitle)) {
+      return parts.slice(1).join(' · ');
+    }
+  }
+  if (cleanLoc === episodeTitle.trim()) return '';
+  return cleanLoc;
+}
 
 export interface StageHeaderProps {
   episodeTitle: string;
@@ -25,6 +47,12 @@ export interface StageHeaderProps {
   backAriaLabel: string;
   onToggleNotes: () => void;
   onToggleMute: () => void;
+  // Deadline / Tension & Quick Volume
+  minutesLeft?: number;
+  maxMinutes?: number;
+  tension?: number;
+  masterVolume?: number;
+  onVolumeChange?: (volume: number) => void;
   // Solo-only optional props
   showDrivingMode?: boolean;
   drivingMode?: boolean;
@@ -52,6 +80,11 @@ export function StageHeader({
   backAriaLabel,
   onToggleNotes,
   onToggleMute,
+  minutesLeft,
+  maxMinutes = 15,
+  tension = 25,
+  masterVolume,
+  onVolumeChange,
   showDrivingMode = false,
   drivingMode = false,
   onToggleDrivingMode,
@@ -62,8 +95,43 @@ export function StageHeader({
   isResolving = false,
   ended = false,
 }: StageHeaderProps) {
+  const [showVolumePopover, setShowVolumePopover] = useState(false);
+  const volumePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showVolumePopover) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowVolumePopover(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        volumePopoverRef.current &&
+        !volumePopoverRef.current.contains(e.target as Node)
+      ) {
+        setShowVolumePopover(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [showVolumePopover]);
+
+  const compactLocation = formatCompactLocation(episodeTitle, locationLabel);
+  const elapsedProgress =
+    typeof minutesLeft === 'number' && maxMinutes > 0
+      ? Math.max(0, Math.min(100, ((maxMinutes - minutesLeft) / maxMinutes) * 100))
+      : Math.max(0, Math.min(100, tension));
+  const isUrgent =
+    (typeof minutesLeft === 'number' && minutesLeft <= 3) || tension >= 75;
+
   return (
-    <header className="relative z-20 flex flex-col gap-2 border-b border-border pb-3">
+    <header className="relative z-20 flex flex-col gap-2 pb-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span
@@ -72,7 +140,7 @@ export function StageHeader({
               isLiveIndicatorActive ? 'bg-red-600' : 'bg-zinc-700'
             }`}
           />
-          <span className="shrink-0 font-mono text-sm text-zinc-200">
+          <span className="shrink-0 font-mono text-sm text-zinc-200 tabular-nums">
             {clockTime}
           </span>
           {roomCode && (
@@ -80,13 +148,18 @@ export function StageHeader({
               {roomCode}
             </Badge>
           )}
-          <div className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-2">
-            <span className="min-w-0 truncate text-xs font-medium text-zinc-200">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="hidden min-w-0 truncate text-xs font-medium text-zinc-200 sm:inline">
               {episodeTitle}
             </span>
-            {locationLabel && (
-              <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:inline">
-                · {locationLabel}
+            {compactLocation ? (
+              <span className="min-w-0 truncate text-xs text-muted-foreground">
+                <span className="hidden sm:inline">· </span>
+                {compactLocation}
+              </span>
+            ) : (
+              <span className="min-w-0 truncate text-xs font-medium text-zinc-200 sm:hidden">
+                {episodeTitle}
               </span>
             )}
           </div>
@@ -154,6 +227,51 @@ export function StageHeader({
             </span>
           </Button>
 
+          {typeof masterVolume === 'number' && onVolumeChange && (
+            <div ref={volumePopoverRef} className="relative">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setShowVolumePopover((v) => !v)}
+                aria-expanded={showVolumePopover}
+                aria-label="ปรับระดับเสียง"
+                className={`min-h-[44px] min-w-[44px] ${
+                  showVolumePopover ? 'text-zinc-100' : 'text-muted-foreground'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              </Button>
+              {showVolumePopover && (
+                <div
+                  role="dialog"
+                  aria-label="ปรับระดับเสียงหลัก"
+                  className="absolute right-0 top-12 z-40 w-48 rounded-md border border-border bg-card p-3 shadow-md"
+                >
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="text-zinc-200">ระดับเสียง</span>
+                    <span className="font-mono text-muted-foreground tabular-nums">
+                      {Math.round(masterVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(masterVolume * 100)}
+                    onChange={(e) =>
+                      onVolumeChange(
+                        Math.max(0, Math.min(1, Number(e.target.value) / 100))
+                      )
+                    }
+                    aria-label="ระดับเสียงหลัก"
+                    className="ivoice-range w-full cursor-pointer"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
           <Button
             type="button"
             variant="ghost"
@@ -174,12 +292,6 @@ export function StageHeader({
           </Button>
         </div>
       </div>
-
-      {locationLabel && (
-        <p className="truncate text-xs text-muted-foreground sm:hidden">
-          {locationLabel}
-        </p>
-      )}
 
       {players && players.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -217,6 +329,22 @@ export function StageHeader({
             )}
         </div>
       )}
+      {/* 1px Hairline Deadline / Tension Progress Track */}
+      <div
+        role="progressbar"
+        aria-label="ความคืบหน้าเข้าใกล้เส้นตาย"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(elapsedProgress)}
+        className="relative h-0.5 w-full overflow-hidden bg-zinc-900"
+      >
+        <div
+          className={`h-full transition-[width,background-color] duration-300 ease-out ${
+            isUrgent ? 'bg-red-600' : 'bg-zinc-600'
+          }`}
+          style={{ width: `${Math.max(4, elapsedProgress)}%` }}
+        />
+      </div>
     </header>
   );
 }

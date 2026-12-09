@@ -34,6 +34,8 @@ export function StageNotesDrawer({
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -41,7 +43,10 @@ export function StageNotesDrawer({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, onClose]);
 
   useEffect(() => {
@@ -54,6 +59,31 @@ export function StageNotesDrawer({
 
   if (!open) return null;
 
+  const normalizedGoal = (blueprint.goal ?? '').trim().replace(/\s+/g, ' ');
+  const distinctThreads = worldState.activeThreads.filter((thread) => {
+    const clean = thread.trim().replace(/\s+/g, ' ');
+    if (!clean) return false;
+    if (!normalizedGoal) return true;
+    return (
+      clean !== normalizedGoal &&
+      !normalizedGoal.includes(clean) &&
+      !clean.includes(normalizedGoal)
+    );
+  });
+
+  const castStatuses = [
+    {
+      id: 'mint',
+      name: blueprint.cast.mint.name,
+      status: worldState.mintStatus?.trim(),
+    },
+    {
+      id: 'knight',
+      name: blueprint.cast.knight.name,
+      status: worldState.knightStatus?.trim(),
+    },
+  ].filter((c) => Boolean(c.status));
+
   return (
     <div
       className="fixed inset-0 z-40"
@@ -65,12 +95,12 @@ export function StageNotesDrawer({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 bg-black/70"
+        className="fixed inset-0 bg-black/75"
       />
 
-      {/* Overlay Sheet Panel */}
-      <div className="fixed inset-x-4 top-14 z-50 mx-auto max-h-[calc(100dvh-5rem)] max-w-2xl overflow-y-auto rounded-md border border-border bg-card p-4 text-xs shadow-md">
-        <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2">
+      {/* Right Slide-Over Drawer on Desktop, Full-Height Sheet on Mobile */}
+      <div className="fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card text-xs shadow-md sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-col gap-0.5">
             <h2 className="truncate text-sm font-medium tracking-tight text-zinc-100">
               บันทึกเหตุการณ์ · {blueprint.title}
@@ -95,31 +125,63 @@ export function StageNotesDrawer({
           </Button>
         </div>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-5">
           {blueprint.goal && (
             <div className="border-l-2 border-red-800 pl-3">
               <div className="mb-1 font-medium text-zinc-200">เป้าหมายหลัก</div>
-              <div className="text-muted-foreground">{blueprint.goal}</div>
+              <div className="leading-relaxed text-muted-foreground">
+                {blueprint.goal}
+              </div>
             </div>
           )}
 
           {worldState.inventory.length > 0 && (
             <div>
-              <div className="mb-1 font-medium text-zinc-200">ของติดตัว</div>
-              <div className="text-muted-foreground">
-                {worldState.inventory.join(' · ')}
+              <div className="mb-2 font-medium text-zinc-200">ของติดตัว</div>
+              <div className="flex flex-wrap gap-2">
+                {worldState.inventory.map((item, idx) => (
+                  <span
+                    key={`${item}-${idx}`}
+                    className="rounded border border-border bg-zinc-950 px-2.5 py-1 text-xs text-zinc-200"
+                  >
+                    {item}
+                  </span>
+                ))}
               </div>
             </div>
           )}
 
-          {worldState.activeThreads.length > 0 && (
+          {castStatuses.length > 0 && (
+            <div>
+              <div className="mb-2 font-medium text-zinc-200">สถานะตัวละคร</div>
+              <div className="flex flex-col gap-2">
+                {castStatuses.map((member) => (
+                  <div
+                    key={member.id}
+                    className="rounded border border-border bg-zinc-950/70 px-3 py-2"
+                  >
+                    <span className="font-medium text-zinc-200">
+                      {member.name}:{' '}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {member.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {distinctThreads.length > 0 && (
             <div>
               <div className="mb-1.5 font-medium text-zinc-200">
                 สถานการณ์ปัจจุบัน
               </div>
-              <ul className="flex flex-col gap-1 text-muted-foreground">
-                {worldState.activeThreads.map((thread, idx) => (
-                  <li key={idx}>• {thread}</li>
+              <ul className="flex flex-col gap-1.5 text-muted-foreground">
+                {distinctThreads.map((thread, idx) => (
+                  <li key={idx} className="leading-relaxed">
+                    • {thread}
+                  </li>
                 ))}
               </ul>
             </div>
@@ -130,40 +192,57 @@ export function StageNotesDrawer({
               <div className="mb-1.5 font-medium text-zinc-200">
                 เบาะแสที่พบ ({cluesFound.length})
               </div>
-              <ul className="flex flex-col gap-1 text-muted-foreground">
+              <ul className="flex flex-col gap-1.5 text-muted-foreground">
                 {cluesFound.map((clue, idx) => (
-                  <li key={idx}>• {clue}</li>
+                  <li key={idx} className="leading-relaxed">
+                    • {clue}
+                  </li>
                 ))}
               </ul>
             </div>
           )}
 
-          <div>
+          <div className="flex flex-1 flex-col">
             <div className="mb-1.5 font-medium text-zinc-200">บันทึกเสียง</div>
-            <div
-              ref={transcriptBoxRef}
-              className="max-h-48 overflow-y-auto rounded border border-border bg-background/60 p-3"
-            >
-              {transcript.length === 0 ? (
-                <p className="text-muted-foreground">ยังไม่มีบันทึกเสียง</p>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {transcript.map((item) => (
-                    <div key={item.id} className="leading-relaxed">
-                      <span
-                        className={
-                          item.isPlayer
-                            ? 'font-medium text-red-400'
-                            : 'font-medium text-zinc-200'
-                        }
-                      >
-                        {item.speakerLabel}:{' '}
-                      </span>
-                      <span className="text-muted-foreground">{item.text}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="relative flex-1">
+              <div
+                ref={transcriptBoxRef}
+                className="max-h-60 overflow-y-auto rounded border border-border bg-background/60 p-3 pb-6 sm:max-h-72"
+              >
+                {transcript.length === 0 ? (
+                  <p className="text-muted-foreground">ยังไม่มีบันทึกเสียง</p>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {transcript.map((item) => {
+                      const isTapeSpeaker = item.speakerLabel.includes(
+                        blueprint.cast.tape.name.split(' ')[0]
+                      );
+                      return (
+                        <div key={item.id} className="leading-relaxed">
+                          <span
+                            className={
+                              item.isPlayer
+                                ? 'font-medium text-red-400'
+                                : isTapeSpeaker
+                                  ? 'font-medium text-red-300'
+                                  : 'font-medium text-zinc-200'
+                            }
+                          >
+                            {item.speakerLabel}:
+                          </span>{' '}
+                          <span className="text-muted-foreground">
+                            {item.text}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-px bottom-px h-6 rounded-b bg-gradient-to-t from-background/90 to-transparent"
+              />
             </div>
           </div>
         </div>

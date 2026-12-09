@@ -50,8 +50,35 @@ export function StageActionBar({
 }: StageActionBarProps) {
   return (
     <div className="flex flex-col gap-4">
-      {/* Primary Voice + Text Input */}
-      <div className="flex flex-col gap-3">
+      {/* Suggested Choices (Above Mic/Input so Primary Voice CTA sits in mobile thumb zone) */}
+      {choices.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>เลือกแนวทาง หรือพูด/พิมพ์ทำอะไรก็ได้</span>
+            <span className="hidden font-mono sm:inline">กด 1–3</span>
+          </div>
+          <div className="flex flex-col gap-2">
+            {choices.map((choice, index) => (
+              <Button
+                key={choice.id}
+                type="button"
+                variant="choice"
+                disabled={isDisabled}
+                onClick={() => onSelectChoice(choice, index)}
+                className="min-h-[44px] text-sm"
+              >
+                <kbd className="hidden h-5 w-5 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-950 font-mono text-xs text-muted-foreground sm:inline-flex">
+                  {index + 1}
+                </kbd>
+                <span className="min-w-0 flex-1">{choice.label}</span>
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Primary Voice + Freeform Text Input (Bottom Thumb Zone) */}
+      <div className="flex flex-col gap-2.5">
         {micSupported ? (
           <Button
             type="button"
@@ -65,13 +92,13 @@ export function StageActionBar({
             }
             className={
               isListening
-                ? 'min-h-[44px] w-full border-red-700 bg-red-950/50 text-red-200 hover:bg-red-950/70'
-                : 'min-h-[44px] w-full border-border bg-card text-zinc-100 hover:border-zinc-700'
+                ? 'min-h-[44px] w-full border-red-700 bg-red-950/60 text-red-200 hover:bg-red-950/80'
+                : 'min-h-[44px] w-full border-red-900/50 bg-accent text-accent-foreground hover:bg-red-800'
             }
           >
             {isListening ? (
               <>
-                <MicOff className="h-4 w-4 text-red-400" aria-hidden="true" />
+                <MicOff className="h-4 w-4 text-red-300" aria-hidden="true" />
                 <span>กำลังฟังเสียงของคุณ... (กดเพื่อหยุด)</span>
               </>
             ) : (
@@ -121,7 +148,7 @@ export function StageActionBar({
             placeholder={inputPlaceholder}
             disabled={isDisabled}
             aria-label={inputAriaLabel}
-            className="min-h-[44px] border-border bg-transparent text-sm"
+            className="min-h-[44px] border-border bg-card/80 text-sm"
           />
           <Button
             type="submit"
@@ -142,39 +169,6 @@ export function StageActionBar({
         )}
       </div>
 
-      {/* Choice Buttons (44px+ accessible touch targets) */}
-      {choices.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <span className="text-xs text-muted-foreground">หรือเลือกแนวทาง</span>
-          <div className="flex flex-col gap-2">
-            {choices.map((choice, index) => (
-              <Button
-                key={choice.id}
-                type="button"
-                variant="choice"
-                disabled={isDisabled}
-                onClick={() => onSelectChoice(choice, index)}
-                className="min-h-[44px] text-sm"
-              >
-                {choice.label}
-              </Button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {voiceProvider === 'edge' && (
-        <p className="text-center text-xs text-muted-foreground">
-          โหมดเสียงสำรอง (Edge Neural — โควต้าเสียงหลักหมดหรือยังไม่ได้เปิด Local TTS)
-        </p>
-      )}
-
-      {voiceProvider === 'gtts' && (
-        <p className="text-center text-xs text-muted-foreground">
-          โหมดเสียงสำรองฉุกเฉิน (gTTS — โควต้าเสียงหลักหมด)
-        </p>
-      )}
-
       {voiceProvider === 'browser' && noThaiVoice && (
         <p className="text-center text-xs text-muted-foreground">
           เครื่องนี้ไม่มีเสียงภาษาไทย จึงแสดงเป็นข้อความอย่างเดียว ·
@@ -184,12 +178,11 @@ export function StageActionBar({
 
       {showDevVoiceHint &&
         process.env.NODE_ENV !== 'production' &&
-        voiceProvider === 'browser' && (
+        (voiceProvider === 'browser' ||
+          voiceProvider === 'edge' ||
+          voiceProvider === 'gtts') && (
           <p className="text-center text-xs text-muted-foreground">
-            [dev] กำลังใช้เสียง Browser — ใส่{' '}
-            <code className="text-zinc-300">ELEVENLABS_API_KEY</code> ใน{' '}
-            <code className="text-zinc-300">.env.local</code>{' '}
-            เพื่อเปิดเสียงพากย์ AI
+            [dev] โหมดเสียงสำรอง ({voiceProvider})
           </p>
         )}
     </div>

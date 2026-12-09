@@ -204,9 +204,15 @@ export function WaveformVisualizer({
           else ctx.lineTo(x, y);
         }
       } else {
-        phase += 0.025;
-        for (let x = 0; x <= width; x += 6) {
-          const y = midY + Math.sin(x * 0.02 + phase) * 1.25;
+        // Subtle organic analog room-tone noise floor so idle channel feels alive
+        phase += 0.032;
+        const idleAmp = tension >= 60 ? 2.6 : 1.9;
+        for (let x = 0; x <= width; x += 5) {
+          const env = 0.25 + 0.75 * Math.sin((x / width) * Math.PI);
+          const y =
+            midY +
+            Math.sin(x * 0.028 + phase) * idleAmp * env +
+            Math.cos(x * 0.073 - phase * 1.4) * (idleAmp * 0.45) * env;
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }

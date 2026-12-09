@@ -52,20 +52,22 @@ export function StorySelector({
                   : 'border-border text-muted-foreground hover:border-zinc-600 hover:bg-zinc-900/30 hover:text-foreground'
               }`}
             >
-              <span className="block text-sm font-medium leading-snug text-inherit">
-                {story.title}
+              <span className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-sm font-medium leading-snug text-inherit">
+                  {story.title}
+                </span>
+                {hasSave && (
+                  <Badge variant="crimson" className="shrink-0">
+                    เล่นต่อ
+                  </Badge>
+                )}
               </span>
-              {(hasSave || themeLabel) && (
-                <span className="mt-1 flex flex-wrap items-center gap-2">
-                  {hasSave && <Badge variant="crimson">เล่นต่อ</Badge>}
-                  {themeLabel && (
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {themeLabel}
-                    </span>
-                  )}
+              {themeLabel && (
+                <span className="mt-0.5 block font-mono text-xs text-muted-foreground">
+                  {themeLabel}
                 </span>
               )}
-              <span className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="min-w-0 truncate font-mono">
                   {story.subtitle}
                 </span>

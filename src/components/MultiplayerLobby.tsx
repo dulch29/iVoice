@@ -18,8 +18,10 @@ import { Input } from '@/components/ui/input';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { copyText } from '@/lib/share';
+import { useGameOptions } from '@/lib/storage/options';
 import { useCustomStories } from '@/lib/storage/progress';
 import {
+  getStoryBackgroundImage,
   getStoryById,
   listStorySummaries,
   STORIES,
@@ -68,6 +70,7 @@ export function MultiplayerLobby({
   onEnterStage,
 }: MultiplayerLobbyProps) {
   const customStories = useCustomStories();
+  const options = useGameOptions();
   const defaultStoryId =
     initialStoryId || BUILTIN_SUMMARIES[0]?.id || Object.values(STORIES)[0].id;
   const [tab, setTab] = useState<'create' | 'join'>(
@@ -381,8 +384,29 @@ export function MultiplayerLobby({
     linkTimerRef.current = setTimeout(() => setCopiedLink(false), 2000);
   };
 
+  const activeLobbyStory =
+    getStoryById(room?.storyId ?? selectedStoryId) ??
+    customStories.find((s) => s.id === (room?.storyId ?? selectedStoryId));
+  const lobbyBackdrop = getStoryBackgroundImage(activeLobbyStory);
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center px-6 py-8">
+    <main className="relative mx-auto flex min-h-dvh max-w-lg flex-col justify-center overflow-hidden px-6 py-8">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-cover bg-center opacity-20"
+        style={{ backgroundImage: `url('${lobbyBackdrop}')` }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-zinc-950/90 via-zinc-950/75 to-zinc-950"
+      />
+      {options.vhsEffects && (
+        <div
+          aria-hidden="true"
+          className="ivoice-vhs-scanlines pointer-events-none fixed inset-0 z-10"
+        />
+      )}
+
       {needsPasscode && (
         <PasscodePrompt
           onSubmit={() => {
@@ -394,7 +418,7 @@ export function MultiplayerLobby({
         />
       )}
 
-      <section className="flex flex-col gap-6">
+      <section className="relative z-20 flex flex-col gap-6">
         <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
           <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
             <span>iVoice · Co-op 2–4 คน</span>

@@ -4,6 +4,12 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
+import { StageActionBar } from '@/components/stage/StageActionBar';
+import {
+  formatCompactLocation,
+  StageHeader,
+} from '@/components/stage/StageHeader';
+import { StageNotesDrawer } from '@/components/stage/StageNotesDrawer';
 import { StartScreen } from '@/components/StartScreen';
 import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
 import { buildShareText } from '@/lib/share';
@@ -189,5 +195,130 @@ describe('MultiplayerLobby', () => {
     fireEvent.click(screen.getByRole('tab', { name: /เข้าห้องด้วยรหัส/ }));
     const codeInput = screen.getByPlaceholderText('เช่น K7M2');
     expect(codeInput.className).toContain('placeholder:tracking-normal');
+  });
+});
+
+describe('Option 3 Stage UI Polish', () => {
+  it('deduplicates repeated episode prefix in formatCompactLocation and renders deadline progressbar + quick volume popover', () => {
+    expect(
+      formatCompactLocation(
+        'ห้องชมรมวิทยุ 404',
+        'ห้องชมรมวิทยุ 404 · โต๊ะเครื่องเล่นเทป'
+      )
+    ).toBe('โต๊ะเครื่องเล่นเทป');
+    expect(
+      formatCompactLocation('ห้องชมรมวิทยุ 404', 'ห้องชมรมวิทยุ 404')
+    ).toBe('');
+
+    const onVolumeChange = vi.fn();
+    render(
+      <StageHeader
+        episodeTitle="ห้องชมรมวิทยุ 404"
+        clockTime="23:45"
+        locationLabel="ห้องชมรมวิทยุ 404 · โต๊ะเครื่องเล่นเทป"
+        isLiveIndicatorActive={false}
+        cluesCount={1}
+        clueFlash={false}
+        showNotes={false}
+        isMuted={false}
+        onBack={vi.fn()}
+        backLabel="เมนู"
+        backAriaLabel="กลับไปหน้าเมนู"
+        onToggleNotes={vi.fn()}
+        onToggleMute={vi.fn()}
+        minutesLeft={10}
+        maxMinutes={15}
+        tension={55}
+        masterVolume={0.8}
+        onVolumeChange={onVolumeChange}
+      />
+    );
+
+    const progress = screen.getByRole('progressbar');
+    expect(progress).toHaveAttribute('aria-valuenow', '33');
+    expect(progress).toHaveAttribute('aria-valuemax', '100');
+
+    const volBtn = screen.getByRole('button', { name: 'ปรับระดับเสียง' });
+    fireEvent.click(volBtn);
+    const slider = screen.getByRole('slider', { name: 'ระดับเสียงหลัก' });
+    fireEvent.change(slider, { target: { value: '50' } });
+    expect(onVolumeChange).toHaveBeenCalledWith(0.5);
+  });
+
+  it('deduplicates activeThreads against blueprint goal and renders inventory chips + cast status in StageNotesDrawer', () => {
+    const baseBlueprint = Object.values(STORIES)[0];
+    const goal = baseBlueprint.goal ?? 'เปิดเผยความจริงก่อนเที่ยงคืน';
+    const blueprint = { ...baseBlueprint, goal };
+    const state = createGameState(blueprint);
+    const worldState = {
+      ...state.worldState,
+      inventory: ['ไฟฉาย', 'ตลับเทป 404'],
+      activeThreads: [goal, 'ตรวจสอบเสียงเคาะในตู้'],
+      mintStatus: 'กำลังฟังเทปอย่างตั้งใจ',
+      knightStatus: 'เฝ้าดูที่ประตูทางออก',
+    };
+
+    render(
+      <StageNotesDrawer
+        open={true}
+        onClose={vi.fn()}
+        blueprint={blueprint}
+        worldState={worldState}
+        cluesFound={['รอยขูดชื่อบนตลับเทป']}
+        transcript={[]}
+      />
+    );
+
+    // Goal appears once (deduplicated from activeThreads)
+    expect(screen.getAllByText(goal)).toHaveLength(1);
+    expect(screen.getByText(/ตรวจสอบเสียงเคาะในตู้/)).toBeInTheDocument();
+    expect(screen.getByText('ไฟฉาย')).toBeInTheDocument();
+    expect(screen.getByText('ตลับเทป 404')).toBeInTheDocument();
+    expect(screen.getByText('สถานะตัวละคร')).toBeInTheDocument();
+    expect(screen.getByText('กำลังฟังเทปอย่างตั้งใจ')).toBeInTheDocument();
+    expect(screen.getByText('เฝ้าดูที่ประตูทางออก')).toBeInTheDocument();
+  });
+
+  it('renders suggested choices above the primary mic CTA and hides dev voice fallback hint in production', () => {
+    const prevEnv = process.env.NODE_ENV;
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      render(
+        <StageActionBar
+          micSupported={true}
+          isListening={false}
+          interimTranscript=""
+          micError=""
+          onToggleMic={vi.fn()}
+          micIdleLabel="กดเพื่อพูดโต้ตอบ"
+          customInput=""
+          onCustomInputChange={vi.fn()}
+          maxInputLength={500}
+          inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำ..."
+          inputAriaLabel="พิมพ์สิ่งที่คุณจะพูดหรือทำ"
+          submitAriaLabel="ส่งคำสั่ง"
+          isDisabled={false}
+          onSubmitText={vi.fn()}
+          choices={[{ id: 'c1', label: 'ลองเปิดไฟฉาย' }]}
+          onSelectChoice={vi.fn()}
+          voiceProvider="edge"
+          noThaiVoice={false}
+          showDevVoiceHint={true}
+        />
+      );
+
+      expect(screen.queryByText(/กำลังใช้เสียงสำรอง/)).not.toBeInTheDocument();
+
+      const choiceBtn = screen.getByRole('button', { name: /ลองเปิดไฟฉาย/ });
+      const micBtn = screen.getByRole('button', { name: /กดเพื่อพูดโต้ตอบ/ });
+      expect(
+        Boolean(
+          choiceBtn.compareDocumentPosition(micBtn) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        )
+      ).toBe(true);
+    } finally {
+      vi.stubEnv('NODE_ENV', prevEnv ?? 'test');
+    }
   });
 });

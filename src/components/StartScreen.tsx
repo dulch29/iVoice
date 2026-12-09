@@ -11,9 +11,11 @@ import {
 import {
   ArrowLeft,
   Car,
+  ChevronDown,
   Headphones,
   Mic,
   MicOff,
+  Minus,
   Play,
   Plus,
   Users,
@@ -59,6 +61,46 @@ const PANEL_TITLES: Record<Exclude<MenuPanel, null>, string> = {
 
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+
+function OptionSwitch({
+  checked,
+  disabled = false,
+  ariaLabel,
+  onToggle,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  ariaLabel: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end disabled:pointer-events-none disabled:opacity-40 ${
+        disabled ? 'cursor-not-allowed' : 'cursor-pointer'
+      } ${FOCUS_RING} rounded-md`}
+    >
+      <span
+        className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-colors duration-150 ${
+          checked
+            ? 'border-red-800 bg-accent'
+            : 'border-zinc-700 bg-zinc-900'
+        }`}
+      >
+        <span
+          className={`inline-block h-4 w-4 rounded-full bg-zinc-100 transition-transform duration-150 ease-out ${
+            checked ? 'translate-x-5' : 'translate-x-1'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
 
 interface SpeechRecLike {
   lang: string;
@@ -111,7 +153,23 @@ export function StartScreen({
   ]);
   const recognitionRef = useRef<SpeechRecLike | null>(null);
   const generateAbortRef = useRef<AbortController | null>(null);
+  const generatorFormRef = useRef<HTMLFormElement | null>(null);
   const ambienceStartedRef = useRef(false);
+
+  const [prevInitialStoryId, setPrevInitialStoryId] = useState(initialStoryId);
+  if (prevInitialStoryId !== initialStoryId) {
+    setPrevInitialStoryId(initialStoryId);
+    setSelectedId(initialStoryId);
+  }
+
+  useEffect(() => {
+    if (showGenerator) {
+      generatorFormRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    }
+  }, [showGenerator]);
 
   const openMultiplayer = useCallback(
     (storyId: string) => {
@@ -209,9 +267,9 @@ export function StartScreen({
   const hasAnySavedRun = savedStoryIds.size > 0;
 
   const activeBackground =
-    activePanel === 'episodes'
+    activePanel === 'episodes' || activePanel === 'mode'
       ? getStoryBackgroundImage(blueprint)
-      : DEFAULT_MENU_BACKGROUND;
+      : getStoryBackgroundImage(blueprint) || DEFAULT_MENU_BACKGROUND;
 
   const ensureBackgroundLoaded = useCallback((bgUrl: string) => {
     setLoadedBackgrounds((prev) =>
@@ -381,7 +439,9 @@ export function StartScreen({
     {
       id: 'mode',
       label: 'Mode',
-      hint: 'Solo · Co-op 2–4 คน · ขับรถ',
+      hint: options.defaultDrivingMode
+        ? 'ค่าเริ่มต้น: โหมดขับรถ · Solo / Co-op'
+        : 'ค่าเริ่มต้น: Solo · Co-op / ขับรถ',
     },
     {
       id: 'options',
@@ -464,12 +524,16 @@ export function StartScreen({
       {/* Top HUD Bar */}
       <header className="relative z-20 mx-auto flex w-full max-w-5xl items-center justify-between px-6 pt-6 sm:px-8">
         <div className="flex items-center gap-2 font-mono text-xs text-zinc-300">
-          <span>
-            {activePanel === 'episodes'
-              ? `iVoice · ${blueprint.openingTurn.clockTime}`
-              : 'iVoice'}
-          </span>
-          <span className="hidden text-muted-foreground sm:inline">·</span>
+          {activePanel !== null && (
+            <>
+              <span>
+                {activePanel === 'episodes'
+                  ? `iVoice · ${blueprint.openingTurn.clockTime}`
+                  : 'iVoice'}
+              </span>
+              <span className="hidden text-muted-foreground sm:inline">·</span>
+            </>
+          )}
           <span className="hidden items-center gap-2 text-muted-foreground sm:inline-flex">
             <Headphones className="h-4 w-4" aria-hidden="true" />
             <span>แนะนำใส่หูฟัง</span>
@@ -674,7 +738,30 @@ export function StartScreen({
               {/* EPISODES PANEL */}
               {activePanel === 'episodes' && (
                 <div className="flex flex-col gap-4">
-                  {/* Primary CTA pinned near top so mobile users never lose it offscreen */}
+                  <StorySelector
+                    stories={allSummaries}
+                    selectedId={blueprint.id}
+                    savedStoryIds={savedStoryIds}
+                    customStoryIds={customStoryIds}
+                    onSelect={handleStorySelect}
+                    onHover={handleStoryHover}
+                    onDeleteCustomStory={handleDeleteCustomStory}
+                  />
+
+                  {/* Compact Mobile Synopsis Preview (visible only when left column is hidden on mobile) */}
+                  <div className="rounded-md border border-border bg-zinc-950/80 p-3 md:hidden">
+                    <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                      {blueprint.premise}
+                    </p>
+                    {blueprint.goal && (
+                      <p className="mt-1.5 border-l border-red-800/80 pl-2 text-xs text-muted-foreground">
+                        <span className="font-medium text-zinc-200">เป้าหมาย: </span>
+                        {blueprint.goal}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Primary CTA placed below list for natural thumb reach */}
                   <div className="flex flex-col gap-2">
                     {savedRun ? (
                       <div className="flex flex-col gap-2 sm:flex-row">
@@ -687,6 +774,7 @@ export function StartScreen({
                             onResume(savedRun, blueprint);
                           }}
                         >
+                          <Play className="h-4 w-4" aria-hidden="true" />
                           เล่นต่อ ({savedRun.gameState.clockTime})
                         </Button>
                         <Button
@@ -711,22 +799,13 @@ export function StartScreen({
                           onNewGame(blueprint);
                         }}
                       >
+                        <Play className="h-4 w-4" aria-hidden="true" />
                         เริ่มฟังเทป
                       </Button>
                     )}
                   </div>
 
-                  <StorySelector
-                    stories={allSummaries}
-                    selectedId={blueprint.id}
-                    savedStoryIds={savedStoryIds}
-                    customStoryIds={customStoryIds}
-                    onSelect={handleStorySelect}
-                    onHover={handleStoryHover}
-                    onDeleteCustomStory={handleDeleteCustomStory}
-                  />
-
-                  <div className="flex flex-col gap-2 border-t border-zinc-800 pt-4">
+                  <div className="flex flex-col gap-2 border-t border-zinc-800 pt-3">
                     <button
                       type="button"
                       aria-expanded={showGenerator}
@@ -736,15 +815,23 @@ export function StartScreen({
                       }}
                       className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-zinc-200 transition-colors duration-150 hover:bg-zinc-900 hover:text-white ${FOCUS_RING}`}
                     >
-                      <Plus
-                        className="h-4 w-4 text-red-500"
-                        aria-hidden="true"
-                      />
+                      {showGenerator ? (
+                        <Minus
+                          className="h-4 w-4 text-red-500"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Plus
+                          className="h-4 w-4 text-red-500"
+                          aria-hidden="true"
+                        />
+                      )}
                       <span>สร้างตอนใหม่ตามใจคุณ</span>
                     </button>
 
                     {showGenerator && (
                       <form
+                        ref={generatorFormRef}
                         onSubmit={(e) => void handleGenerateEpisode(e)}
                         className="flex flex-col gap-2 rounded border border-border bg-zinc-950 p-3"
                       >
@@ -755,7 +842,7 @@ export function StartScreen({
                               setCustomPrompt(e.target.value);
                               if (genError) setGenError('');
                             }}
-                            placeholder="เช่น โรงพยาบาลร้างต่างจังหวัด, ติดลิฟต์คนเดียว..."
+                            placeholder="เช่น โรงพยาบาลร้าง, ติดลิฟต์คนเดียว..."
                             disabled={isGenerating}
                             aria-label="ธีมเรื่องใหม่"
                             className="min-h-[44px] border-zinc-800 bg-transparent text-xs"
@@ -815,19 +902,25 @@ export function StartScreen({
                     >
                       ตอนที่จะเล่น
                     </label>
-                    <select
-                      id="mode-episode-switcher"
-                      value={blueprint.id}
-                      onChange={(e) => handleStorySelect(e.target.value)}
-                      aria-label="เปลี่ยนตอนที่จะเล่น"
-                      className={`min-h-[44px] w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground ${FOCUS_RING}`}
-                    >
-                      {allSummaries.map((story) => (
-                        <option key={story.id} value={story.id}>
-                          {story.title}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative">
+                      <select
+                        id="mode-episode-switcher"
+                        value={blueprint.id}
+                        onChange={(e) => handleStorySelect(e.target.value)}
+                        aria-label="เปลี่ยนตอนที่จะเล่น"
+                        className={`min-h-[44px] w-full appearance-none rounded-md border border-border bg-card py-2 pl-3 pr-9 text-sm text-foreground ${FOCUS_RING}`}
+                      >
+                        {allSummaries.map((story) => (
+                          <option key={story.id} value={story.id}>
+                            {story.title}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </div>
                   </div>
 
                   <button
@@ -844,7 +937,11 @@ export function StartScreen({
                     className={`flex min-h-[44px] cursor-pointer flex-col gap-1 rounded-md border border-border bg-zinc-950/90 p-4 text-left transition-colors duration-150 hover:border-red-800 ${FOCUS_RING}`}
                   >
                     <div className="flex w-full items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-foreground">
+                      <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                        <Headphones
+                          className="h-4 w-4 text-muted-foreground"
+                          aria-hidden="true"
+                        />
                         Solo · เล่นคนเดียว
                       </span>
                       <Badge variant="muted">1P</Badge>
@@ -863,12 +960,12 @@ export function StartScreen({
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
                         <Users
-                          className="h-4 w-4 text-red-400"
+                          className="h-4 w-4 text-muted-foreground"
                           aria-hidden="true"
                         />
                         Co-op · เล่นกับเพื่อน
                       </span>
-                      <Badge variant="crimson">2–4P</Badge>
+                      <Badge variant="muted">2–4P</Badge>
                     </div>
                     <span className="text-xs text-muted-foreground">
                       สร้างห้องหรือใส่รหัส 4 ตัว ฟังเทปพร้อมกันแล้วให้ AI ร้อยเรียงการกระทำทุกคน
@@ -947,7 +1044,7 @@ export function StartScreen({
                         handleVolumeSlider(Number(e.target.value) / 100)
                       }
                       aria-label="ระดับเสียงหลัก"
-                      className={`h-2 w-full cursor-pointer rounded accent-red-600 ${FOCUS_RING}`}
+                      className={`ivoice-range w-full cursor-pointer ${FOCUS_RING}`}
                     />
                   </div>
 
@@ -960,23 +1057,17 @@ export function StartScreen({
                         เสียงฝนคลอเบาๆ และเสียงคลิกเทป
                       </p>
                     </div>
-                    <Button
-                      type="button"
-                      variant={options.menuAmbience ? 'default' : 'secondary'}
-                      size="sm"
-                      className="min-h-[44px] min-w-[64px]"
-                      aria-pressed={options.menuAmbience}
-                      aria-label="สลับเสียงบรรยากาศหน้าเมนู"
-                      onClick={() => {
+                    <OptionSwitch
+                      checked={options.menuAmbience}
+                      ariaLabel="สลับเสียงบรรยากาศหน้าเมนู"
+                      onToggle={() => {
                         onUiClick?.('select');
                         const next = !options.menuAmbience;
                         updateGameOptions({ menuAmbience: next });
                         ambienceStartedRef.current = next;
                         onMenuAmbienceToggle?.(next);
                       }}
-                    >
-                      {options.menuAmbience ? 'เปิด' : 'ปิด'}
-                    </Button>
+                    />
                   </div>
 
                   <div className="flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
@@ -988,20 +1079,14 @@ export function StartScreen({
                         เส้นสแกนไลน์และแถบเทปด้านบน
                       </p>
                     </div>
-                    <Button
-                      type="button"
-                      variant={options.vhsEffects ? 'default' : 'secondary'}
-                      size="sm"
-                      className="min-h-[44px] min-w-[64px]"
-                      aria-pressed={options.vhsEffects}
-                      aria-label="สลับเอฟเฟกต์ภาพ VHS"
-                      onClick={() => {
+                    <OptionSwitch
+                      checked={options.vhsEffects}
+                      ariaLabel="สลับเอฟเฟกต์ภาพ VHS"
+                      onToggle={() => {
                         onUiClick?.('select');
                         updateGameOptions({ vhsEffects: !options.vhsEffects });
                       }}
-                    >
-                      {options.vhsEffects ? 'เปิด' : 'ปิด'}
-                    </Button>
+                    />
                   </div>
 
                   <div className="flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
@@ -1015,34 +1100,32 @@ export function StartScreen({
                           : 'ต้องใช้เบราว์เซอร์ที่รองรับไมโครโฟน (Web Speech)'}
                       </p>
                     </div>
-                    <Button
-                      type="button"
-                      variant={
-                        options.defaultDrivingMode ? 'default' : 'secondary'
-                      }
-                      size="sm"
+                    <OptionSwitch
+                      checked={options.defaultDrivingMode}
                       disabled={!micSupported}
-                      className="min-h-[44px] min-w-[64px]"
-                      aria-pressed={options.defaultDrivingMode}
-                      aria-label="สลับเปิดโหมดขับรถอัตโนมัติ"
-                      onClick={() => {
+                      ariaLabel="สลับเปิดโหมดขับรถอัตโนมัติ"
+                      onToggle={() => {
                         onUiClick?.('select');
                         updateGameOptions({
                           defaultDrivingMode: !options.defaultDrivingMode,
                         });
                       }}
-                    >
-                      {options.defaultDrivingMode ? 'เปิด' : 'ปิด'}
-                    </Button>
+                    />
                   </div>
 
                   <div className="flex items-center justify-between border-t border-zinc-800 pt-3 text-xs">
                     <span className="text-zinc-300">สถานะไมโครโฟน</span>
-                    <Badge variant={micSupported ? 'default' : 'muted'}>
+                    <span className="inline-flex items-center gap-2 text-muted-foreground">
+                      <span
+                        aria-hidden="true"
+                        className={`h-2 w-2 rounded-full ${
+                          micSupported ? 'bg-emerald-500' : 'bg-zinc-600'
+                        }`}
+                      />
                       {micSupported
                         ? 'พร้อมใช้งาน (Web Speech)'
                         : 'ไม่รองรับ (ใช้พิมพ์ได้)'}
-                    </Badge>
+                    </span>
                   </div>
                 </div>
               )}

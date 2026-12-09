@@ -27,8 +27,13 @@ import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
-import { getGameOptions, useGameOptions } from '@/lib/storage/options';
+import {
+  getGameOptions,
+  updateGameOptions,
+  useGameOptions,
+} from '@/lib/storage/options';
 import { unlockEnding } from '@/lib/storage/progress';
+import { getStoryBackgroundImage } from '@/stories/registry';
 import type { StoryChoice } from '@/stories/types';
 
 const MAX_INPUT_LENGTH = 500;
@@ -713,11 +718,75 @@ export function MultiplayerStage({
     });
   };
 
-  const handleToggleMute = () => {
+  const handleToggleMute = useCallback(() => {
     const next = !(engineRef.current?.isMuted() ?? isMuted);
     engineRef.current?.setMuted(next);
     setIsMuted(next);
-  };
+  }, [engineRef, isMuted]);
+
+  const handleVolumeChange = useCallback(
+    (volume: number) => {
+      updateGameOptions({ masterVolume: volume });
+      engineRef.current?.setMasterVolume(volume);
+    },
+    [engineRef]
+  );
+
+  // Desktop keyboard shortcuts: 1-3 pick suggested choice, N toggles notes, M toggles mute
+  useEffect(() => {
+    if (needsPasscode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setShowNotes((v) => !v);
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        handleToggleMute();
+        return;
+      }
+      if (
+        !gameState.ended &&
+        !showNotes &&
+        !isResolving &&
+        !isSubmittingAction &&
+        !room.selfHasSubmitted &&
+        (e.key === '1' || e.key === '2' || e.key === '3')
+      ) {
+        const idx = Number(e.key) - 1;
+        const choice = currentTurn.choices[idx];
+        if (choice) {
+          e.preventDefault();
+          void submitAction(choice.label);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    needsPasscode,
+    gameState.ended,
+    showNotes,
+    isResolving,
+    isSubmittingAction,
+    room.selfHasSubmitted,
+    currentTurn.choices,
+    handleToggleMute,
+    submitAction,
+  ]);
 
   const handleCopyShare = async () => {
     const copied = await copyText(
@@ -733,6 +802,20 @@ export function MultiplayerStage({
   const lightsOut = !gameState.worldState.lightsOn;
   const darkness = 0.3 + (gameState.tension / 100) * 0.2;
   const flickers = lightsOut && gameState.tension >= 50 && gameOptions.vhsEffects;
+  const backdropUrl = getStoryBackgroundImage(blueprint);
+  const channelStatus = isResolving
+    ? 'กำลังประมวลผล'
+    : isListening
+      ? 'กำลังรับเสียง'
+      : isBuffering
+        ? 'กำลังเตรียมเสียง'
+        : isPlayingQueue
+          ? 'กำลังฟังเทป'
+          : gameState.ended
+            ? 'สิ้นสุดเทป'
+            : room.selfHasSubmitted
+              ? 'รอเพื่อนร่วมทีม'
+              : 'ตาคุณโต้ตอบ';
 
   return (
     <main
@@ -740,6 +823,41 @@ export function MultiplayerStage({
         impactFlash ? 'ivoice-shake' : ''
       }`}
     >
+      {/* Living Scene Backdrop */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
+        {backdropUrl && (
+          <div
+            className={`absolute inset-0 bg-cover bg-center transition-opacity duration-700 ${
+              lightsOut ? 'opacity-0' : 'opacity-15'
+            }`}
+            style={{ backgroundImage: `url(${backdropUrl})` }}
+          />
+        )}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(9,9,11,0.55) 0%, rgba(9,9,11,0.92) 72%, rgba(9,9,11,0.98) 100%)',
+          }}
+        />
+        {gameState.tension >= 70 && (
+          <div
+            className="absolute inset-0 transition-opacity duration-700"
+            style={{
+              background:
+                'radial-gradient(ellipse at center, transparent 52%, rgba(153, 27, 27, 0.26) 100%)',
+            }}
+          />
+        )}
+      </div>
+
+      {gameOptions.vhsEffects && (
+        <div
+          aria-hidden="true"
+          className="ivoice-vhs-scanlines pointer-events-none fixed inset-0 z-10 opacity-45"
+        />
+      )}
+
       {impactFlash && gameOptions.vhsEffects && (
         <div
           aria-hidden="true"
@@ -787,6 +905,10 @@ export function MultiplayerStage({
         backAriaLabel="ออกจากห้อง"
         onToggleNotes={() => setShowNotes((v) => !v)}
         onToggleMute={handleToggleMute}
+        minutesLeft={gameState.worldState.minutesLeft}
+        tension={gameState.tension}
+        masterVolume={gameOptions.masterVolume}
+        onVolumeChange={handleVolumeChange}
         roomCode={room.code}
         players={room.players}
         readyCount={room.readyCount}
@@ -825,28 +947,33 @@ export function MultiplayerStage({
           </Button>
         )}
 
-        <div className="flex items-center gap-2 text-xs tracking-wide">
-          {isListening && (
-            <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
-              />
-              REC
+        <div className="flex flex-col items-center gap-1">
+          <div className="flex items-center gap-2 text-xs tracking-wide">
+            {isListening && (
+              <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
+                />
+                REC
+              </span>
+            )}
+            <span
+              className={
+                isTapeSpeaking || activeSegment?.mood === 'panic'
+                  ? 'font-medium text-red-400'
+                  : activeSegment?.mood === 'revelation'
+                    ? 'font-medium text-amber-400'
+                    : 'text-muted-foreground'
+              }
+            >
+              {activeSegment
+                ? formatSpeakerLabel(blueprint, activeSegment.speaker)
+                : 'กำลังรอฟัง...'}
             </span>
-          )}
-          <span
-            className={
-              isTapeSpeaking || activeSegment?.mood === 'panic'
-                ? 'font-medium text-red-400'
-                : activeSegment?.mood === 'revelation'
-                  ? 'font-medium text-amber-400'
-                  : 'text-muted-foreground'
-            }
-          >
-            {activeSegment
-              ? formatSpeakerLabel(blueprint, activeSegment.speaker)
-              : 'กำลังรอฟัง...'}
+          </div>
+          <span className="font-mono text-xs text-muted-foreground">
+            {channelStatus}
           </span>
         </div>
 
@@ -979,6 +1106,8 @@ export function MultiplayerStage({
       <footer className="relative z-20 border-t border-border pt-5">
         {gameState.ended ? (
           <CaseTapeSummary
+            storyId={blueprint.id}
+            endingIds={blueprint.endings.map((e) => e.id)}
             storyTitle={blueprint.title}
             clockTime={gameState.clockTime}
             endingTitle={gameState.endingTitle}
@@ -991,6 +1120,7 @@ export function MultiplayerStage({
             }))}
             shareCopied={shareCopied}
             onCopyShare={() => void handleCopyShare()}
+            onOpenNotes={() => setShowNotes(true)}
             primaryActionLabel={
               room.isHost
                 ? isRematching

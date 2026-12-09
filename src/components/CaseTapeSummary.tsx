@@ -1,5 +1,6 @@
 'use client';
 
+import { EndingsProgress } from '@/components/EndingsProgress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
@@ -9,6 +10,8 @@ export interface CaseTapePlayer {
 }
 
 export interface CaseTapeSummaryProps {
+  storyId?: string;
+  endingIds?: string[];
   storyTitle: string;
   clockTime: string;
   endingTitle?: string;
@@ -18,6 +21,7 @@ export interface CaseTapeSummaryProps {
   players?: CaseTapePlayer[];
   shareCopied: boolean;
   onCopyShare: () => void;
+  onOpenNotes?: () => void;
   primaryActionLabel?: string;
   primaryActionDisabled?: boolean;
   onPrimaryAction?: () => void;
@@ -26,6 +30,8 @@ export interface CaseTapeSummaryProps {
 }
 
 export function CaseTapeSummary({
+  storyId,
+  endingIds,
   storyTitle,
   clockTime,
   endingTitle,
@@ -35,6 +41,7 @@ export function CaseTapeSummary({
   players,
   shareCopied,
   onCopyShare,
+  onOpenNotes,
   primaryActionLabel,
   primaryActionDisabled = false,
   onPrimaryAction,
@@ -47,9 +54,16 @@ export function CaseTapeSummary({
       aria-label="สรุปเหตุการณ์"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-mono text-xs text-red-400">
-          สิ้นสุดเทป · {clockTime} น.
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs text-red-400">
+            สิ้นสุดเทป · {clockTime} น.
+          </span>
+          {storyId && endingIds && endingIds.length > 0 && (
+            <span className="text-xs text-muted-foreground">
+              · <EndingsProgress storyId={storyId} endingIds={endingIds} />
+            </span>
+          )}
+        </div>
         <Badge variant="default">{storyTitle}</Badge>
       </div>
 
@@ -107,6 +121,17 @@ export function CaseTapeSummary({
           iVoice · Hamster Hub
         </p>
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenNotes && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="min-h-[44px]"
+              onClick={onOpenNotes}
+            >
+              ดูบันทึกเสียงย้อนหลัง
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"

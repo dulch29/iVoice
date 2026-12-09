@@ -136,7 +136,7 @@ body {
     to bottom,
     transparent 0%,
     transparent 38%,
-    rgba(225, 29, 72, 0.35) 40%,
+    rgba(185, 28, 28, 0.35) 40%,
     rgba(244, 244, 245, 0.2) 41%,
     transparent 43%,
     transparent 100%
@@ -198,8 +198,8 @@ body {
       rgba(244, 244, 245, 0.35) 3px,
       transparent 3px,
       transparent 29px,
-      rgba(225, 29, 72, 0.22) 29px,
-      rgba(225, 29, 72, 0.22) 34px,
+      rgba(185, 28, 28, 0.24) 29px,
+      rgba(185, 28, 28, 0.24) 34px,
       transparent 34px,
       transparent 89px
     ),
@@ -218,7 +218,7 @@ body {
 
 .ivoice-title-crt {
   text-shadow:
-    -2px 0 rgba(225, 29, 72, 0.55),
-    2px 0 rgba(245, 158, 11, 0.22),
-    0 0 28px rgba(185, 28, 28, 0.45);
+    -1px 0 rgba(185, 28, 28, 0.65),
+    1px 0 rgba(244, 244, 245, 0.16),
+    0 0 24px rgba(185, 28, 28, 0.4);
 }

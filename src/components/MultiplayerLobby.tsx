@@ -31,6 +31,9 @@ const POLL_INTERVAL_MS = 2000;
 const MAX_CONSECUTIVE_404 = 3;
 const MP_NAME_STORAGE_KEY = 'ivoice:mp-name';
 
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+
 function getSavedNickname(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -49,24 +52,28 @@ function saveNickname(name: string): void {
   }
 }
 
+export interface MultiplayerLobbyProps {
+  initialStoryId?: string;
+  initialJoinCode?: string;
+  onBack: () => void;
+  onUnlockAudio: () => Promise<void>;
+  onEnterStage: (room: RoomPublicView, playerId: string) => void;
+}
+
 export function MultiplayerLobby({
   initialStoryId,
   initialJoinCode = '',
   onBack,
   onUnlockAudio,
   onEnterStage,
-}: {
-  initialStoryId: string;
-  initialJoinCode?: string;
-  onBack: () => void;
-  onUnlockAudio: () => Promise<void>;
-  onEnterStage: (room: RoomPublicView, playerId: string) => void;
-}) {
+}: MultiplayerLobbyProps) {
   const customStories = useCustomStories();
+  const defaultStoryId =
+    initialStoryId || BUILTIN_SUMMARIES[0]?.id || Object.values(STORIES)[0].id;
   const [tab, setTab] = useState<'create' | 'join'>(
     initialJoinCode ? 'join' : 'create'
   );
-  const [selectedStoryId, setSelectedStoryId] = useState(initialStoryId);
+  const [selectedStoryId, setSelectedStoryId] = useState(defaultStoryId);
   const [nickname, setNickname] = useState(getSavedNickname);
   const [joinCode, setJoinCode] = useState(initialJoinCode.toUpperCase());
   const [room, setRoom] = useState<RoomPublicView | null>(null);
@@ -74,6 +81,7 @@ export function MultiplayerLobby({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -189,6 +197,7 @@ export function MultiplayerLobby({
     if (!trimmedName || isSubmitting) return;
 
     setError('');
+    setNotice('');
     setIsSubmitting(true);
     saveNickname(trimmedName);
     await handleUnlockAudio();
@@ -241,6 +250,7 @@ export function MultiplayerLobby({
     if (!trimmedName || cleanedCode.length !== 4 || isSubmitting) return;
 
     setError('');
+    setNotice('');
     setIsSubmitting(true);
     saveNickname(trimmedName);
     await handleUnlockAudio();
@@ -287,6 +297,7 @@ export function MultiplayerLobby({
   const handleStartRoom = async () => {
     if (!room || !playerId || isStarting) return;
     setError('');
+    setNotice('');
     setIsStarting(true);
     await handleUnlockAudio();
 
@@ -299,6 +310,13 @@ export function MultiplayerLobby({
         },
         body: JSON.stringify({ action: 'start' }),
       });
+
+      if (res.status === 401) {
+        clearStoredPasscode();
+        setNeedsPasscode(true);
+        setIsStarting(false);
+        return;
+      }
 
       const data = (await res.json()) as {
         room?: RoomPublicView;
@@ -341,6 +359,7 @@ export function MultiplayerLobby({
     setRoom(null);
     setPlayerId('');
     setError('');
+    setNotice('');
   };
 
   const handleCopyCode = async () => {
@@ -363,12 +382,13 @@ export function MultiplayerLobby({
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-6 py-12">
+    <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center px-6 py-8">
       {needsPasscode && (
         <PasscodePrompt
           onSubmit={() => {
             setNeedsPasscode(false);
-            setError('บันทึกรหัสผ่านแล้ว กรุณากดยืนยันอีกครั้ง');
+            setError('');
+            setNotice('บันทึกรหัสผ่านแล้ว กรุณากดยืนยันอีกครั้ง');
           }}
           onCancel={() => setNeedsPasscode(false)}
         />
@@ -377,16 +397,17 @@ export function MultiplayerLobby({
       <section className="flex flex-col gap-6">
         <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
           <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-red-700" />
-            <span>CO-OP ROOM · 2–4 PLAYERS</span>
+            <span>iVoice · Co-op 2–4 คน</span>
           </div>
           <Button
+            type="button"
             variant="ghost"
             size="sm"
             onClick={room ? () => void handleLeaveLobby() : onBack}
-            className="text-xs text-muted-foreground"
+            aria-label={room ? 'ออกจากห้อง' : 'กลับหน้าเมนูหลัก'}
+            className="min-h-[44px] text-xs text-muted-foreground"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             {room ? 'ออกจากห้อง' : 'กลับเมนู'}
           </Button>
         </div>
@@ -395,7 +416,7 @@ export function MultiplayerLobby({
           /* Waiting Room View */
           <div className="flex flex-col gap-6">
             <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
                   รหัสห้อง (ส่งให้เพื่อนกรอกเพื่อเข้าร่วม)
                 </span>
@@ -404,28 +425,33 @@ export function MultiplayerLobby({
                 </Badge>
               </div>
 
-              <div className="flex items-center justify-between gap-3 border-t border-zinc-900 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-900 pt-3">
                 <span
                   data-testid="room-code"
                   className="font-mono text-3xl font-semibold tracking-[0.25em] text-foreground"
                 >
                   {room.code}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
+                    className="min-h-[44px]"
+                    aria-label="คัดลอกรหัสห้อง"
                     onClick={() => void handleCopyCode()}
                   >
                     {copiedCode ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-red-400" />
+                        <Check
+                          className="h-4 w-4 text-red-400"
+                          aria-hidden="true"
+                        />
                         คัดลอกแล้ว
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy className="h-4 w-4" aria-hidden="true" />
                         รหัส
                       </>
                     )}
@@ -434,16 +460,21 @@ export function MultiplayerLobby({
                     type="button"
                     variant="secondary"
                     size="sm"
+                    className="min-h-[44px]"
+                    aria-label="คัดลอกลิงก์ชวนเพื่อน"
                     onClick={() => void handleCopyInviteLink()}
                   >
                     {copiedLink ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-red-400" />
+                        <Check
+                          className="h-4 w-4 text-red-400"
+                          aria-hidden="true"
+                        />
                         คัดลอกแล้ว
                       </>
                     ) : (
                       <>
-                        <Link2 className="h-3.5 w-3.5" />
+                        <Link2 className="h-4 w-4" aria-hidden="true" />
                         ลิงก์
                       </>
                     )}
@@ -452,31 +483,34 @@ export function MultiplayerLobby({
               </div>
             </div>
 
-            <div className="border-l border-red-700 pl-3">
+            <div className="border-l-2 border-accent pl-3">
               <p className="text-sm font-medium text-foreground">
                 {room.storyTitle}
               </p>
-              <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+              <p className="mt-1 font-mono text-xs text-muted-foreground">
                 {room.storySubtitle}
               </p>
             </div>
 
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                <Users className="h-4 w-4" aria-hidden="true" />
                 <span>สมาชิกในห้อง</span>
               </div>
               <ul className="flex flex-col divide-y divide-zinc-900 rounded-md border border-border bg-card">
                 {room.players.map((p) => (
                   <li
                     key={p.publicId}
-                    className="flex items-center justify-between px-3 py-2.5 text-sm"
+                    className="flex items-center justify-between px-3 py-3 text-sm"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
+                      <span
+                        className="h-2 w-2 rounded-full bg-red-600"
+                        aria-hidden="true"
+                      />
                       <span className="text-foreground">{p.name}</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       {p.isSelf && <Badge variant="muted">คุณ</Badge>}
                       {p.isHost && <Badge variant="crimson">เจ้าของห้อง</Badge>}
                     </div>
@@ -491,13 +525,17 @@ export function MultiplayerLobby({
                 variant="secondary"
                 size="sm"
                 onClick={() => void handleUnlockAudio()}
-                className="justify-start text-xs"
+                className="min-h-[44px] justify-start text-xs"
               >
-                <Headphones className="h-3.5 w-3.5 text-red-400" />
+                <Headphones
+                  className="h-4 w-4 text-red-400"
+                  aria-hidden="true"
+                />
                 แตะเพื่อเตรียมระบบเสียงให้พร้อมเล่นทันที
               </Button>
             )}
 
+            {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
             {error && <p className="text-xs text-red-400">{error}</p>}
 
             {room.isHost ? (
@@ -506,10 +544,11 @@ export function MultiplayerLobby({
                   type="button"
                   variant="default"
                   size="lg"
+                  className="min-h-[44px]"
                   disabled={isStarting}
                   onClick={() => void handleStartRoom()}
                 >
-                  <Play className="h-4 w-4" />
+                  <Play className="h-4 w-4" aria-hidden="true" />
                   {isStarting
                     ? 'กำลังเริ่มเทปพร้อมกัน...'
                     : 'เริ่มฟังเทปพร้อมกัน'}
@@ -535,7 +574,7 @@ export function MultiplayerLobby({
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                 ฟังเทปพร้อมกัน 2–4 คน พูดหรือพิมพ์การกระทำของแต่ละคนในเทิร์นเดียว
-                แล้วให้ AI ร้อยเรียงผลลัพธ์ของทุกคนเข้าด้วยกัน
+                แล้วให้ระบบร้อยเรียงผลลัพธ์ของทุกคนเข้าด้วยกัน
               </p>
             </div>
 
@@ -551,10 +590,11 @@ export function MultiplayerLobby({
                 onClick={() => {
                   setTab('create');
                   setError('');
+                  setNotice('');
                 }}
-                className={`cursor-pointer border-b-2 pb-2.5 text-sm font-medium transition-colors duration-150 ${
+                className={`min-h-[44px] cursor-pointer rounded-t-md border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
                   tab === 'create'
-                    ? 'border-red-700 text-foreground'
+                    ? 'border-accent text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground'
                 }`}
               >
@@ -567,10 +607,11 @@ export function MultiplayerLobby({
                 onClick={() => {
                   setTab('join');
                   setError('');
+                  setNotice('');
                 }}
-                className={`cursor-pointer border-b-2 pb-2.5 text-sm font-medium transition-colors duration-150 ${
+                className={`min-h-[44px] cursor-pointer rounded-t-md border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
                   tab === 'join'
-                    ? 'border-red-700 text-foreground'
+                    ? 'border-accent text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground'
                 }`}
               >
@@ -581,7 +622,7 @@ export function MultiplayerLobby({
             {tab === 'create' ? (
               <form
                 onSubmit={(e) => void handleCreateRoom(e)}
-                className="flex flex-col gap-5"
+                className="flex flex-col gap-4"
               >
                 <div className="flex flex-col gap-2">
                   <label
@@ -597,6 +638,7 @@ export function MultiplayerLobby({
                     maxLength={24}
                     placeholder="เช่น นัท, พิม, ก้อง"
                     disabled={isSubmitting}
+                    className="min-h-[44px]"
                     required
                   />
                 </div>
@@ -607,12 +649,16 @@ export function MultiplayerLobby({
                   onSelect={setSelectedStoryId}
                 />
 
+                {notice && (
+                  <p className="text-xs text-muted-foreground">{notice}</p>
+                )}
                 {error && <p className="text-xs text-red-400">{error}</p>}
 
                 <Button
                   type="submit"
                   variant="default"
                   size="lg"
+                  className="min-h-[44px]"
                   disabled={isSubmitting || !nickname.trim()}
                 >
                   {isSubmitting ? 'กำลังสร้างห้อง...' : 'สร้างห้อง'}
@@ -621,7 +667,7 @@ export function MultiplayerLobby({
             ) : (
               <form
                 onSubmit={(e) => void handleJoinRoom(e)}
-                className="flex flex-col gap-5"
+                className="flex flex-col gap-4"
               >
                 <div className="flex flex-col gap-2">
                   <label
@@ -637,6 +683,7 @@ export function MultiplayerLobby({
                     maxLength={24}
                     placeholder="เช่น นัท, พิม, ก้อง"
                     disabled={isSubmitting}
+                    className="min-h-[44px]"
                     required
                   />
                 </div>
@@ -663,16 +710,20 @@ export function MultiplayerLobby({
                     placeholder="เช่น K7M2"
                     disabled={isSubmitting}
                     required
-                    className="font-mono text-base tracking-[0.25em] uppercase"
+                    className="min-h-[44px] font-mono text-base tracking-[0.25em] uppercase placeholder:tracking-normal placeholder:normal-case"
                   />
                 </div>
 
+                {notice && (
+                  <p className="text-xs text-muted-foreground">{notice}</p>
+                )}
                 {error && <p className="text-xs text-red-400">{error}</p>}
 
                 <Button
                   type="submit"
                   variant="default"
                   size="lg"
+                  className="min-h-[44px]"
                   disabled={
                     isSubmitting ||
                     !nickname.trim() ||

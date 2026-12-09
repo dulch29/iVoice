@@ -1,59 +1,93 @@
 'use client';
 
+import { Trash2 } from 'lucide-react';
 import { EndingsProgress } from '@/components/EndingsProgress';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { STORY_THEME_LABELS, type StorySummary } from '@/stories/registry';
+
+export interface StorySelectorProps {
+  stories: StorySummary[];
+  selectedId: string;
+  savedStoryIds?: Set<string>;
+  customStoryIds?: Set<string>;
+  onSelect: (id: string) => void;
+  onHover?: (id: string) => void;
+  onDeleteCustomStory?: (id: string) => void;
+}
 
 export function StorySelector({
   stories,
   selectedId,
   savedStoryIds,
+  customStoryIds,
   onSelect,
-}: {
-  stories: StorySummary[];
-  selectedId: string;
-  savedStoryIds?: Set<string>;
-  onSelect: (id: string) => void;
-}) {
+  onHover,
+  onDeleteCustomStory,
+}: StorySelectorProps) {
   return (
-    <div role="radiogroup" aria-label="เลือกตลับเทป" className="flex flex-col gap-2">
-      <span className="text-xs text-zinc-600">เลือกตลับเทป</span>
+    <div
+      role="radiogroup"
+      aria-label="เลือกตลับเทป"
+      className="flex flex-col gap-2"
+    >
+      <span className="text-xs text-muted-foreground">เลือกตลับเทป</span>
       {stories.map((story) => {
         const selected = story.id === selectedId;
         const hasSave = Boolean(savedStoryIds?.has(story.id));
+        const isCustom = Boolean(customStoryIds?.has(story.id));
         const themeLabel = story.theme ? STORY_THEME_LABELS[story.theme] : null;
         return (
-          <button
-            key={story.id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            onClick={() => onSelect(story.id)}
-            className={`cursor-pointer border-l py-1.5 pl-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-600 ${
-              selected
-                ? 'border-red-700 text-zinc-100'
-                : 'border-zinc-800 text-zinc-500 hover:border-zinc-600 hover:text-zinc-300'
-            }`}
-          >
-            <span className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2">
-                <span className="text-sm font-medium">{story.title}</span>
-                {hasSave && (
-                  <span className="font-mono text-xs font-medium text-amber-400">
-                    Continue
-                  </span>
-                )}
+          <div key={story.id} className="flex items-stretch gap-2">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onMouseEnter={() => onHover?.(story.id)}
+              onFocus={() => onHover?.(story.id)}
+              onClick={() => onSelect(story.id)}
+              className={`min-h-[44px] min-w-0 flex-1 cursor-pointer rounded-r-md border-l-2 py-2 pl-3 pr-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+                selected
+                  ? 'border-accent bg-zinc-900/60 text-foreground'
+                  : 'border-border text-muted-foreground hover:border-zinc-600 hover:bg-zinc-900/30 hover:text-foreground'
+              }`}
+            >
+              <span className="block text-sm font-medium leading-snug text-inherit">
+                {story.title}
               </span>
-              {themeLabel && (
-                <span className="shrink-0 font-mono text-xs text-zinc-500">
-                  {themeLabel}
+              {(hasSave || themeLabel) && (
+                <span className="mt-1 flex flex-wrap items-center gap-2">
+                  {hasSave && <Badge variant="crimson">เล่นต่อ</Badge>}
+                  {themeLabel && (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {themeLabel}
+                    </span>
+                  )}
                 </span>
               )}
-            </span>
-            <span className="mt-0.5 flex items-center justify-between gap-3 text-xs text-zinc-500">
-              <span className="font-mono">{story.subtitle}</span>
-              <EndingsProgress storyId={story.id} endingIds={story.endingIds} />
-            </span>
-          </button>
+              <span className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="min-w-0 truncate font-mono">
+                  {story.subtitle}
+                </span>
+                <EndingsProgress
+                  storyId={story.id}
+                  endingIds={story.endingIds}
+                />
+              </span>
+            </button>
+            {isCustom && onDeleteCustomStory && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => onDeleteCustomStory(story.id)}
+                aria-label={`ลบตอน ${story.title}`}
+                className="min-h-[44px] min-w-[44px] shrink-0 self-center text-muted-foreground hover:text-red-400"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            )}
+          </div>
         );
       })}
     </div>

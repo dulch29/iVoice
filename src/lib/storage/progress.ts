@@ -190,6 +190,15 @@ export function saveCustomStory(blueprint: StoryBlueprint): void {
   writeRaw(CUSTOM_STORIES_KEY, JSON.stringify(next));
 }
 
+export function deleteCustomStory(id: string): void {
+  const existing = parseCustomStories(readRaw(CUSTOM_STORIES_KEY));
+  const next = existing.filter((s) => s.id !== id);
+  if (next.length !== existing.length) {
+    writeRaw(CUSTOM_STORIES_KEY, JSON.stringify(next));
+  }
+  clearSavedRun(id);
+}
+
 export function getCustomStoryById(id: string): StoryBlueprint | undefined {
   return parseCustomStories(readRaw(CUSTOM_STORIES_KEY)).find(
     (s) => s.id === id

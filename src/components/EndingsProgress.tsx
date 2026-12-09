@@ -13,8 +13,8 @@ export function EndingsProgress({
   const unlockedCount = unlockedIds.filter((id) => endingIds.includes(id)).length;
 
   return (
-    <span className="font-mono">
-      ปลดล็อกฉากจบแล้ว {unlockedCount} / {endingIds.length} แบบ
+    <span className="shrink-0 whitespace-nowrap font-mono">
+      ปลดล็อก {unlockedCount} / {endingIds.length} แบบ
     </span>
   );
 }

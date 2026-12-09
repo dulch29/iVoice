@@ -10,9 +10,14 @@ export function buildShareText(
   state: GameState,
   url: string
 ): string {
+  const ending = stripEndingTag(state.endingTitle ?? '');
+  const statusLine = ending
+    ? `จบเหตุการณ์เวลา ${state.clockTime} น. · ฉากจบ: ${ending}`
+    : `จบเหตุการณ์เวลา ${state.clockTime} น.`;
+
   return [
     `[iVoice] ${blueprint.title}`,
-    `รอดถึงเวลา ${state.clockTime} น. · ฉากจบ: ${stripEndingTag(state.endingTitle ?? '')}`,
+    statusLine,
     `เบาะแสที่พบ ${state.cluesFound.length} ชิ้น`,
     `ลองฟังดู: ${url}`,
   ].join('\n');

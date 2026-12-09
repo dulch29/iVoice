@@ -14,7 +14,7 @@ const buttonVariants = cva(
         ghost:
           'text-muted-foreground hover:bg-zinc-900 hover:text-foreground',
         choice:
-          'w-full justify-start text-left bg-card text-foreground border border-border hover:bg-zinc-900 hover:border-zinc-600 h-auto py-3 px-4 whitespace-normal leading-relaxed',
+          'min-h-[44px] w-full justify-start text-left bg-card text-foreground border border-border hover:bg-zinc-900 hover:border-zinc-600 h-auto py-3 px-4 whitespace-normal leading-relaxed',
       },
       size: {
         default: 'h-10 px-4 py-2',

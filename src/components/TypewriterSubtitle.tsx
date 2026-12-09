@@ -9,6 +9,41 @@ export interface TypewriterSubtitleProps {
   isPlaying: boolean;
   mood?: MoodType;
   instant?: boolean;
+  durationMs?: number;
+  isAudioActive?: boolean;
+}
+
+// Thai combining marks (mai han-akat, sara i..u, tone marks, thanthakhat, etc.)
+const THAI_CLUSTER_RE = /(\s+|[^\s][\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]*)/g;
+
+function segmentThaiFallback(text: string): string[] {
+  const clusters = text.match(THAI_CLUSTER_RE);
+  if (!clusters || clusters.length === 0) return [text];
+
+  const chunks: string[] = [];
+  let current = '';
+  let clusterCount = 0;
+
+  for (const cluster of clusters) {
+    if (/^\s+$/.test(cluster)) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+        clusterCount = 0;
+      }
+      chunks.push(cluster);
+      continue;
+    }
+    current += cluster;
+    clusterCount += 1;
+    if (clusterCount >= 3) {
+      chunks.push(current);
+      current = '';
+      clusterCount = 0;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
 }
 
 function segmentWords(text: string): string[] {
@@ -21,7 +56,7 @@ function segmentWords(text: string): string[] {
     }
     return parts;
   }
-  return text.split(/(\s+)/).filter((part) => part.length > 0);
+  return segmentThaiFallback(text);
 }
 
 function subscribeReducedMotion(onStoreChange: () => void): () => void {
@@ -45,6 +80,8 @@ export function TypewriterSubtitle({
   isPlaying,
   mood,
   instant = false,
+  durationMs,
+  isAudioActive = true,
 }: TypewriterSubtitleProps) {
   const prefersReducedMotion = useSyncExternalStore(
     subscribeReducedMotion,
@@ -61,9 +98,14 @@ export function TypewriterSubtitle({
   const showFull = !isPlaying || instant || prefersReducedMotion;
 
   useEffect(() => {
-    if (showFull || segments.length <= 1) return;
+    if (!isAudioActive || showFull || segments.length <= 1) return;
 
-    const msPerWord = mood === 'panic' ? 80 : mood === 'whisper' ? 150 : 110;
+    const fallbackMs = mood === 'panic' ? 80 : mood === 'whisper' ? 150 : 110;
+    const msPerWord =
+      typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
+        ? Math.max(25, Math.min(260, Math.floor((durationMs * 0.88) / segments.length)))
+        : fallbackMs;
+
     const timer = window.setInterval(() => {
       setProgress((prev) => {
         const currentCount = prev.text === text ? prev.count : 1;
@@ -77,16 +119,17 @@ export function TypewriterSubtitle({
     }, msPerWord);
 
     return () => window.clearInterval(timer);
-  }, [text, segments.length, showFull, mood]);
+  }, [text, segments.length, showFull, mood, durationMs, isAudioActive]);
 
   const visibleText = useMemo(() => {
+    if (!isAudioActive) return '';
     if (showFull || segments.length <= 1) return text;
     const count =
       progress.text === text
         ? Math.min(segments.length, Math.max(1, progress.count))
         : 1;
     return segments.slice(0, count).join('');
-  }, [showFull, segments, text, progress]);
+  }, [isAudioActive, showFull, segments, text, progress]);
 
   const moodClass =
     mood === 'whisper'
@@ -95,9 +138,25 @@ export function TypewriterSubtitle({
         ? 'text-zinc-50'
         : 'text-zinc-100';
 
+  if (!isAudioActive) {
+    return (
+      <p
+        aria-live="polite"
+        className="text-sm text-muted-foreground"
+      >
+        กำลังเตรียมเสียง...
+      </p>
+    );
+  }
+
   return (
-    <p className={cn('text-base leading-relaxed', moodClass)}>
-      {visibleText}
-    </p>
+    <div className={cn('relative text-base leading-relaxed', moodClass)}>
+      <p aria-hidden="true" className="invisible select-none">
+        {text}
+      </p>
+      <p aria-live="polite" className="absolute inset-0">
+        {visibleText}
+      </p>
+    </div>
   );
 }

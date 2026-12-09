@@ -43,16 +43,12 @@ export function CaseTapeSummary({
 }: CaseTapeSummaryProps) {
   return (
     <section
-      className="w-full space-y-4 rounded-md border border-border bg-card p-5 text-left"
+      className="w-full space-y-4 rounded-md border border-border bg-card p-4 text-left sm:p-6"
       aria-label="สรุปเหตุการณ์"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-2 font-mono text-xs text-red-400">
-          <span
-            className="h-1.5 w-1.5 rounded-full bg-red-600"
-            aria-hidden="true"
-          />
-          REC END · {clockTime} น.
+        <span className="font-mono text-xs text-red-400">
+          สิ้นสุดเทป · {clockTime} น.
         </span>
         <Badge variant="default">{storyTitle}</Badge>
       </div>
@@ -69,21 +65,21 @@ export function CaseTapeSummary({
       </div>
 
       <dl className="grid grid-cols-3 gap-3 border-y border-zinc-800 py-3">
-        <div>
-          <dt className="text-xs text-muted-foreground">เวลาจบ</dt>
-          <dd className="mt-1 font-mono text-sm font-medium text-foreground tabular-nums">
+        <div className="flex min-w-0 flex-col justify-between">
+          <dt className="text-xs leading-snug text-muted-foreground">เวลาจบ</dt>
+          <dd className="mt-2 font-mono text-sm font-medium text-foreground tabular-nums">
             {clockTime} น.
           </dd>
         </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">เบาะแสที่พบ</dt>
-          <dd className="mt-1 font-mono text-sm font-medium text-foreground tabular-nums">
+        <div className="flex min-w-0 flex-col justify-between">
+          <dt className="text-xs leading-snug text-muted-foreground">เบาะแสที่พบ</dt>
+          <dd className="mt-2 font-mono text-sm font-medium text-foreground tabular-nums">
             {cluesCount} ชิ้น
           </dd>
         </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">ความตึงเครียดสูงสุด</dt>
-          <dd className="mt-1 font-mono text-sm font-medium text-foreground tabular-nums">
+        <div className="flex min-w-0 flex-col justify-between">
+          <dt className="text-xs leading-snug text-muted-foreground">ความตึงเครียด</dt>
+          <dd className="mt-2 font-mono text-sm font-medium text-foreground tabular-nums">
             {Math.round(peakTension)}%
           </dd>
         </div>
@@ -107,14 +103,15 @@ export function CaseTapeSummary({
       )}
 
       <div className="flex flex-col gap-3 border-t border-zinc-800 pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="font-mono text-xs tracking-wider text-zinc-500">
-          PROJECT IVOICE · HAMSTER HUB
+        <p className="font-mono text-xs tracking-wider text-muted-foreground">
+          iVoice · Hamster Hub
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
+            className="min-h-[44px]"
             onClick={onCopyShare}
           >
             {shareCopied ? 'คัดลอกผลแล้ว' : 'แชร์ผลลัพธ์'}
@@ -123,6 +120,7 @@ export function CaseTapeSummary({
             type="button"
             variant="secondary"
             size="sm"
+            className="min-h-[44px]"
             onClick={onSecondaryAction}
           >
             {secondaryActionLabel}
@@ -132,6 +130,7 @@ export function CaseTapeSummary({
               type="button"
               variant="default"
               size="sm"
+              className="min-h-[44px]"
               disabled={primaryActionDisabled}
               onClick={onPrimaryAction}
             >

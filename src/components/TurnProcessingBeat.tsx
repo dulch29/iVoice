@@ -43,14 +43,14 @@ export function TurnProcessingBeat({ actions }: TurnProcessingBeatProps) {
 
   return (
     <div className="w-full space-y-3 py-2" role="status" aria-live="polite">
-      <div className="relative h-[1.5px] w-full overflow-hidden bg-zinc-900">
+      <div className="relative h-0.5 w-full overflow-hidden bg-zinc-900">
         <div className="ivoice-signal-sweep h-full w-1/3 bg-red-700" />
       </div>
 
       <div className="flex items-center justify-between font-mono text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-2 text-zinc-300">
           <span
-            className="h-1.5 w-1.5 rounded-full bg-red-600 animate-pulse"
+            className="h-2 w-2 rounded-full bg-red-600 animate-pulse motion-reduce:animate-none"
             aria-hidden="true"
           />
           กำลังดำเนินเหตุการณ์

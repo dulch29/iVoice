@@ -63,17 +63,41 @@ export async function POST(request: Request) {
 
     const result = await synthesizeSpeech(ttsPayload);
     if (!result) {
-      return NextResponse.json({ fallback: true, provider: 'browser' });
+      return NextResponse.json(
+        { fallback: true, provider: 'browser' },
+        {
+          headers: {
+            'X-TTS-Provider': 'browser',
+            'X-TTS-Fallback': 'true',
+          },
+        }
+      );
     }
 
-    return NextResponse.json({
-      fallback: false,
-      audioBase64: result.audioBase64,
-      mimeType: result.mimeType,
-      provider: result.provider,
-    });
+    return NextResponse.json(
+      {
+        fallback: false,
+        audioBase64: result.audioBase64,
+        mimeType: result.mimeType,
+        provider: result.provider,
+      },
+      {
+        headers: {
+          'X-TTS-Provider': result.provider,
+          'X-TTS-Fallback': 'false',
+        },
+      }
+    );
   } catch (error) {
     console.warn('[API /voice/tts] Returning fallback:', error);
-    return NextResponse.json({ fallback: true, provider: 'browser' });
+    return NextResponse.json(
+      { fallback: true, provider: 'browser' },
+      {
+        headers: {
+          'X-TTS-Provider': 'browser',
+          'X-TTS-Fallback': 'true',
+        },
+      }
+    );
   }
 }

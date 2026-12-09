@@ -830,7 +830,7 @@ export function GameStage() {
 
     return (
       <StartScreen
-        initialStoryId={gameState.storyId}
+        initialStoryId={mpSelectedStoryId ?? gameState.storyId}
         onNewGame={handleStartGame}
         onResume={handleResumeGame}
         onMultiplayer={handleOpenMultiplayer}

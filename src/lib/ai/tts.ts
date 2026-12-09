@@ -26,7 +26,9 @@ import { pcm16ToWavBase64 } from './wav';
 const GEMINI_TTS_COOLDOWN_MS = 10 * 60_000;
 const OPENAI_TTS_COOLDOWN_MS = 5 * 60_000;
 const AZURE_TTS_COOLDOWN_MS = 5 * 60_000;
+const LOCAL_TTS_COOLDOWN_MS = 30_000;
 
+const LOCAL_TTS_TIMEOUT_MS = Number(process.env.IVOICE_LOCAL_TTS_TIMEOUT_MS) || 15_000;
 const ELEVENLABS_TIMEOUT_MS = 7_500;
 const GEMINI_TTS_TIMEOUT_MS = 9_500;
 const OPENAI_TTS_TIMEOUT_MS = 7_000;
@@ -43,6 +45,7 @@ const ELEVENLABS_STABILITY_BY_MOOD: Record<MoodType, number> = {
   calm: 0.55,
 };
 
+let localTtsCooldownUntil = 0;
 let geminiTtsCooldownUntil = 0;
 let openaiTtsCooldownUntil = 0;
 let azureTtsCooldownUntil = 0;
@@ -54,6 +57,7 @@ const geminiTtsKeyCooldowns = new Map<string, number>();
 const inFlightTts = new Map<string, Promise<TtsResult | null>>();
 
 export function resetTtsStateForTests(): void {
+  localTtsCooldownUntil = 0;
   geminiTtsCooldownUntil = 0;
   openaiTtsCooldownUntil = 0;
   azureTtsCooldownUntil = 0;
@@ -61,7 +65,11 @@ export function resetTtsStateForTests(): void {
   inFlightTts.clear();
 }
 
-export type TtsRoutingMode = 'balanced' | 'elevenlabs_first' | 'economy';
+export type TtsRoutingMode =
+  | 'balanced'
+  | 'elevenlabs_first'
+  | 'economy'
+  | 'cloud_only';
 
 export interface TtsRequest {
   storyId?: string;
@@ -80,10 +88,19 @@ export type TtsResult = CachedTtsAudio;
 
 export function getTtsRoutingMode(): TtsRoutingMode {
   const raw = process.env.IVOICE_TTS_ROUTING?.trim().toLowerCase();
-  if (raw === 'elevenlabs_first' || raw === 'economy' || raw === 'balanced') {
+  if (
+    raw === 'elevenlabs_first' ||
+    raw === 'economy' ||
+    raw === 'balanced' ||
+    raw === 'cloud_only'
+  ) {
     return raw;
   }
   return 'balanced';
+}
+
+export function isLocalTtsConfigured(): boolean {
+  return Boolean(process.env.IVOICE_LOCAL_TTS_URL?.trim());
 }
 
 export function isOpenAiTtsConfigured(): boolean {
@@ -115,7 +132,7 @@ function getTtsCacheKey(
   req: TtsRequest,
   voiceName: string,
   gender: 'male' | 'female',
-  providerTier: 'elevenlabs_primary' | 'tier2_primary'
+  providerTier: 'local_primary' | 'elevenlabs_primary' | 'tier2_primary'
 ): string {
   const raw = [
     'v3',
@@ -216,10 +233,11 @@ async function callElevenLabsTts(
     apply_text_normalization: 'on',
     voice_settings: voiceSettings,
   };
-  if (context?.previousText?.trim()) {
+  const supportsRequestStitching = modelId !== 'eleven_v3';
+  if (supportsRequestStitching && context?.previousText?.trim()) {
     body.previous_text = context.previousText.trim();
   }
-  if (context?.nextText?.trim()) {
+  if (supportsRequestStitching && context?.nextText?.trim()) {
     body.next_text = context.nextText.trim();
   }
 
@@ -693,6 +711,92 @@ async function synthesizeEdgeChunk(
   return Buffer.concat(chunks);
 }
 
+async function synthesizeWithLocalTts(
+  req: TtsRequest,
+  gender: 'male' | 'female'
+): Promise<{ result: TtsResult | null; reason?: string }> {
+  const baseUrl = process.env.IVOICE_LOCAL_TTS_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    return { result: null, reason: 'missing_local_tts_url' };
+  }
+  if (Date.now() < localTtsCooldownUntil) {
+    return { result: null, reason: 'local_tts_cooldown' };
+  }
+
+  const text = normalizeThaiForTts(req.text, { keepEllipsis: true });
+  const deliveryNote = buildEffectiveDeliveryNote(req);
+
+  try {
+    const res = await fetch(`${baseUrl}/synthesize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
+      body: JSON.stringify({
+        text,
+        spokenText: req.spokenText,
+        speaker: req.speaker,
+        gender,
+        mood: req.mood,
+        deliveryNote,
+        storyId: req.storyId,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(
+        `[iVoice TTS] Local TTS HTTP ${res.status}: ${errText.slice(0, 200)}`
+      );
+      if (res.status >= 500) {
+        localTtsCooldownUntil = Date.now() + LOCAL_TTS_COOLDOWN_MS;
+      }
+      return { result: null, reason: `local_http_${res.status}` };
+    }
+
+    const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+      };
+      if (!data.audioBase64) {
+        return { result: null, reason: 'local_empty_audio' };
+      }
+      return {
+        result: {
+          audioBase64: data.audioBase64,
+          mimeType: data.mimeType || 'audio/wav',
+          provider: 'local',
+        },
+      };
+    }
+
+    if (!contentType.startsWith('audio/')) {
+      return { result: null, reason: 'local_invalid_content_type' };
+    }
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      return { result: null, reason: 'local_empty_audio' };
+    }
+
+    const mimeType = contentType.split(';')[0] || 'audio/wav';
+    return {
+      result: {
+        audioBase64: buf.toString('base64'),
+        mimeType,
+        provider: 'local',
+      },
+    };
+  } catch (error) {
+    localTtsCooldownUntil = Date.now() + LOCAL_TTS_COOLDOWN_MS;
+    console.warn('[iVoice TTS] Local TTS unavailable, falling back:', error);
+    return { result: null, reason: 'local_unavailable' };
+  }
+}
+
 async function synthesizeWithEdgeTts(
   req: TtsRequest,
   gender: 'male' | 'female'
@@ -700,10 +804,10 @@ async function synthesizeWithEdgeTts(
   const voice =
     gender === 'female' ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
   const prosody = getNeuralProsody(req.speaker, gender, req.mood);
-  // PremwadeeNeural drops WS on long Thai utterances; splitting into <=110-char chunks keeps it stable.
+  // PremwadeeNeural drops WS on long Thai utterances; <=70-char chunks + 3 retries keep it stable.
   const chunks =
     gender === 'female'
-      ? splitThaiForGtts(req.text, 110)
+      ? splitThaiForGtts(req.text, 70)
       : [normalizeThaiForTts(req.text)].filter(Boolean);
 
   if (chunks.length === 0) {
@@ -714,7 +818,8 @@ async function synthesizeWithEdgeTts(
     const audioBuffers: Buffer[] = [];
     for (const chunk of chunks) {
       let chunkBuf: Buffer | null = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const maxAttempts = gender === 'female' ? 3 : 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
           const buf = await synthesizeEdgeChunk(voice, chunk, prosody);
           if (buf.length > 0) {
@@ -722,8 +827,8 @@ async function synthesizeWithEdgeTts(
             break;
           }
         } catch (err) {
-          if (attempt === 1) throw err;
-          await new Promise((r) => setTimeout(r, 250));
+          if (attempt === maxAttempts - 1) throw err;
+          await new Promise((r) => setTimeout(r, 350));
         }
       }
       if (!chunkBuf) {
@@ -826,14 +931,18 @@ export async function synthesizeSpeech(
   const startedAt = Date.now();
   const routingMode = getTtsRoutingMode();
   const { gender, voiceName } = resolveCastMetadata(req);
+  const useLocalFirst =
+    isLocalTtsConfigured() && routingMode !== 'cloud_only';
   const prioritizeElevenLabs = shouldPrioritizeElevenLabs(
     req,
     gender,
     routingMode
   );
-  const providerTier = prioritizeElevenLabs
-    ? 'elevenlabs_primary'
-    : 'tier2_primary';
+  const providerTier = useLocalFirst
+    ? 'local_primary'
+    : prioritizeElevenLabs
+      ? 'elevenlabs_primary'
+      : 'tier2_primary';
   const cacheKey = getTtsCacheKey(req, voiceName, gender, providerTier);
 
   const cached = await getCachedTtsAudio(cacheKey);
@@ -856,6 +965,10 @@ export async function synthesizeSpeech(
   }
 
   const runPipeline = async (): Promise<TtsResult | null> => {
+    const localStep: ProviderStep = {
+      name: 'local',
+      run: () => synthesizeWithLocalTts(req, gender),
+    };
     const elevenStep: ProviderStep = {
       name: 'elevenlabs',
       run: () => synthesizeWithElevenLabs(req, gender),
@@ -870,9 +983,12 @@ export async function synthesizeSpeech(
       { name: 'gtts', run: () => synthesizeWithGoogleTranslateTts(req) },
     ];
 
-    const pipeline: ProviderStep[] = prioritizeElevenLabs
+    const cloudPipeline: ProviderStep[] = prioritizeElevenLabs
       ? [elevenStep, ...tier2Steps, ...freeSteps]
       : [...tier2Steps, elevenStep, ...freeSteps];
+    const pipeline: ProviderStep[] = useLocalFirst
+      ? [localStep, ...cloudPipeline]
+      : cloudPipeline;
 
     const failedReasons: string[] = [];
 

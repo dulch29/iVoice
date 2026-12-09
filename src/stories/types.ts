@@ -48,6 +48,7 @@ export type CastRegister =
   | 'narrator';
 
 export type VoiceProviderType =
+  | 'local'
   | 'elevenlabs'
   | 'gemini'
   | 'openai'

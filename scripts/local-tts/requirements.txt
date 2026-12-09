@@ -1,0 +1,7 @@
+# Install CUDA PyTorch first for RTX 3050 6GB:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+f5-tts-th
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+soundfile>=0.12.1
+numpy>=1.26.0

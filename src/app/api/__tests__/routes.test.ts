@@ -11,6 +11,7 @@ vi.mock('next/server', async () => {
 vi.mock('@/lib/ai/tts', () => ({
   synthesizeSpeech: vi.fn(),
   getTtsRoutingMode: vi.fn(() => 'balanced'),
+  isLocalTtsConfigured: vi.fn(() => false),
   isAzureTtsConfigured: vi.fn(() => false),
   isOpenAiTtsConfigured: vi.fn(() => false),
 }));
@@ -229,6 +230,47 @@ describe('API route hardening', () => {
       const res = await turnPost(req);
       expect(res.status).toBe(200);
       expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('/api/voice/tts provider headers', () => {
+    it('returns X-TTS-Provider and X-TTS-Fallback headers on synthesized and fallback responses', async () => {
+      const { synthesizeSpeech } = await import('@/lib/ai/tts');
+      const mockedSynth = vi.mocked(synthesizeSpeech);
+      mockedSynth.mockResolvedValueOnce({
+        audioBase64: 'AAAA',
+        mimeType: 'audio/wav',
+        provider: 'local',
+      });
+
+      const req = new Request('http://localhost/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'ทดสอบเฮดเดอร์',
+          speaker: 'narrator',
+          mood: 'calm',
+        }),
+      });
+      const res = await ttsPost(req);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-tts-provider')).toBe('local');
+      expect(res.headers.get('x-tts-fallback')).toBe('false');
+
+      mockedSynth.mockResolvedValueOnce(null);
+      const req2 = new Request('http://localhost/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'ทดสอบฟอลแบ็ก',
+          speaker: 'narrator',
+          mood: 'calm',
+        }),
+      });
+      const res2 = await ttsPost(req2);
+      expect(res2.status).toBe(200);
+      expect(res2.headers.get('x-tts-provider')).toBe('browser');
+      expect(res2.headers.get('x-tts-fallback')).toBe('true');
     });
   });
 });

@@ -91,7 +91,7 @@ export function useVoicePlayback({
   const [isPlayingQueue, setIsPlayingQueue] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [voiceProvider, setVoiceProvider] =
-    useState<VoiceProviderType>('browser');
+    useState<VoiceProviderType | null>(null);
   const [noThaiVoice, setNoThaiVoice] = useState(false);
   const [skippedCurrent, setSkippedCurrent] = useState(false);
   const [needsAudioTap, setNeedsAudioTap] = useState(false);
@@ -233,6 +233,8 @@ export function useVoicePlayback({
       setIsBuffering(segments.length > 0);
 
       if (record) {
+        // Clear previous turn's lingering speaker so skipAudio & subtitle never show stale Turn N-1 lines
+        setActiveSegment(null);
         pendingTranscriptRef.current = {
           blueprint: storyBlueprint,
           segments: [...segments],
@@ -349,6 +351,10 @@ export function useVoicePlayback({
         const handlePlaybackStart = (durationMs: number) => {
           if (isStale() || revealed) return;
           revealed = true;
+          // Cache decoded audio immediately on playback start so mid-line Skip still enables instant Replay
+          if (!data.fallback && data.audioBase64) {
+            ttsCacheRef.current.set(getCacheKey(seg), data);
+          }
           setIsBuffering(false);
           setSkippedCurrent(false);
           setActiveSegment(seg);
@@ -391,7 +397,6 @@ export function useVoicePlayback({
               playbackOpts
             );
             needsBrowserVoice = false;
-            // Cache TTS response ONLY after decode & playback succeed
             if (!isStale()) {
               ttsCacheRef.current.set(getCacheKey(seg), data);
             }

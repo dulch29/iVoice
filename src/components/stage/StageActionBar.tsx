@@ -22,7 +22,7 @@ export interface StageActionBarProps {
   onSubmitText: (text: string) => void;
   choices: StoryChoice[];
   onSelectChoice: (choice: StoryChoice, index: number) => void;
-  voiceProvider?: VoiceProviderType;
+  voiceProvider?: VoiceProviderType | null;
   noThaiVoice?: boolean;
   showDevVoiceHint?: boolean;
 }
@@ -161,6 +161,18 @@ export function StageActionBar({
             ))}
           </div>
         </div>
+      )}
+
+      {voiceProvider === 'edge' && (
+        <p className="text-center text-xs text-muted-foreground">
+          โหมดเสียงสำรอง (Edge Neural — โควต้าเสียงหลักหมดหรือยังไม่ได้เปิด Local TTS)
+        </p>
+      )}
+
+      {voiceProvider === 'gtts' && (
+        <p className="text-center text-xs text-muted-foreground">
+          โหมดเสียงสำรองฉุกเฉิน (gTTS — โควต้าเสียงหลักหมด)
+        </p>
       )}
 
       {voiceProvider === 'browser' && noThaiVoice && (

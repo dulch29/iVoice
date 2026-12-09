@@ -392,4 +392,82 @@ describe('Phase C Stage Regression Tests', () => {
     expect(screen.queryByText(/ให้ AI ตัดสิน/)).not.toBeInTheDocument();
     expect(screen.getByText(/ดำเนินเหตุการณ์ต่อ/)).toBeInTheDocument();
   });
+
+  it('caches decoded TTS audio immediately on playback start so skip + replay makes 0 extra TTS calls', async () => {
+    const { useVoicePlayback } = await import('../stage/useVoicePlayback');
+    const { CLUBROOM_404_BLUEPRINT } = await import('@/stories/clubroom-404');
+
+    let finishFirstPlay: (() => void) | null = null;
+    const mockEngine = createMockEngine({
+      playAudioBase64: vi.fn().mockImplementation(async (_b64, _tape, _spk, opts) => {
+        opts?.onPlaybackStart?.(2400);
+        await new Promise<void>((resolve) => {
+          finishFirstPlay = resolve;
+        });
+      }),
+      stopSpeech: vi.fn(() => {
+        finishFirstPlay?.();
+        finishFirstPlay = null;
+      }),
+    });
+
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        fallback: false,
+        audioBase64: 'UklGRg==',
+        mimeType: 'audio/wav',
+        provider: 'local',
+      }),
+    });
+
+    const segments = [
+      {
+        speaker: 'narrator' as const,
+        mood: 'eerie' as const,
+        deliveryNote: 'ช้า',
+        text: 'ประโยคแรก',
+        spokenText: 'ประโยคแรก',
+        pauseMs: 0,
+      },
+      {
+        speaker: 'mint' as const,
+        mood: 'tense' as const,
+        deliveryNote: 'กังวล',
+        text: 'ประโยคสุดท้าย',
+        spokenText: 'ประโยคสุดท้าย',
+        pauseMs: 0,
+      },
+    ];
+
+    let api: ReturnType<typeof useVoicePlayback> | null = null;
+    function Harness() {
+      const engineRef = { current: mockEngine };
+      const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+      api = useVoicePlayback({ engineRef, ensureEngine });
+      return <div>{api.activeSegment?.text ?? 'none'}</div>;
+    }
+
+    render(<Harness />);
+
+    await act(async () => {
+      void api!.playQueue(segments, CLUBROOM_404_BLUEPRINT, { record: true });
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    // Skip mid-way through segment 0 -> should land directly on final segment
+    act(() => {
+      api!.skipAudio(segments);
+    });
+    expect(screen.getByText('ประโยคสุดท้าย')).toBeInTheDocument();
+    const callsAfterSkip = fetchMock.mock.calls.length;
+
+    // Replay turn -> segment 0 must be served from cache (no duplicate fetch for segment 0)
+    await act(async () => {
+      void api!.replayTurn([segments[0]], CLUBROOM_404_BLUEPRINT);
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(fetchMock.mock.calls.length).toBe(callsAfterSkip);
+  });
 });

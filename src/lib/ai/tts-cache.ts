@@ -28,6 +28,7 @@ const PERSISTENT_PROVIDERS = new Set<ServerTtsProvider>([
 
 const PROVIDER_TIER_RANK: Record<ServerTtsProvider, number> = {
   elevenlabs: 5,
+  local: 4,
   gemini: 4,
   openai: 3,
   azure: 2,

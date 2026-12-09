@@ -410,7 +410,7 @@ export function StartScreen({
   };
 
   return (
-    <main className="relative flex min-h-dvh flex-col justify-between overflow-hidden bg-zinc-950 text-foreground">
+    <main className="relative flex min-h-dvh flex-col justify-start gap-4 overflow-hidden bg-zinc-950 text-foreground md:justify-between md:gap-0">
       {/* Full-bleed dark VHS midnight backdrops — lazy-mounted for active/hovered episodes */}
       {visibleBackgrounds.map((bgUrl) => {
         const isActive = bgUrl === activeBackground;
@@ -512,7 +512,7 @@ export function StartScreen({
       </header>
 
       {/* Center Two-Column Stage */}
-      <section className="relative z-20 mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-8 px-6 py-8 md:grid-cols-12 sm:px-8">
+      <section className="relative z-20 mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-6 px-6 py-4 md:grid-cols-12 md:gap-8 md:py-8 sm:px-8">
         {/* Left Column: Brand Intro on Main Menu, Episode Preview in Episodes (compacted on mobile when panel is open) */}
         <div
           className={`flex-col gap-3 md:col-span-7 ${

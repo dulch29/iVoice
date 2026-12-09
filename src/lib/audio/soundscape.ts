@@ -407,14 +407,9 @@ export class HorrorAudioEngine {
       } finally {
         this.carRainLoading = false;
       }
-    } else if (profile === 'condo' && !this.condoBuffer && !this.condoLoading) {
-      this.condoLoading = true;
-      try {
-        this.condoBuffer = await this.loadAudioBuffer('/audio/ambient/condo_night_loop.mp3');
-      } finally {
-        this.condoLoading = false;
-      }
     }
+    // Condo ambience uses warm muffled rain + procedural condo AC/fridge hum directly
+    // (avoids guaranteed 404 on unshipped /audio/ambient/condo_night_loop.mp3).
 
     if (profile !== this.ambientProfile) return;
 

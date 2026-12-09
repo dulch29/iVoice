@@ -997,4 +997,24 @@ describe('HorrorAudioEngine', () => {
       engine.dispose();
     });
   });
+
+  describe('Condo ambient asset hygiene', () => {
+    it('does not fetch unshipped /audio/ambient/condo_night_loop.mp3 (avoids 404)', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new ArrayBuffer(16),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const engine = new HorrorAudioEngine();
+      engine.setAmbientProfile('condo');
+      await engine.init();
+      await vi.advanceTimersByTimeAsync(50);
+
+      const fetchedUrls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(fetchedUrls).not.toContain('/audio/ambient/condo_night_loop.mp3');
+      engine.dispose();
+    });
+  });
 });

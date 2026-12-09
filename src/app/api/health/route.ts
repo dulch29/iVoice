@@ -4,6 +4,7 @@ import { getGeminiKeyCount } from '@/lib/ai/gemini-keys';
 import {
   getTtsRoutingMode,
   isAzureTtsConfigured,
+  isLocalTtsConfigured,
   isOpenAiTtsConfigured,
 } from '@/lib/ai/tts';
 import { isTtsBlobCacheEnabled } from '@/lib/ai/tts-cache';
@@ -16,6 +17,7 @@ export async function GET(request?: Request) {
 
   const geminiKeysCount = getGeminiKeyCount();
   const elevenLabsKeysCount = getElevenLabsKeyCount();
+  const localTtsConfigured = isLocalTtsConfigured();
   const openaiTtsConfigured = isOpenAiTtsConfigured();
   const azureTtsConfigured = isAzureTtsConfigured();
   const localAiConfigured = Boolean(process.env.IVOICE_OPENAI_BASE_URL?.trim());
@@ -29,10 +31,12 @@ export async function GET(request?: Request) {
     ok: true,
     llmConfigured: localAiConfigured || geminiKeysCount > 0,
     ttsConfigured:
+      localTtsConfigured ||
       elevenLabsKeysCount > 0 ||
       geminiKeysCount > 0 ||
       openaiTtsConfigured ||
       azureTtsConfigured,
+    localTtsConfigured,
     storageMode: getRoomStorageMode(),
     storiesCount: Object.keys(STORIES).length,
     timestamp: new Date().toISOString(),

@@ -351,6 +351,33 @@ async function synthesizeEdgeChunk(voice, chunkText, prosody) {
   return buf;
 }
 
+async function synthesizeLocal(line, normalizedText) {
+  const baseUrl = process.env.IVOICE_LOCAL_TTS_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    throw new Error('IVOICE_LOCAL_TTS_URL is not set');
+  }
+  const isFemale = line.speaker === 'mint' || line.speaker === 'tape';
+  const res = await fetch(`${baseUrl}/synthesize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(45_000),
+    body: JSON.stringify({
+      text: normalizedText,
+      speaker: line.speaker,
+      gender: isFemale ? 'female' : 'male',
+      mood: line.mood,
+      deliveryNote: line.deliveryNote,
+      storyId: line.storyId,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Local TTS HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 160)}`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length === 0) throw new Error('local_empty_audio');
+  return buf;
+}
+
 async function synthesizeEdgeNeural(line, normalizedText) {
   const isFemale = line.speaker === 'mint' || line.speaker === 'tape';
   const voice = isFemale ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
@@ -431,17 +458,24 @@ async function main() {
   }
 
   const geminiKeys = getEnvKeys('GEMINI_API_KEYS', 'GEMINI_API_KEY');
+  const useLocal = provider === 'local';
   const useElevenLabs =
+    !useLocal &&
     (provider === 'elevenlabs' || provider === 'auto') &&
     Boolean(quota.availableKey);
 
-  if (!useElevenLabs && geminiKeys.length === 0) {
+  if (useLocal && !process.env.IVOICE_LOCAL_TTS_URL?.trim()) {
+    console.error('IVOICE_LOCAL_TTS_URL is required when using --provider local (e.g. http://127.0.0.1:8008).');
+    process.exit(1);
+  }
+
+  if (!useLocal && provider !== 'edge' && !useElevenLabs && geminiKeys.length === 0) {
     console.error('No usable ElevenLabs quota (>=3000 chars) and no GEMINI_API_KEY configured.');
     process.exit(1);
   }
 
   console.log(
-    `[Opening Voices] provider=${useElevenLabs ? 'elevenlabs' : 'gemini'} force=${force} filters=${onlyFilters.join(',') || 'all'}`
+    `[Opening Voices] provider=${useLocal ? 'local' : provider === 'edge' ? 'edge' : useElevenLabs ? 'elevenlabs' : 'gemini'} force=${force} filters=${onlyFilters.join(',') || 'all'}`
   );
 
   for (const line of LINES) {
@@ -458,7 +492,10 @@ async function main() {
     const normalizedText = normalizeThaiScriptText(line.text);
     let buf;
     let usedProvider = useElevenLabs ? 'elevenlabs' : `gemini:${GEMINI_VOICE_MAP[line.speaker]}`;
-    if (provider === 'edge') {
+    if (useLocal) {
+      buf = await synthesizeLocal(line, normalizedText);
+      usedProvider = 'local:f5-tts-th';
+    } else if (provider === 'edge') {
       buf = await synthesizeEdgeNeural(line, normalizedText);
       usedProvider = 'edge';
     } else if (useElevenLabs) {

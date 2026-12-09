@@ -102,6 +102,7 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
   describe('ElevenLabs synthesis', () => {
     it('sends language_code, apply_text_normalization, previous_text/next_text, and nuanced mood stability', async () => {
       process.env.ELEVENLABS_API_KEY = 'el-test-key';
+      process.env.ELEVENLABS_MODEL_ID = 'eleven_v4';
       process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
       fetchSpy.mockResolvedValueOnce(makeAudioResponse());
 
@@ -492,6 +493,89 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
 
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(r1?.audioBase64).not.toBe(r2?.audioBase64);
+    });
+  });
+
+  describe('eleven_v3 request stitching guard & Local F5-TTS-Thai adapter', () => {
+    it('omits previous_text and next_text on eleven_v3 but includes them on eleven_v4', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-v3-stitch-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      process.env.ELEVENLABS_MODEL_ID = 'eleven_v3';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([1, 2, 3], 'audio/mpeg'));
+
+      await synthesizeSpeech({
+        storyId: 'apartment-904',
+        speaker: 'mint',
+        mood: 'tense',
+        deliveryNote: 'กังวล',
+        text: 'ทดสอบรุ่นสาม',
+        previousText: 'ประโยคก่อนหน้า',
+        nextText: 'ประโยคถัดไป',
+      });
+
+      const v3Body = JSON.parse(
+        String((fetchSpy.mock.calls[0]?.[1] as RequestInit)?.body ?? '{}')
+      ) as Record<string, unknown>;
+      expect(v3Body.previous_text).toBeUndefined();
+      expect(v3Body.next_text).toBeUndefined();
+
+      process.env.ELEVENLABS_MODEL_ID = 'eleven_v4';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([4, 5, 6], 'audio/mpeg'));
+
+      await synthesizeSpeech({
+        storyId: 'apartment-904',
+        speaker: 'mint',
+        mood: 'tense',
+        deliveryNote: 'กังวล',
+        text: 'ทดสอบรุ่นสี่',
+        previousText: 'ประโยคก่อนหน้า',
+        nextText: 'ประโยคถัดไป',
+      });
+
+      const v4Body = JSON.parse(
+        String((fetchSpy.mock.calls[1]?.[1] as RequestInit)?.body ?? '{}')
+      ) as Record<string, unknown>;
+      expect(v4Body.previous_text).toBe('ประโยคก่อนหน้า');
+      expect(v4Body.next_text).toBe('ประโยคถัดไป');
+    });
+
+    it('prioritizes IVOICE_LOCAL_TTS_URL, parses binary audio/wav, and falls back cleanly when offline', async () => {
+      process.env.IVOICE_LOCAL_TTS_URL = 'http://127.0.0.1:8008';
+      process.env.ELEVENLABS_API_KEY = 'el-fallback-key';
+
+      fetchSpy.mockResolvedValueOnce(
+        makeAudioResponse([82, 73, 70, 70], 'audio/wav')
+      );
+
+      const localRes = await synthesizeSpeech({
+        storyId: 'apartment-904',
+        speaker: 'narrator',
+        mood: 'eerie',
+        deliveryNote: 'เสียงต่ำ',
+        text: 'ทดสอบเสียงโลคัล',
+      });
+
+      expect(localRes?.provider).toBe('local');
+      expect(localRes?.mimeType).toBe('audio/wav');
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(
+        'http://127.0.0.1:8008/synthesize'
+      );
+
+      // Now simulate local server offline -> falls back to ElevenLabs without crashing
+      fetchSpy
+        .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+        .mockResolvedValueOnce(makeAudioResponse([9, 8, 7], 'audio/mpeg'));
+
+      const fallbackRes = await synthesizeSpeech({
+        storyId: 'apartment-904',
+        speaker: 'mint',
+        mood: 'whisper',
+        deliveryNote: 'กระซิบ',
+        text: 'ทดสอบตกไปคลาวด์',
+      });
+
+      expect(fallbackRes?.provider).toBe('elevenlabs');
+      delete process.env.IVOICE_LOCAL_TTS_URL;
     });
   });
 });

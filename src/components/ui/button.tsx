@@ -23,6 +23,12 @@ const buttonVariants = cva(
         icon: 'h-9 w-9',
       },
     },
+    compoundVariants: [
+      {
+        variant: 'choice',
+        className: 'h-auto min-h-[44px] py-3 px-4',
+      },
+    ],
     defaultVariants: {
       variant: 'secondary',
       size: 'default',

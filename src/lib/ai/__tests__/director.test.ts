@@ -1,0 +1,250 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  applyWorldStateUpdate,
+  buildDirectorSystemPrompt,
+  computeBeatFromMinutesLeft,
+  generateNextTurn,
+  sanitizeDirectorRawOutput,
+} from '@/lib/ai/director';
+import { APARTMENT_904_BLUEPRINT } from '@/stories/apartment-904';
+import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
+import { HIGHWAY_2AM_BLUEPRINT } from '@/stories/highway-2am';
+import { createGameState } from '@/stories/state';
+
+const generateContentMock = vi.fn();
+
+vi.mock('@google/genai', () => {
+  return {
+    ThinkingLevel: { MINIMAL: 'MINIMAL' },
+    GoogleGenAI: class MockGoogleGenAI {
+      models = {
+        generateContent: generateContentMock,
+      };
+    },
+  };
+});
+
+describe('AI Director pure helpers and guardrails', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.GEMINI_API_KEY = 'test-mock-key';
+    delete process.env.GEMINI_API_KEYS;
+    delete process.env.IVOICE_OPENAI_BASE_URL;
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it('injects current beat and next beat target from blueprint.beats into system prompt', () => {
+    const prompt = buildDirectorSystemPrompt(CLUBROOM_404_BLUEPRINT, undefined, 2);
+    expect(prompt).toContain('เสียงฝีเท้าและพิรุธ');
+    expect(prompt).toContain('23:50');
+    expect(prompt).toContain('ไฟดับและสายปริศนา');
+    expect(prompt).toContain('23:55');
+  });
+
+  it('derives character speech register pronouns per cast member instead of forcing peer pronouns on พี่ชัย or รปภ.เอก', () => {
+    const highwayPrompt = buildDirectorSystemPrompt(HIGHWAY_2AM_BLUEPRINT);
+    expect(highwayPrompt).toContain('พี่ชัย');
+    expect(highwayPrompt).toMatch(/senior_polite|รุ่นพี่|ผู้ใหญ่/);
+    expect(highwayPrompt).not.toMatch(/เพื่อนรุ่นเดียวกัน.*พี่ชัย/);
+
+    const aptPrompt = buildDirectorSystemPrompt(APARTMENT_904_BLUEPRINT);
+    expect(aptPrompt).toContain('รปภ.เอก');
+    expect(aptPrompt).toMatch(/formal_guard|เจ้าหน้าที่|สุภาพ/);
+    expect(aptPrompt).not.toMatch(/เพื่อนรุ่นเดียวกัน.*รปภ\.เอก/);
+  });
+
+  it('pins activeThreads[0] (the episode goal) when slicing activeThreads to max 8 and supports removeInventory/resolveThreads', () => {
+    const initial = createGameState(CLUBROOM_404_BLUEPRINT).worldState;
+    const goal = initial.activeThreads[0];
+    const next = applyWorldStateUpdate(
+      initial,
+      {
+        addInventory: ['ป้ายชื่อพี่พราว'],
+        removeInventory: ['ไฟฉายพวงกุญแจ'],
+        resolveThreads: ['ประตูทางออกล็อกจากด้านในเอง'],
+        addThreads: [
+          'thread-1',
+          'thread-2',
+          'thread-3',
+          'thread-4',
+          'thread-5',
+          'thread-6',
+          'thread-7',
+          'thread-8',
+          'thread-9',
+        ],
+        minutesSpent: 2,
+      },
+      15
+    );
+
+    expect(next.activeThreads.length).toBeLessThanOrEqual(8);
+    expect(next.activeThreads[0]).toBe(goal);
+    expect(next.activeThreads).not.toContain('ประตูทางออกล็อกจากด้านในเอง');
+    expect(next.inventory).toContain('ป้ายชื่อพี่พราว');
+    expect(next.inventory).not.toContain('ไฟฉายพวงกุญแจ');
+  });
+
+  it('strips markdown fences, clamps out-of-range numeric fields, drops empty secretWhisper, and validates endingId', () => {
+    const rawWithFences = '```json\n' + JSON.stringify({
+      worldStateUpdate: {
+        minutesSpent: 9,
+        tensionDelta: 99,
+        trustDelta: { mint: -99, knight: 80 },
+      },
+      segments: [
+        {
+          speaker: 'mint',
+          mood: 'tense',
+          deliveryNote: 'กระซิบเร็ว',
+          text: 'เดี๋ยวก่อนนะ',
+          spokenText: '[nervous] เดี๋ยวก่อนนะ',
+          pauseMs: 5000,
+          sfx: 'intercom_buzz',
+        },
+      ],
+      choices: [{ id: 'c1', label: 'ถามต่อ' }],
+      secretWhisper: { targetPlayerName: '', text: '' },
+      ended: true,
+      endingId: 'non_existent_ending_id',
+    }) + '\n```';
+
+    const sanitized = sanitizeDirectorRawOutput(rawWithFences, APARTMENT_904_BLUEPRINT) as {
+      worldStateUpdate: {
+        minutesSpent: number;
+        tensionDelta: number;
+        trustDelta: { mint: number; knight: number };
+      };
+      segments: Array<{ pauseMs: number }>;
+      secretWhisper?: unknown;
+      endingId?: string;
+    };
+
+    expect(sanitized.worldStateUpdate.minutesSpent).toBe(3);
+    expect(sanitized.worldStateUpdate.tensionDelta).toBe(35);
+    expect(sanitized.worldStateUpdate.trustDelta.mint).toBe(-30);
+    expect(sanitized.worldStateUpdate.trustDelta.knight).toBe(30);
+    expect(sanitized.segments[0].pauseMs).toBe(2000);
+    expect(sanitized.secretWhisper).toBeUndefined();
+    expect(
+      APARTMENT_904_BLUEPRINT.endings.some((e) => e.id === sanitized.endingId)
+    ).toBe(true);
+  });
+
+  it('blocks premature True/Dark/Secret endings before Turn 4 and replaces victory epilogue with an in-scene interruption', async () => {
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: {
+          minutesSpent: 2,
+          tensionDelta: -20,
+          addClues: ['รองเท้าเปียก'],
+        },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'calm',
+            deliveryNote: 'สรุปชัยชนะ',
+            text: 'ตำรวจจับเมย์ได้แล้ว คุณรอดปลอดภัยอย่างสมบูรณ์ในที่สุด',
+            spokenText: 'ตำรวจจับเมย์ได้แล้ว คุณรอดปลอดภัยอย่างสมบูรณ์ในที่สุด',
+            pauseMs: 500,
+            sfx: 'ending_sting_relief',
+          },
+        ],
+        choices: [],
+        ended: true,
+        endingId: 'ending_exposed_truth',
+        endingTitle: 'หน้ากากที่หลุดออก (True Ending)',
+        endingSummary: 'ชนะแล้ว',
+      }),
+    });
+
+    const state = {
+      ...createGameState(APARTMENT_904_BLUEPRINT),
+      turnCount: 2,
+      cluesFound: ['clue-1', 'clue-2'],
+    };
+
+    const res = await generateNextTurn(APARTMENT_904_BLUEPRINT, state, 'เปิดโปงเมย์แล้วจบเกมเลย');
+    expect(res.mode).toBe('gemini');
+    expect(res.ended).toBe(false);
+    expect(res.endingId).toBeUndefined();
+    expect(res.choices.length).toBeGreaterThan(0);
+    const fullText = res.segments.map((s) => s.text).join(' ');
+    expect(fullText).not.toContain('ตำรวจจับเมย์ได้แล้ว');
+    expect(fullText).not.toMatch(/ผี|วิญญาณ/);
+  });
+
+  it('preserves radio_static and intercom_buzz in condo/room episodes and enforces crisis/whisper caps', async () => {
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 2, tensionDelta: 10 },
+        segments: [
+          {
+            speaker: 'knight',
+            mood: 'tense',
+            deliveryNote: 'ผ่านอินเตอร์คอม',
+            text: 'คุณยังอยู่ไหมครับ',
+            spokenText: 'คุณยังอยู่ไหมครับ',
+            pauseMs: 400,
+            sfx: 'intercom_buzz',
+          },
+          {
+            speaker: 'tape',
+            mood: 'eerie',
+            deliveryNote: 'เสียงบันทึก',
+            text: 'อย่าดื่มชานะ',
+            spokenText: '[whispers] อย่าดื่มชานะ',
+            pauseMs: 450,
+            sfx: 'radio_static',
+          },
+        ],
+        choices: [{ id: 'c1', label: 'ตอบเอก' }],
+        crisis: {
+          seconds: 12,
+          prompt: 'เมย์กำลังเดินมา',
+          timeoutAction: 'เมย์คว้าแก้วชา',
+        },
+        secretWhisper: {
+          targetPlayerName: 'UnknownGhostPlayer',
+          text: 'เมย์กำลังมองคุณอยู่',
+        },
+        ended: false,
+      }),
+    });
+
+    const state = {
+      ...createGameState(APARTMENT_904_BLUEPRINT),
+      turnCount: 3,
+      crisisCount: 2,
+      whisperCount: 1,
+    };
+
+    const res = await generateNextTurn(
+      APARTMENT_904_BLUEPRINT,
+      state,
+      'ฟังอินเตอร์คอม',
+      undefined,
+      ['ปอนด์', 'บีม']
+    );
+
+    expect(res.segments[0].sfx).toBe('intercom_buzz');
+    expect(res.segments[1].sfx).toBe('radio_static');
+    // crisisCount is already 2 -> must suppress crisis
+    expect(res.crisis).toBeUndefined();
+    // secretWhisper targetPlayerName not in playerNames -> must suppress
+    expect(res.secretWhisper).toBeUndefined();
+  });
+
+  it('computes beats accurately from minutesLeft', () => {
+    expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 15)).toBe(1);
+    expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 10)).toBe(2);
+    expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 5)).toBe(3);
+    expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 2)).toBe(4);
+    expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 0)).toBe(5);
+  });
+});

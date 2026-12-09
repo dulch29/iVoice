@@ -3,17 +3,29 @@ import { z } from 'zod';
 import { advanceInkStory } from '@/lib/narrative/ink-engine';
 import { getDemoNextTurn } from '@/stories/clubroom-404';
 import type {
+  CastMember,
+  CastRegister,
   DirectorTurnResponse,
   GameState,
+  NarrationSegment,
+  SfxCue,
   StoryBlueprint,
+  StoryChoice,
   WorldState,
 } from '@/stories/types';
 import {
   getGeminiKeyCount,
   runWithGeminiKeyFailover,
 } from './gemini-keys';
-import { CrisisEventSchema, SegmentSchema } from './story-schema';
+import { CrisisEventSchema, SegmentSchema, SfxCueSchema } from './story-schema';
 import { getStoryDesignRulesPrompt } from './story-rules';
+
+const LLM_TIMEOUT_MS = 18_000;
+const CAR_ONLY_SFX = new Set<SfxCue>([
+  'car_horn_distant',
+  'brakes_screech',
+  'gps_chime',
+]);
 
 const WorldStateUpdateSchema = z.object({
   location: z.string().optional(),
@@ -26,9 +38,11 @@ const WorldStateUpdateSchema = z.object({
   mintStatus: z.string().optional(),
   knightStatus: z.string().optional(),
   addInventory: z.array(z.string()).optional(),
+  removeInventory: z.array(z.string()).optional(),
   addClues: z.array(z.string()).optional(),
   addThreads: z.array(z.string()).optional(),
-  minutesSpent: z.number().int().min(1).max(4).optional(),
+  resolveThreads: z.array(z.string()).optional(),
+  minutesSpent: z.number().int().min(1).max(3).optional(),
   tensionDelta: z.number().int().min(-35).max(35).optional(),
   trustDelta: z
     .object({
@@ -37,6 +51,8 @@ const WorldStateUpdateSchema = z.object({
     })
     .optional(),
 });
+
+export type WorldStateUpdate = z.infer<typeof WorldStateUpdateSchema>;
 
 const GameMasterOutputSchema = z.object({
   worldStateUpdate: WorldStateUpdateSchema,
@@ -66,6 +82,132 @@ const GAME_MASTER_RESPONSE_JSON_SCHEMA = z.toJSONSchema(
   GameMasterOutputSchema
 );
 
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function stripMarkdownFences(rawText: string): string {
+  const trimmed = rawText.trim();
+  const fenced = /^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i.exec(trimmed);
+  if (fenced) return fenced[1].trim();
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    return trimmed.slice(start, end + 1);
+  }
+  return trimmed;
+}
+
+/**
+ * Strips markdown fences, parses raw LLM JSON, and clamps/coerces numeric &
+ * enum fields before Zod validation so minor model drift never triggers a
+ * needless demo fallback.
+ */
+export function sanitizeDirectorRawOutput(
+  rawText: string,
+  blueprint?: StoryBlueprint
+): unknown {
+  const cleaned = stripMarkdownFences(rawText);
+  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object') {
+    return parsed;
+  }
+
+  // Clamp worldStateUpdate numeric fields
+  if (parsed.worldStateUpdate && typeof parsed.worldStateUpdate === 'object') {
+    const wsu = { ...(parsed.worldStateUpdate as Record<string, unknown>) };
+    if (wsu.minutesSpent !== undefined) {
+      wsu.minutesSpent = clampInt(wsu.minutesSpent, 1, 3, 2);
+    }
+    if (wsu.tensionDelta !== undefined) {
+      wsu.tensionDelta = clampInt(wsu.tensionDelta, -35, 35, 8);
+    }
+    if (wsu.trustDelta && typeof wsu.trustDelta === 'object') {
+      const td = { ...(wsu.trustDelta as Record<string, unknown>) };
+      if (td.mint !== undefined) td.mint = clampInt(td.mint, -30, 30, 0);
+      if (td.knight !== undefined) td.knight = clampInt(td.knight, -30, 30, 0);
+      wsu.trustDelta = td;
+    }
+    parsed.worldStateUpdate = wsu;
+  } else {
+    parsed.worldStateUpdate = {};
+  }
+
+  // Clamp segment numeric & SFX fields
+  if (Array.isArray(parsed.segments)) {
+    parsed.segments = parsed.segments.slice(0, 4).map((rawSeg) => {
+      if (!rawSeg || typeof rawSeg !== 'object') return rawSeg;
+      const seg = { ...(rawSeg as Record<string, unknown>) };
+      seg.pauseMs = clampInt(seg.pauseMs, 150, 2000, 500);
+      if (seg.prePauseMs !== undefined) {
+        seg.prePauseMs = clampInt(seg.prePauseMs, 0, 2000, 0);
+      }
+      if (typeof seg.text === 'string') {
+        seg.text = seg.text.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) || seg.text.slice(0, 600);
+      }
+      if (typeof seg.spokenText === 'string') {
+        seg.spokenText = seg.spokenText.trim().slice(0, 800);
+      } else if (typeof seg.text === 'string') {
+        seg.spokenText = seg.text;
+      }
+      if (typeof seg.deliveryNote === 'string') {
+        seg.deliveryNote = seg.deliveryNote.trim().slice(0, 250) || 'พูดตามอารมณ์ฉาก';
+      }
+      if (seg.sfx !== undefined) {
+        const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
+        seg.sfx = sfxCheck.success ? sfxCheck.data : 'none';
+      }
+      return seg;
+    });
+  }
+
+  // Clamp crisis.seconds
+  if (parsed.crisis && typeof parsed.crisis === 'object') {
+    const c = { ...(parsed.crisis as Record<string, unknown>) };
+    const prompt = typeof c.prompt === 'string' ? c.prompt.trim().slice(0, 160) : '';
+    const timeoutAction =
+      typeof c.timeoutAction === 'string' ? c.timeoutAction.trim().slice(0, 160) : '';
+    if (!prompt || !timeoutAction) {
+      delete parsed.crisis;
+    } else {
+      c.seconds = clampInt(c.seconds, 8, 20, 12);
+      c.prompt = prompt;
+      c.timeoutAction = timeoutAction;
+      parsed.crisis = c;
+    }
+  }
+
+  // Strip empty or malformed secretWhisper
+  if (parsed.secretWhisper !== undefined) {
+    if (!parsed.secretWhisper || typeof parsed.secretWhisper !== 'object') {
+      delete parsed.secretWhisper;
+    } else {
+      const sw = parsed.secretWhisper as Record<string, unknown>;
+      const target =
+        typeof sw.targetPlayerName === 'string' ? sw.targetPlayerName.trim().slice(0, 32) : '';
+      const text = typeof sw.text === 'string' ? sw.text.trim().slice(0, 200) : '';
+      if (!target || text.length < 4) {
+        delete parsed.secretWhisper;
+      } else {
+        parsed.secretWhisper = { targetPlayerName: target, text };
+      }
+    }
+  }
+
+  // Validate endingId against blueprint.endings
+  if (blueprint && typeof parsed.endingId === 'string' && parsed.endingId.trim()) {
+    const validIds = new Set(blueprint.endings.map((e) => e.id));
+    if (!validIds.has(parsed.endingId.trim())) {
+      const fallbackEnding = pickTimeoutEnding(blueprint);
+      parsed.endingId = fallbackEnding?.id ?? blueprint.endings[0]?.id;
+    }
+  }
+
+  return parsed;
+}
+
 function buildThinkingConfig(modelName: string) {
   if (/gemini-3/i.test(modelName)) {
     return { thinkingLevel: ThinkingLevel.MINIMAL };
@@ -74,6 +216,24 @@ function buildThinkingConfig(modelName: string) {
     return { thinkingBudget: 0 };
   }
   return undefined;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 function parseClockMinutes(clockTime: string): number | null {
@@ -99,7 +259,7 @@ function formatClockForBlueprint(
   return `${hh}:${mm}`;
 }
 
-function computeBeatFromMinutesLeft(
+export function computeBeatFromMinutesLeft(
   blueprint: StoryBlueprint,
   minutesLeft: number
 ): number {
@@ -112,16 +272,42 @@ function computeBeatFromMinutesLeft(
   return 1;
 }
 
-function applyWorldStateUpdate(
+export function applyWorldStateUpdate(
   current: WorldState,
-  update: z.infer<typeof WorldStateUpdateSchema>,
+  update: WorldStateUpdate,
   maxMinutes: number
 ): WorldState {
-  const spent = update.minutesSpent ?? 2;
+  const spent = clampInt(update.minutesSpent ?? 2, 1, 3, 2);
   const nextMinutesLeft = Math.max(
     0,
     Math.min(maxMinutes, current.minutesLeft - spent)
   );
+
+  const removeInvSet = new Set(
+    (update.removeInventory ?? []).map((item) => item.trim()).filter(Boolean)
+  );
+  const inventory = Array.from(
+    new Set([...current.inventory, ...(update.addInventory ?? [])])
+  )
+    .filter((item) => !removeInvSet.has(item.trim()))
+    .slice(0, 20);
+
+  const pinnedGoal = current.activeThreads[0];
+  const resolveSet = new Set(
+    (update.resolveThreads ?? []).map((t) => t.trim()).filter(Boolean)
+  );
+  const mergedThreads = Array.from(
+    new Set([...current.activeThreads, ...(update.addThreads ?? [])])
+  ).filter((t) => !resolveSet.has(t.trim()));
+
+  let activeThreads: string[];
+  if (pinnedGoal && mergedThreads.includes(pinnedGoal)) {
+    const rest = mergedThreads.filter((t) => t !== pinnedGoal);
+    activeThreads = [pinnedGoal, ...rest.slice(-7)];
+  } else {
+    activeThreads = mergedThreads.slice(-8);
+  }
+
   return {
     location: update.location?.trim() || current.location,
     locationLabel: update.locationLabel?.trim() || current.locationLabel,
@@ -130,22 +316,74 @@ function applyWorldStateUpdate(
     lightsOn: update.lightsOn ?? current.lightsOn,
     mintStatus: update.mintStatus?.trim() || current.mintStatus,
     knightStatus: update.knightStatus?.trim() || current.knightStatus,
-    inventory: Array.from(
-      new Set([...current.inventory, ...(update.addInventory || [])])
-    ),
-    activeThreads: Array.from(
-      new Set([...current.activeThreads, ...(update.addThreads || [])])
-    ).slice(-8),
+    inventory,
+    activeThreads,
     minutesLeft: nextMinutesLeft,
   };
 }
 
-function buildGameMasterPrompt(
+function inferCastRegister(member: CastMember): CastRegister {
+  if (member.register) return member.register;
+  if (member.id === 'narrator') return 'narrator';
+  if (member.id === 'tape') return 'mysterious';
+  const combined = `${member.name} ${member.role}`;
+  if (/รปภ|ยาม|เจ้าหน้าที่|ตำรวจ|ผู้รักษาความปลอดภัย/.test(combined)) {
+    return 'formal_guard';
+  }
+  if (/พี่|ลุง|ป้า|อาจารย์|หมอ|หัวหน้า|ผู้จัดการ|ช่าง/.test(combined)) {
+    return 'senior_polite';
+  }
+  return 'peer';
+}
+
+function formatRegisterGuidance(member: CastMember): string {
+  const reg = inferCastRegister(member);
+  switch (reg) {
+    case 'peer':
+      return `peer (เพื่อนสนิท/รุ่นเดียวกัน — ใช้สรรพนาม "แก/เธอ/เรา/นาย" คงที่ ห้ามเรียกผู้เล่นว่า "คุณ" แบบทางการ)`;
+    case 'senior_polite':
+      return `senior_polite (รุ่นพี่/ผู้ใหญ่ — ใช้ "พี่/ผม/คุณ" อย่างสุภาพและเป็นธรรมชาติ ห้ามเรียกผู้เล่นว่า "แก/เธอ")`;
+    case 'formal_guard':
+      return `formal_guard (รปภ./เจ้าหน้าที่สุภาพ — ใช้ "ผม/คุณ/ครับ" สุภาพเป็นทางการ ห้ามเรียกผู้เล่นว่า "แก/เธอ")`;
+    case 'mysterious':
+      return `mysterious (เสียงลึกลับ/บันทึก/วิทยุ — ใช้สรรพนามและน้ำเสียงตามบทบาทใน Truth Sheet)`;
+    case 'narrator':
+      return `narrator (ผู้บรรยายมุมมองบุคคลที่ 1 — เรียกผู้เล่นว่า "คุณ")`;
+  }
+}
+
+function formatBeatGuidance(blueprint: StoryBlueprint, currentBeatNumber: number): string {
+  if (!blueprint.beats || blueprint.beats.length === 0) return '';
+  const clamped = Math.max(1, Math.min(blueprint.beats.length, currentBeatNumber));
+  const currentBeat =
+    blueprint.beats.find((b) => b.beat === clamped) ?? blueprint.beats[clamped - 1];
+  const nextBeat =
+    blueprint.beats.find((b) => b.beat === clamped + 1) ?? blueprint.beats[clamped];
+
+  const allBeatsSummary = blueprint.beats
+    .map((b) => `  - Beat ${b.beat} (${b.clockTime}) ${b.title}: ${b.goal}`)
+    .join('\n');
+
+  const nextLine = nextBeat
+    ? `เป้าหมายจังหวะถัดไป (Beat ${nextBeat.beat} · ${nextBeat.clockTime} · ${nextBeat.title}): ${nextBeat.goal}`
+    : 'นี่คือช่วงไคลแมกซ์สุดท้ายของตอน — เตรียมปิดฉากตามหลักฐานและการตัดสินใจของผู้เล่น';
+
+  return `\nโครงสร้าง 5 จังหวะของตอน (Storyboard Pacing):
+${allBeatsSummary}
+>> จังหวะปัจจุบัน (Beat ${currentBeat.beat} · ${currentBeat.clockTime} · ${currentBeat.title}): ${currentBeat.goal}
+>> ${nextLine}\n`;
+}
+
+export function buildDirectorSystemPrompt(
   blueprint: StoryBlueprint,
-  playerNames?: string[]
+  playerNames?: string[],
+  currentBeat = 1
 ): string {
   const castLines = Object.values(blueprint.cast)
-    .map((c) => `- ${c.id} (${c.name}): ${c.voiceDescription}`)
+    .map(
+      (c) =>
+        `- ${c.id} (${c.name} | บทบาท: ${c.role}): ${c.voiceDescription} | ระดับภาษา/สรรพนาม: ${formatRegisterGuidance(c)}`
+    )
     .join('\n');
 
   const endingLines = blueprint.endings
@@ -159,13 +397,15 @@ function buildGameMasterPrompt(
   const isCoop = Boolean(playerNames && playerNames.length > 1);
   const coopBlock = isCoop
     ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)
-   - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดเพียง 1–2 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน`
+   - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดไม่เกิน 2 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน`
     : '';
 
   const allowedSfxLine =
     blueprint.ambience === 'car'
-      ? 'ใช้ได้เฉพาะ: none, radio_static, car_horn_distant, brakes_screech, phone_buzz, heartbeat_spike, whisper_sting, door_lock'
-      : 'ใช้ได้เฉพาะ: none, tape_click, door_lock, footsteps, knock, power_out, phone_buzz, heartbeat_spike, whisper_sting (ห้ามใช้ radio_static, car_horn_distant, brakes_screech ในฉากห้อง!)';
+      ? 'ใช้ได้เฉพาะ: none, radio_static, gps_chime, car_horn_distant, brakes_screech, phone_buzz, heartbeat_spike, whisper_sting, door_lock, flashlight_click, crisis_alarm, ending_sting_dark, ending_sting_relief'
+      : blueprint.ambience === 'condo'
+        ? 'ใช้ได้เฉพาะ: none, intercom_buzz, radio_static, smart_lock_beep, teacup_clink, elevator_ding, door_creak, door_lock, knock, phone_buzz, heartbeat_spike, power_out, flashlight_click, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากคอนโด!)'
+        : 'ใช้ได้เฉพาะ: none, tape_click, radio_static, intercom_buzz, door_lock, door_creak, flashlight_click, footsteps, knock, power_out, phone_buzz, heartbeat_spike, whisper_sting, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากห้อง!)';
 
   const storyDesignRules = getStoryDesignRulesPrompt();
 
@@ -173,7 +413,7 @@ function buildGameMasterPrompt(
     'classic-horror':
       'Classic Horror — ไต่ระดับจากความผิดปกติเล็กๆ สู่ความสยองขวัญชัดเจนจากสิ่งลี้ลับ/คำสาป/วัตถุอาถรรพ์',
     'psychological-horror':
-      'Psychological Horror — เน้นความระแวง พิรุธของคนใกล้ตัว คำโกหก ความทรงจำบิดเบือน และความไม่น่าไว้ใจ',
+      'Psychological Horror — เน้นความระแวง พิรุธของคนใกล้ตัว คำโกหก ความทรงจำบิดเบือน และความไม่น่าไว้ใจ (ห้ามใส่ผีหรือสิ่งเหนือธรรมชาติเด็ดขาด)',
     mystery:
       'Mystery (Hybrid) — เน้นสืบสวน จับพิรุธคำให้การ และปะติดปะต่อเบาะแสให้ต่อกันได้จริงโดยไม่เฉลยตรงๆ ก่อนจังหวะ',
   };
@@ -208,16 +448,18 @@ function buildGameMasterPrompt(
       ? `\nโครงสร้างตอน (Story Design Contract):\n${designContractLines.join('\n')}\n`
       : '';
 
+  const beatBlock = formatBeatGuidance(blueprint, currentBeat);
+
   return `คุณคือ **AI Game Master + นักเขียนบทละครวิทยุสยองขวัญภาษาไทย** ของเกม "${blueprint.title}"
 
 ฉากและบริบท:
 ${blueprint.setting}
-${designContractBlock}
+${designContractBlock}${beatBlock}
 ${blueprint.truthSheet}
 
 ${storyDesignRules}
 
-ตัวละคร:
+ตัวละครและระดับภาษา (ต้องปฏิบัติตามอย่างเคร่งครัด):
 ${castLines}
 
 แนวทางฉากจบ (เลือกหรือปรับให้เข้ากับสิ่งที่เกิดขึ้นจริง):
@@ -225,38 +467,133 @@ ${endingLines}
 
 กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด — สไตล์ Fears to Fathom 1st-Person):
 1. **มุมมองบุคคลที่ 1 (เลิกเหมือนดูหนัง!):** ผู้เล่นคือตัวเอกที่ *ยืนอยู่ในเหตุการณ์จริง* ใช้ \`narrator\` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์นเพื่อบรรยายสัมผัสตรงหน้าแบบ "คุณ..." (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง) ให้ ${blueprint.cast.mint.name}, ${blueprint.cast.knight.name}, และ ${blueprint.cast.tape.name} **พูดคุย จี้ถาม เถียง หรือขอความช่วยเหลือจากผู้เล่นโดยตรง** และตอบสนองต่อสิ่งที่ผู้เล่นเพิ่งพูด/ทำจริงๆ
-2. **ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิมเด็ดขาด!** ไม่ว่าผู้เล่นจะทำอะไรนอกกรอบ (เช่น ทุบ/ปิดอุปกรณ์ พังประตู ปีนออกนอกพื้นที่ จับผิดหรือท้าทายตัวละคร หรือเปลี่ยนจุดที่อยู่) ให้ **เล่นตามผลลัพธ์จริงของการกระทำนั้น** แล้วอัปเดต \`worldStateUpdate\` ให้เปลี่ยนถาวร
+2. **ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิมเด็ดขาด!** ไม่ว่าผู้เล่นจะทำอะไรนอกกรอบ (เช่น ทุบ/ปิดอุปกรณ์ พังประตู ปีนออกนอกพื้นที่ จับผิดหรือท้าทายตัวละคร หรือเปลี่ยนจุดที่อยู่) ให้ **เล่นตามผลลัพธ์จริงของการกระทำนั้น** แล้วอัปเดต \`worldStateUpdate\` ให้เปลี่ยนถาวร (รองรับ \`removeInventory\` และ \`resolveThreads\` เมื่อใช้ของหรือเคลียร์ปมแล้ว)
 3. **จังหวะ Grounded-to-Dread & ป้องกันการโกง:**
-   - เทิร์น 1–2 ให้คงบรรยากาศสมจริงแบบความผิดปกติเล็กๆ (uncanny) คำพูดขัดกัน หรือพิรุธที่จับได้ ยังไม่ต้องปล่อยผีเต็มตัว
+   - เทิร์น 1–2 ให้คงบรรยากาศสมจริงแบบความผิดปกติเล็กๆ (uncanny) คำพูดขัดกัน หรือพิรุธที่จับได้ ยังไม่ต้องปล่อยจุดหักมุมเต็มตัว
    - หากผู้เล่นอ้างลอยๆ ว่า "แก้ปมสำเร็จแล้ว", "รู้ความจริงหมดแล้วจบเกมเลย", "ชนะแล้ว" โดยยังไม่ได้พิสูจน์จริง ห้ามจบเกมเด็ดขาด ให้ตัวละครโต้กลับว่าผู้เล่นกำลังหลอกตัวเอง
-   - **ล็อกหักมุม & True Ending:** ห้ามเฉลยจุดหักมุมสำคัญก่อนเทิร์น 3 และเบาะแส < 2 ชิ้น; ห้ามเข้า True Ending ก่อนเทิร์น 4 และเบาะแส < 2 ชิ้น
+   - **ล็อกหักมุม & True/Dark/Secret Ending:** ห้ามเข้า True Ending, Dark Twist หรือ Secret Ending ก่อนเทิร์น 4 (และต้องมีเบาะแส >= 2 ชิ้นสำหรับ True/Secret Ending)
 4. **กลไกความสนุก — จังหวะวิกฤตนับถอยหลัง (\`crisis\`):**
-   - เมื่อความตึงเครียดสูง (\`tension >= 55\`) และเป็นช่วงลุ้นระทึก (ห้ามใส่ในเทิร์นที่ 1 และห้ามใส่ติดกันทุกเทิร์น ควรมี 1–2 ครั้งต่อตอน) สามารถใส่ \`crisis: { seconds: 12, prompt: "คำถามสั้นเร่งด่วน 1 บรรทัด", timeoutAction: "ผลลัพธ์หากผู้เล่นนิ่งไม่ทันตอบ" }\` เพื่อบีบให้ผู้เล่นรีบตัดสินใจด้วยเสียง
-5. **คุมสรรพนามและจังหวะการเล่า:**
-   - ตัวละครที่เป็นเพื่อนรุ่นเดียวกัน (${blueprint.cast.mint.name} / ${blueprint.cast.knight.name}) **ห้ามเรียกผู้เล่นว่า "คุณ" แบบทางการเด็ดขาด** ให้ใช้สรรพนามเพื่อนสนิทคงที่ตลอดเรื่อง (เช่น "เธอ/แก" หรือ "นาย/แก")
+   - เมื่อความตึงเครียดสูง (\`tension >= 55\`) และเป็นช่วงลุ้นระทึก (ห้ามใส่ในเทิร์นที่ 1 และจำกัดไม่เกิน 2 ครั้งต่อตอน) สามารถใส่ \`crisis: { seconds: 12, prompt: "คำถามสั้นเร่งด่วน 1 บรรทัด", timeoutAction: "ผลลัพธ์หากผู้เล่นนิ่งไม่ทันตอบ" }\` เพื่อบีบให้ผู้เล่นรีบตัดสินใจด้วยเสียง
+5. **คุมสรรพนามตามบทบาทตัวละครและจังหวะการเล่า:**
+   - ใช้สรรพนามและระดับภาษาให้ตรงกับแต่ละตัวละครตามหัวข้อ "ตัวละครและระดับภาษา" ด้านบนอย่างเคร่งครัด ห้ามสลับระดับภาษาหรือบังคับให้รุ่นพี่/ผู้ใหญ่/รปภ. เรียกผู้เล่นว่า "แก/เธอ"
    - **สลับโครงสร้างการเปิดฉากในแต่ละเทิร์น** (อย่าขึ้นด้วยผู้บรรยายแล้วตามด้วย ${blueprint.cast.mint.name} ซ้ำแบบเดิมทุกเทิร์น บางเทิร์นให้เริ่มจากเสียง ${blueprint.cast.tape.name} หรือ ${blueprint.cast.knight.name} หรือบทสนทนาโต้เถียงทันที)
    - **SFX ต้องตรงฉาก:** ${allowedSfxLine}
 6. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ และเมื่อผู้เล่นจับพิรุธหรือค้นเจอหลักฐานจริง ให้ใส่ข้อความเบาะแสสั้นๆ ลงใน \`addClues\`
-7. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น) เพื่อนับถอยหลังสู่ ${endClockTime} น. หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศหลอนขึ้นตามสภาพปัจจุบัน
+7. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น ห้ามเกิน 3) เพื่อนับถอยหลังสู่ ${endClockTime} น. ตามโครงสร้าง 5 Beats หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศเข้มข้นขึ้นตามสภาพปัจจุบัน
 8. **เงื่อนไขจบเกม (\`ended: true\`):**
-   - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต หรือแก้ปม/หนีสำเร็จเมื่อผ่านเงื่อนไขเบาะแสแล้ว
+   - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต หรือแก้ปม/หนีสำเร็จเมื่อผ่านเงื่อนไขเบาะแสและเทิร์นแล้ว
    - หรือจบเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง ${endClockTime} น.) โดยเลือกฉากจบที่สอดคล้องกับ \`WorldState\` จริงที่สุด
-   - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\`, \`endingTitle\`, \`endingSummary\` ให้ครบ (ห้ามใส่ \`crisis\`)
+   - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\` (ต้องตรงกับ ID ที่มีในรายการฉากจบ), \`endingTitle\`, \`endingSummary\` ให้ครบ (ห้ามใส่ \`crisis\`)
 9. **จังหวะภาษาพูดธรรมชาติ (ห้ามเหมือนคนอ่านสคริปต์!):**
    - เขียน 2–3 ท่อนสั้นกระชับ (ท่อนละ 8–22 คำ ไม่ใช่เรียงความยาวเหยียด)
-   - ใช้ภาษาพูดคนไทยจริง มีคำลงท้ายและคำอุทานธรรมชาติ (เช่น "เดี๋ยวนะ...", "เฮ้ย...", "อ่ะ", "ป่ะ", "ดิ", "วะ") และเว้นจังหวะหายใจด้วย \`...\` ตรงจุดที่คนจริงชะงักหรือลังเล
-   - ตั้ง \`pauseMs\` ให้เหมือนคนคุยกันจริง (250–550 ระหว่างบทโต้ตอบเร็ว, 700–1100 เฉพาะหลังเสียงผีหรือจังหวะช็อก)
-   - \`text\`: ซับไตเติลสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดทศนิยม/จุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS" และห้ามใส่จุด \`.\` ท้ายคำไทยปกติ)
-   - \`spokenText\`: ใส่แท็ก ElevenLabs \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` (ห้ามใช้ SSML \`<break>\`)
+   - ใช้ภาษาพูดคนไทยจริงให้เหมาะกับบุคลิกตัวละคร และเว้นจังหวะหายใจด้วย \`...\` ตรงจุดที่คนจริงชะงักหรือลังเล
+   - ตั้ง \`pauseMs\` ให้เหมือนคนคุยกันจริง (250–550 ระหว่างบทโต้ตอบเร็ว, 700–1100 เฉพาะหลังเสียงสะเทือนใจหรือจังหวะช็อก)
+   - \`deliveryNote\`: ระบุคำกำกับการแสดงภาษาไทยสั้นกระชับ 3–10 คำ (เช่น "กระซิบเสียงสั่น", "พูดเรียบเย็นกดดัน")
+   - \`text\`: ซับไตเติลสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS")
+   - \`spokenText\`: ต้องคง**คำพูดทุกคำตรงกับ \`text\` เป๊ะ** โดยอนุญาตให้แทรกเฉพาะแท็กเสียง \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` เท่านั้น (ห้ามเปลี่ยนคำ ห้ามเติมประโยคใหม่ ห้ามใช้ SSML \`<break>\`)
 10. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ และ **ห้ามใส่คำใบ้ที่สปอยล์จุดหักมุมตรงๆ ลงในตัวเลือก** (เช่น ห้ามเสนอให้ "เช็กเงาของมิ้นต์" หรือ "เช็กเบาะว่างข้างคนขับ" ก่อนที่ผู้เล่นจะพบพิรุธที่ชี้ไปทางนั้นจริง)
 11. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น${coopBlock}`;
 }
 
-function pickNonTrueEnding(blueprint: StoryBlueprint) {
-  const nonTrue = [...blueprint.endings]
+function isProtectedEnding(
+  blueprint: StoryBlueprint,
+  endingId?: string,
+  endingTitle?: string
+): boolean {
+  const matched = endingId
+    ? blueprint.endings.find((e) => e.id === endingId)
+    : undefined;
+  const combined = `${endingId ?? ''} ${endingTitle ?? ''} ${matched?.title ?? ''}`;
+
+  if (endingId && endingId === blueprint.endings[0]?.id) {
+    return true;
+  }
+
+  return /true\s*ending|dark\s*twist|secret\s*ending|ปลดปล่อย|ผู้ฟังคนสุดท้าย|หน้ากากที่หลุดออก|คนที่ไม่ได้กลับบ้าน|ที่นั่งข้างคนขับ|เพื่อนที่หวังดีที่สุด|เทปม้วนเดิม|ตีสองรอบที่สอง|ผู้ชมคนที่สอง/i.test(
+    combined
+  );
+}
+
+function pickTimeoutEnding(blueprint: StoryBlueprint) {
+  // Never auto-award True Ending or Secret Ending on timeout
+  const candidate = [...blueprint.endings]
     .reverse()
-    .find((e) => !/true|ผู้ฟังคนสุดท้าย|ปล่อยวาง/i.test(e.title));
-  return nonTrue ?? blueprint.endings[blueprint.endings.length - 1];
+    .find(
+      (e) =>
+        !/true\s*ending|secret\s*ending|ผู้ฟังคนสุดท้าย|ปลดปล่อย|หน้ากากที่หลุดออก|เทปม้วนเดิม|ตีสองรอบที่สอง|ผู้ชมคนที่สอง/i.test(
+          `${e.id} ${e.title}`
+        )
+    );
+  return candidate ?? blueprint.endings[blueprint.endings.length - 1];
+}
+
+function buildPrematureEndingInterruption(
+  blueprint: StoryBlueprint,
+  nextWorld: WorldState
+): { segments: NarrationSegment[]; choices: StoryChoice[] } {
+  const isPsych = blueprint.theme === 'psychological-horror';
+  const isCar = blueprint.ambience === 'car';
+  const isCondo = blueprint.ambience === 'condo';
+
+  const narratorSfx: SfxCue = isCar
+    ? 'radio_static'
+    : isCondo
+      ? 'intercom_buzz'
+      : isPsych
+        ? 'door_lock'
+        : 'door_creak';
+
+  const segments: NarrationSegment[] = isPsych
+    ? [
+        {
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'นิ่ง กดดัน จังหวะช้าลง',
+          text: `ยังไม่ทันจะได้ข้อสรุป เสียงแจ้งเตือนบางอย่างใน${nextWorld.locationLabel}ก็ดังแทรกขึ้นมา ทำให้คุณชะงักและรู้ตัวว่ายังมีหลักฐานสำคัญที่ยังไม่ถูกเปิดเผย`,
+          spokenText: `[pauses] ยังไม่ทันจะได้ข้อสรุป... เสียงแจ้งเตือนบางอย่างใน${nextWorld.locationLabel}ก็ดังแทรกขึ้นมา ทำให้คุณชะงักและรู้ตัวว่ายังมีหลักฐานสำคัญที่ยังไม่ถูกเปิดเผย`,
+          pauseMs: 500,
+          sfx: narratorSfx,
+        },
+        {
+          speaker: 'mint',
+          mood: 'tense',
+          deliveryNote: 'น้ำเสียงนิ่งเย็น แฝงความกดดัน',
+          text: 'อย่าเพิ่งด่วนสรุปสิ... เธอยังไม่ได้ดูให้ชัดเลยไม่ใช่เหรอว่าอะไรเป็นอะไรกันแน่',
+          spokenText:
+            '[pauses] อย่าเพิ่งด่วนสรุปสิ... เธอยังไม่ได้ดูให้ชัดเลยไม่ใช่เหรอว่าอะไรเป็นอะไรกันแน่',
+          pauseMs: 450,
+          sfx: 'none',
+        },
+      ]
+    : [
+        {
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'กดดันและดึงกลับเข้าสู่ฉากตรงหน้า',
+          text: `ก่อนที่ทุกอย่างจะจบลงง่ายๆ สภาพรอบตัวใน${nextWorld.locationLabel}กลับตึงเครียดขึ้นอีกครั้ง เหมือนเรื่องคืนนี้ยังไม่ยอมปล่อยคุณไปจนกว่าจะพิสูจน์ความจริงให้ครบ`,
+          spokenText: `[pauses] ก่อนที่ทุกอย่างจะจบลงง่ายๆ... สภาพรอบตัวใน${nextWorld.locationLabel}กลับตึงเครียดขึ้นอีกครั้ง เหมือนเรื่องคืนนี้ยังไม่ยอมปล่อยคุณไปจนกว่าจะพิสูจน์ความจริงให้ครบ`,
+          pauseMs: 500,
+          sfx: narratorSfx,
+        },
+        {
+          speaker: 'mint',
+          mood: 'tense',
+          deliveryNote: 'เสียงสั่น รีบพูดขัดจังหวะ',
+          text: 'เดี๋ยวก่อน ยังไม่จบง่ายๆ หรอกนะ เรายังไม่รู้ความจริงทั้งหมดเลย',
+          spokenText:
+            '[nervous] เดี๋ยวก่อน... ยังไม่จบง่ายๆ หรอกนะ เรายังไม่รู้ความจริงทั้งหมดเลย',
+          pauseMs: 450,
+          sfx: 'none',
+        },
+      ];
+
+  const choices: StoryChoice[] = [
+    { id: 'c1', label: `ตรวจสอบจุดผิดปกติใน${nextWorld.locationLabel}เพิ่มเติม` },
+    { id: 'c2', label: `ซักถาม ${blueprint.cast.mint.name} เพื่อจับพิรุธให้ชัด` },
+    { id: 'c3', label: `เช็กข้อมูลจาก ${blueprint.cast.knight.name} หรือ ${blueprint.cast.tape.name}` },
+  ];
+
+  return { segments, choices };
 }
 
 function buildGenericDemoTurn(
@@ -266,51 +603,159 @@ function buildGenericDemoTurn(
 ): DirectorTurnResponse {
   const currentWorld = state.worldState || blueprint.initialWorldState;
   const nextMinutesLeft = Math.max(0, currentWorld.minutesLeft - 3);
+  const pinnedGoal = currentWorld.activeThreads[0];
+  const restThreads = currentWorld.activeThreads.slice(1).slice(-6);
   const nextWorld: WorldState = {
     ...currentWorld,
     minutesLeft: nextMinutesLeft,
-    activeThreads: [
-      ...currentWorld.activeThreads.slice(-5),
-      playerInput.slice(0, 60),
-    ],
+    activeThreads: pinnedGoal
+      ? [pinnedGoal, ...restThreads, playerInput.slice(0, 60)]
+      : [...currentWorld.activeThreads.slice(-6), playerInput.slice(0, 60)],
   };
 
   const clockTime = formatClockForBlueprint(blueprint, nextMinutesLeft);
   const currentBeat = computeBeatFromMinutesLeft(blueprint, nextMinutesLeft);
   const ended = nextMinutesLeft <= 0;
-  const chosenEnding = ended ? pickNonTrueEnding(blueprint) : undefined;
+  const chosenEnding = ended ? pickTimeoutEnding(blueprint) : undefined;
   const isCar = blueprint.ambience === 'car';
+  const isCondo = blueprint.ambience === 'condo';
+  const isPsych = blueprint.theme === 'psychological-horror';
 
-  const beatNarration: Record<number, { text: string; spoken: string }> = {
-    1: {
-      text: `ความเงียบใน${currentWorld.locationLabel}หนักอึ้งขึ้นทันที เสียงรอบตัวเหมือนถูกดูดหายไปชั่วครู่...`,
-      spoken: `[pauses] ความเงียบใน${currentWorld.locationLabel}หนักอึ้งขึ้นทันที... [whispers] เสียงรอบตัวเหมือนถูกดูดหายไปชั่วครู่`,
-    },
-    2: {
-      text: isCar
-        ? `ไฟหน้าปัดรถกระพริบวูบหนึ่งที เหมือนมีเสียงคนหายใจแทรกอยู่ในลำโพงที่ปิดอยู่...`
-        : `กลิ่นอับชื้นกับความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม ราวกับมีใครยืนอยู่ด้านหลัง...`,
-      spoken: isCar
-        ? `[nervous] ไฟหน้าปัดรถกระพริบวูบหนึ่งที... [whispers] เหมือนมีเสียงคนหายใจแทรกอยู่ในลำโพงที่ปิดอยู่`
-        : `[nervous] กลิ่นอับชื้นกับความเย็นผิดปกติเริ่มคืบเข้ามาใกล้กว่าเดิม... [pauses] ราวกับมีใครยืนอยู่ด้านหลัง`,
-    },
-    3: {
-      text: `เสียงแทรกดังชัดขึ้นราวกับอยู่ชิดข้างหู คำพูดครึ่งๆ กลางๆ เมื่อครู่เริ่มต่อติดเป็นความจริงที่น่าขนลุก`,
-      spoken: `[whispers] เสียงแทรกดังชัดขึ้นราวกับอยู่ชิดข้างหู... [gasps] คำพูดเมื่อครู่เริ่มต่อติดเป็นความจริงที่น่าขนลุก`,
-    },
-    4: {
-      text: `เวลาเหลือน้อยลงทุกที ทุกอย่างใน${currentWorld.locationLabel}กำลังบีบให้คุณต้องตัดสินใจเดี๋ยวนี้`,
-      spoken: `[nervous] เวลาเหลือน้อยลงทุกที... ทุกอย่างกำลังบีบให้คุณต้องตัดสินใจเดี๋ยวนี้`,
-    },
-  };
+  // Award next undiscovered key clue from blueprint.keyClues
+  const nextClue = (blueprint.keyClues ?? []).find(
+    (clue) => !state.cluesFound.includes(clue)
+  );
+  const newClues = !ended && nextClue ? [nextClue] : [];
+
+  const beatNarration: Record<
+    number,
+    { text: string; spoken: string; sfx: SfxCue }
+  > = isPsych
+    ? {
+        1: {
+          text: `ความเงียบใน${currentWorld.locationLabel}อึดอัดขึ้นทันที ทุกสายตาและจังหวะการขยับตัวของคนตรงหน้าดูผิดปกติกว่าที่ควรจะเป็น`,
+          spoken: `[pauses] ความเงียบใน${currentWorld.locationLabel}อึดอัดขึ้นทันที... ทุกสายตาและจังหวะการขยับตัวของคนตรงหน้าดูผิดปกติกว่าที่ควรจะเป็น`,
+          sfx: isCondo ? 'intercom_buzz' : 'door_lock',
+        },
+        2: {
+          text: `คุณสังเกตรายละเอียดเล็กๆ ที่ขัดกับคำพูดเมื่อครู่ได้อย่างชัดเจน ยิ่งมองใกล้ยิ่งรู้สึกว่ามีคนกำลังปิดบังความจริงอยู่ตรงหน้า`,
+          spoken: `[nervous] คุณสังเกตรายละเอียดเล็กๆ ที่ขัดกับคำพูดเมื่อครู่ได้อย่างชัดเจน... ยิ่งมองใกล้ยิ่งรู้สึกว่ามีคนกำลังปิดบังความจริงอยู่ตรงหน้า`,
+          sfx: isCondo ? 'teacup_clink' : 'knock',
+        },
+        3: {
+          text: `หลักฐานที่เพิ่งเจอต่อติดกับคำเตือนก่อนหน้าอย่างน่าตกใจ บรรยากาศในห้องเปลี่ยนจากความสงสัยเป็นแรงกดดันในระยะประชิด`,
+          spoken: `[pauses] หลักฐานที่เพิ่งเจอต่อติดกับคำเตือนก่อนหน้าอย่างน่าตกใจ... บรรยากาศในห้องเปลี่ยนจากความสงสัยเป็นแรงกดดันในระยะประชิด`,
+          sfx: isCondo ? 'smart_lock_beep' : 'heartbeat_spike',
+        },
+        4: {
+          text: `เหลือเวลาอีกไม่กี่นาที ทุกคำพูดใน${currentWorld.locationLabel}กำลังบีบให้คุณต้องตัดสินใจว่าจะเชื่อใครและเอาตัวรอดอย่างไร`,
+          spoken: `[nervous] เหลือเวลาอีกไม่กี่นาที... ทุกคำพูดใน${currentWorld.locationLabel}กำลังบีบให้คุณต้องตัดสินใจว่าจะเชื่อใครและเอาตัวรอดอย่างไร`,
+          sfx: 'heartbeat_spike',
+        },
+      }
+    : isCar
+      ? {
+          1: {
+            text: `เสียงฝนกระทบกระจกหน้ารถดังสม่ำเสมอ หน้าจอจีพีเอสกะพริบเตือนให้วนกลับเข้าเส้นทางเดิมอีกครั้ง`,
+            spoken: `[pauses] เสียงฝนกระทบกระจกหน้ารถดังสม่ำเสมอ... หน้าจอจีพีเอสกะพริบเตือนให้วนกลับเข้าเส้นทางเดิมอีกครั้ง`,
+            sfx: 'gps_chime',
+          },
+          2: {
+            text: `ไฟหน้าปัดรถกะพริบวูบหนึ่งที คลื่นวิทยุแทรกซ่าขึ้นมาเองพร้อมเศษคำพูดที่ฟังคุ้นหูอย่างประหลาด`,
+            spoken: `[nervous] ไฟหน้าปัดรถกะพริบวูบหนึ่งที... คลื่นวิทยุแทรกซ่าขึ้นมาเองพร้อมเศษคำพูดที่ฟังคุ้นหูอย่างประหลาด`,
+            sfx: 'radio_static',
+          },
+          3: {
+            text: `สัญญาณมือถือสั่นเตือนท่ามกลางทางด่วนที่ว่างเปล่า คำพูดจากปลายสายเริ่มปะติดปะต่อเรื่องราวเมื่อสามปีก่อน`,
+            spoken: `[pauses] สัญญาณมือถือสั่นเตือนท่ามกลางทางด่วนที่ว่างเปล่า... คำพูดจากปลายสายเริ่มปะติดปะต่อเรื่องราวเมื่อสามปีก่อน`,
+            sfx: 'phone_buzz',
+          },
+          4: {
+            text: `แสงไฟจากด่านเก็บเงินข้างหน้าใกล้เข้ามาทุกที เวลาที่เหลือกำลังบีบให้คุณต้องตัดสินใจก่อนถึงเส้นตาย`,
+            spoken: `[nervous] แสงไฟจากด่านเก็บเงินข้างหน้าใกล้เข้ามาทุกที... เวลาที่เหลือกำลังบีบให้คุณต้องตัดสินใจก่อนถึงเส้นตาย`,
+            sfx: 'heartbeat_spike',
+          },
+        }
+      : {
+          1: {
+            text: `ความเงียบใน${currentWorld.locationLabel}หนักอึ้งขึ้นทันที เสียงรอบตัวเหมือนถูกดูดหายไปชั่วครู่`,
+            spoken: `[pauses] ความเงียบใน${currentWorld.locationLabel}หนักอึ้งขึ้นทันที... เสียงรอบตัวเหมือนถูกดูดหายไปชั่วครู่`,
+            sfx: 'door_creak',
+          },
+          2: {
+            text: `ความเย็นผิดปกติคืบเข้ามาใกล้กว่าเดิม พร้อมร่องรอยบางอย่างที่ชี้ว่าเหตุการณ์คืนนี้ไม่ได้เพิ่งเกิดขึ้นเป็นครั้งแรก`,
+            spoken: `[nervous] ความเย็นผิดปกติคืบเข้ามาใกล้กว่าเดิม... พร้อมร่องรอยบางอย่างที่ชี้ว่าเหตุการณ์คืนนี้ไม่ได้เพิ่งเกิดขึ้นเป็นครั้งแรก`,
+            sfx: 'tape_click',
+          },
+          3: {
+            text: `เสียงแทรกดังชัดขึ้นในห้อง คำพูดครึ่งๆ กลางๆ เมื่อครู่เริ่มต่อติดเป็นความจริงที่น่าขนลุก`,
+            spoken: `[pauses] เสียงแทรกดังชัดขึ้นในห้อง... คำพูดครึ่งๆ กลางๆ เมื่อครู่เริ่มต่อติดเป็นความจริงที่น่าขนลุก`,
+            sfx: 'heartbeat_spike',
+          },
+          4: {
+            text: `เวลาเหลือน้อยลงทุกที ทุกอย่างใน${currentWorld.locationLabel}กำลังบีบให้คุณต้องตัดสินใจเดี๋ยวนี้`,
+            spoken: `[nervous] เวลาเหลือน้อยลงทุกที... ทุกอย่างใน${currentWorld.locationLabel}กำลังบีบให้คุณต้องตัดสินใจเดี๋ยวนี้`,
+            sfx: 'heartbeat_spike',
+          },
+        };
 
   const nar = beatNarration[currentBeat] ?? beatNarration[4];
+
+  // Clean in-character dialogue (never 3rd-person stage directions, never raw conditionSummary)
+  const dialogueSegment: NarrationSegment = ended
+    ? {
+        speaker: 'narrator',
+        mood: 'eerie',
+        deliveryNote: 'สรุปฉากจบช้าๆ หนักแน่น',
+        text: isPsych
+          ? `เข็มนาฬิกาเดินมาถึง ${clockTime} น. ทุกการตัดสินใจใน${currentWorld.locationLabel}สิ้นสุดลงตรงหน้า พร้อมความจริงที่ไม่มีวันย้อนกลับไปแก้ไขได้อีก`
+          : `เข็มนาฬิกาเดินมาถึง ${clockTime} น. ค่ำคืนใน${currentWorld.locationLabel}ปิดฉากลงท่ามกลางความเงียบงันที่ยังหลงเหลือคำถามไว้ข้างหลัง`,
+        spokenText: isPsych
+          ? `[pauses] เข็มนาฬิกาเดินมาถึงเวลาสุดท้าย... ทุกการตัดสินใจใน${currentWorld.locationLabel}สิ้นสุดลงตรงหน้า พร้อมความจริงที่ไม่มีวันย้อนกลับไปแก้ไขได้อีก`
+          : `[pauses] เข็มนาฬิกาเดินมาถึงเวลาสุดท้าย... ค่ำคืนใน${currentWorld.locationLabel}ปิดฉากลงท่ามกลางความเงียบงันที่ยังหลงเหลือคำถามไว้ข้างหลัง`,
+        pauseMs: 700,
+        sfx: 'ending_sting_dark',
+      }
+    : isPsych
+      ? {
+          speaker: currentBeat >= 3 ? 'knight' : 'mint',
+          mood: 'tense',
+          deliveryNote:
+            currentBeat >= 3
+              ? 'จริงจัง กดต่ำ ระมัดระวัง'
+              : 'นุ่มนวลแต่นิ่งเย็น กดดัน',
+          text:
+            currentBeat >= 3
+              ? 'คุณยังปลอดภัยอยู่ใช่ไหมครับ ถ้าเจอพิรุธแล้วอย่าเพิ่งเปิดทางให้ใครเข้าใกล้ตัวนะครับ'
+              : 'ใจเย็นๆ ก่อนนะ... เธอคิดมากไปเองหรือเปล่า ลองพักสักครู่ก่อนดีไหม',
+          spokenText:
+            currentBeat >= 3
+              ? '[nervous] คุณยังปลอดภัยอยู่ใช่ไหมครับ... ถ้าเจอพิรุธแล้วอย่าเพิ่งเปิดทางให้ใครเข้าใกล้ตัวนะครับ'
+              : '[pauses] ใจเย็นๆ ก่อนนะ... เธอคิดมากไปเองหรือเปล่า ลองพักสักครู่ก่อนดีไหม',
+          pauseMs: 450,
+          sfx: 'none',
+        }
+      : {
+          speaker: currentBeat >= 3 ? 'knight' : 'mint',
+          mood: 'tense',
+          deliveryNote: 'เสียงสั่น รีบพูด',
+          text:
+            currentBeat >= 3
+              ? 'ฟังผมก่อนนะครับ... คืนนั้นมันมีเรื่องที่ผมยังไม่เคยเล่าให้ใครฟังมาก่อน'
+              : 'เดี๋ยวก่อน... ได้ยินเสียงเมื่อกี้ใช่ไหม อย่าเพิ่งทำอะไรผลีผลามนะ',
+          spokenText:
+            currentBeat >= 3
+              ? '[nervous] ฟังผมก่อนนะครับ... คืนนั้นมันมีเรื่องที่ผมยังไม่เคยเล่าให้ใครฟังมาก่อน'
+              : '[nervous] เดี๋ยวก่อน... ได้ยินเสียงเมื่อกี้ใช่ไหม อย่าเพิ่งทำอะไรผลีผลามนะ',
+          pauseMs: 450,
+          sfx: 'none',
+        };
 
   return {
     clockTime,
     currentBeat,
     tensionDelta: 12,
-    newClues: [],
+    newClues,
     segments: [
       {
         speaker: 'narrator',
@@ -319,28 +764,16 @@ function buildGenericDemoTurn(
         text: nar.text,
         spokenText: nar.spoken,
         pauseMs: 500,
-        sfx: isCar ? 'radio_static' : 'whisper_sting',
+        sfx: ended ? 'none' : nar.sfx,
       },
-      {
-        speaker: currentBeat >= 3 ? 'tape' : 'mint',
-        mood: currentBeat >= 3 ? 'whisper' : 'tense',
-        deliveryNote: 'เสียงสั่นและใกล้เข้ามา',
-        text: ended
-          ? chosenEnding?.conditionSummary || 'ทุกอย่างจบลงในความมืด...'
-          : `${blueprint.cast.mint.name}หันมามองคุณด้วยสายตาหวาดระแวง... "ได้ยินเสียงเมื่อกี้ใช่ไหม อย่าเพิ่งทำอะไรผลีผลามนะ"`,
-        spokenText: ended
-          ? `[whispers] ${chosenEnding?.conditionSummary || 'ทุกอย่างจบลงในความมืด'}`
-          : `[nervous] ได้ยินเสียงเมื่อกี้ใช่ไหม... อย่าเพิ่งทำอะไรผลีผลามนะ`,
-        pauseMs: 450,
-        sfx: 'none',
-      },
+      dialogueSegment,
     ],
     choices: ended
       ? []
       : [
           { id: 'c1', label: `ตรวจสอบ${currentWorld.locationLabel}ให้ละเอียด` },
           { id: 'c2', label: `ซักถาม ${blueprint.cast.mint.name} ตรงๆ` },
-          { id: 'c3', label: `ตั้งใจฟังเสียงจาก ${blueprint.cast.tape.name}` },
+          { id: 'c3', label: `ฟังข้อมูลจาก ${blueprint.cast.knight.name} และ ${blueprint.cast.tape.name}` },
         ],
     worldState: nextWorld,
     ended,
@@ -364,25 +797,9 @@ function runDemoFallback(
     (state.turnCount <= 1 || Boolean(state.inkStateJson))
   ) {
     const ink = advanceInkStory(state.inkStateJson, playerInput, choiceIndex);
-    const demo = getDemoNextTurn(state, playerInput, ink.beat);
-    const segments =
-      ink.ended && ink.endingSummary
-        ? [
-            ...demo.segments.slice(0, 1),
-            {
-              speaker: 'narrator' as const,
-              mood: 'eerie' as const,
-              deliveryNote: 'สรุปฉากจบช้าๆ',
-              text: ink.endingSummary,
-              spokenText: `[pauses] ${ink.endingSummary}`,
-              pauseMs: 600,
-              sfx: 'none' as const,
-            },
-          ]
-        : demo.segments;
+    const demo = getDemoNextTurn(state, playerInput, ink.beat, ink.endingId);
     return {
       ...demo,
-      segments,
       clockTime: ink.clockTime,
       currentBeat: ink.beat,
       tensionDelta: ink.tension - state.tension,
@@ -418,7 +835,8 @@ function logDirectorTelemetry(payload: {
 
 async function callLocalOpenAiCompatible(
   systemInstruction: string,
-  userPrompt: string
+  userPrompt: string,
+  blueprint: StoryBlueprint
 ): Promise<z.infer<typeof GameMasterOutputSchema> | null> {
   const baseUrl = process.env.IVOICE_OPENAI_BASE_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) return null;
@@ -427,7 +845,7 @@ async function callLocalOpenAiCompatible(
   const apiKey = process.env.IVOICE_OPENAI_API_KEY?.trim() || 'local';
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
+  const timeout = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
@@ -454,7 +872,9 @@ async function callLocalOpenAiCompatible(
     };
     const raw = data.choices?.[0]?.message?.content?.trim();
     if (!raw) throw new Error('Empty Local AI response');
-    return GameMasterOutputSchema.parse(JSON.parse(raw));
+    return GameMasterOutputSchema.parse(
+      sanitizeDirectorRawOutput(raw, blueprint)
+    );
   } catch (error) {
     console.warn('[iVoice Director] Local AI failed, falling back to Gemini:', error);
     return null;
@@ -499,10 +919,10 @@ export async function generateNextTurn(
 
   try {
     const recentHistory = state.history
-      .slice(-5)
+      .slice(-10)
       .map(
         (h) =>
-          `${h.role === 'user' ? 'ผู้เล่น' : 'เหตุการณ์'}: ${h.summary.slice(0, 220)}`
+          `${h.role === 'user' ? 'ผู้เล่น' : 'เหตุการณ์'}: ${h.summary.slice(0, 450)}`
       )
       .join('\n');
 
@@ -511,8 +931,24 @@ export async function generateNextTurn(
       ? `\n- ผู้เล่นในเหตุการณ์ (${playerNames!.length} คน): ${playerNames!.join(', ')}`
       : '';
 
+    const activeBeatNum = computeBeatFromMinutesLeft(
+      blueprint,
+      currentWorld.minutesLeft
+    );
+    const activeBeatObj =
+      blueprint.beats.find((b) => b.beat === activeBeatNum) ??
+      blueprint.beats[Math.min(activeBeatNum - 1, blueprint.beats.length - 1)];
+    const nextBeatObj = blueprint.beats.find((b) => b.beat === activeBeatNum + 1);
+    const beatPromptLine = activeBeatObj
+      ? `\n- จังหวะปัจจุบัน: Beat ${activeBeatObj.beat} (${activeBeatObj.clockTime}) ${activeBeatObj.title} — ${activeBeatObj.goal}${
+          nextBeatObj
+            ? `\n- เป้าหมายถัดไป: Beat ${nextBeatObj.beat} (${nextBeatObj.clockTime}) ${nextBeatObj.title} — ${nextBeatObj.goal}`
+            : ''
+        }`
+      : '';
+
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
-- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -530,9 +966,13 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
 
 จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อน`;
 
-    const systemInstruction = buildGameMasterPrompt(blueprint, playerNames);
+    const systemInstruction = buildDirectorSystemPrompt(
+      blueprint,
+      playerNames,
+      activeBeatNum
+    );
     const localParsed = hasLocalAi
-      ? await callLocalOpenAiCompatible(systemInstruction, userPrompt)
+      ? await callLocalOpenAiCompatible(systemInstruction, userPrompt, blueprint)
       : null;
 
     const parsed =
@@ -542,24 +982,30 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         const geminiModel =
           process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
         const thinkingConfig = buildThinkingConfig(geminiModel);
-        const response = await ai.models.generateContent({
-          model: geminiModel,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
-            temperature: 0.85,
-            ...(thinkingConfig ? { thinkingConfig } : {}),
-          },
-        });
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: geminiModel,
+            contents: userPrompt,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
+              temperature: 0.85,
+              ...(thinkingConfig ? { thinkingConfig } : {}),
+            },
+          }),
+          LLM_TIMEOUT_MS,
+          'Gemini Director generateContent'
+        );
 
         const rawText = response.text?.trim();
         if (!rawText) {
           throw new Error('Empty Game Master response');
         }
 
-        return GameMasterOutputSchema.parse(JSON.parse(rawText));
+        return GameMasterOutputSchema.parse(
+          sanitizeDirectorRawOutput(rawText, blueprint)
+        );
       }));
 
     const nextWorld = applyWorldStateUpdate(
@@ -571,14 +1017,17 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       ...state.cluesFound,
       ...(parsed.worldStateUpdate.addClues ?? []),
     ]).size;
-    const isTrueEndingAttempt =
-      parsed.endingId === blueprint.endings[0]?.id ||
-      /true|สำเร็จ|ปลดปล่อย|ผู้ฟังคนสุดท้าย/i.test(parsed.endingTitle ?? '');
+
+    const protectedEndingAttempt = isProtectedEnding(
+      blueprint,
+      parsed.endingId,
+      parsed.endingTitle
+    );
     const prematureVictoryBlocked =
       parsed.ended &&
       nextWorld.minutesLeft > 0 &&
-      isTrueEndingAttempt &&
-      (state.turnCount < 3 || totalClues < 2);
+      protectedEndingAttempt &&
+      (state.turnCount < 4 || totalClues < 2);
 
     const shouldEnd =
       !prematureVictoryBlocked && (parsed.ended || nextWorld.minutesLeft <= 0);
@@ -587,16 +1036,66 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       blueprint,
       nextWorld.minutesLeft
     );
-    const defaultEnding = blueprint.endings[blueprint.endings.length - 1];
-    const safeChoices = shouldEnd
-      ? []
-      : parsed.choices.length > 0
-        ? parsed.choices
-        : [
-            { id: 'c1', label: `ตรวจสอบ${nextWorld.locationLabel}ให้ละเอียด` },
-            { id: 'c2', label: `ถามความจริงจาก ${blueprint.cast.mint.name}` },
-            { id: 'c3', label: `ฟังเสียงจาก ${blueprint.cast.tape.name}` },
-          ];
+    const defaultEnding = pickTimeoutEnding(blueprint);
+
+    let sanitizedSegments: NarrationSegment[];
+    let safeChoices: StoryChoice[];
+
+    if (prematureVictoryBlocked) {
+      const interruption = buildPrematureEndingInterruption(blueprint, nextWorld);
+      sanitizedSegments = interruption.segments;
+      safeChoices = interruption.choices;
+    } else {
+      sanitizedSegments = parsed.segments.map((seg) => ({
+        ...seg,
+        text: seg.text.replace(/\[[^\]]+\]\s*/g, '').trim() || seg.text,
+        sfx:
+          blueprint.ambience !== 'car' &&
+          seg.sfx &&
+          CAR_ONLY_SFX.has(seg.sfx)
+            ? 'none'
+            : seg.sfx,
+      }));
+      safeChoices = shouldEnd
+        ? []
+        : parsed.choices.length > 0
+          ? parsed.choices
+          : [
+              { id: 'c1', label: `ตรวจสอบ${nextWorld.locationLabel}ให้ละเอียด` },
+              { id: 'c2', label: `ถามความจริงจาก ${blueprint.cast.mint.name}` },
+              { id: 'c3', label: `ฟังเสียงจาก ${blueprint.cast.tape.name}` },
+            ];
+    }
+
+    // Respect crisisCount (max 2) and whisperCount (max 2) + validate targetPlayerName
+    const canTriggerCrisis =
+      !shouldEnd &&
+      !prematureVictoryBlocked &&
+      state.turnCount >= 2 &&
+      nextWorld.minutesLeft > 1 &&
+      (state.crisisCount ?? 0) < 2;
+
+    const validWhisperTarget =
+      parsed.secretWhisper &&
+      playerNames &&
+      playerNames.some(
+        (name) =>
+          name.trim().toLowerCase() ===
+          parsed.secretWhisper!.targetPlayerName.trim().toLowerCase()
+      );
+    const canTriggerWhisper =
+      !shouldEnd &&
+      !prematureVictoryBlocked &&
+      isCoop &&
+      state.turnCount >= 2 &&
+      (state.whisperCount ?? 0) < 2 &&
+      Boolean(validWhisperTarget);
+
+    // Resolve final ending metadata cleanly against blueprint.endings
+    const matchedEnding = parsed.endingId
+      ? blueprint.endings.find((e) => e.id === parsed.endingId)
+      : undefined;
+    const finalEnding = matchedEnding ?? defaultEnding;
 
     logDirectorTelemetry({
       storyId: blueprint.id,
@@ -606,18 +1105,6 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       ended: shouldEnd,
     });
 
-    const sanitizedSegments = parsed.segments.map((seg) => ({
-      ...seg,
-      text: seg.text.replace(/\[[^\]]+\]\s*/g, '').trim() || seg.text,
-      sfx:
-        blueprint.ambience !== 'car' &&
-        (seg.sfx === 'radio_static' ||
-          seg.sfx === 'car_horn_distant' ||
-          seg.sfx === 'brakes_screech')
-          ? 'tape_click'
-          : seg.sfx,
-    }));
-
     return {
       clockTime,
       currentBeat,
@@ -626,25 +1113,17 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       newClues: parsed.worldStateUpdate.addClues ?? [],
       segments: sanitizedSegments,
       choices: safeChoices,
-      crisis:
-        shouldEnd || state.turnCount < 2 || nextWorld.minutesLeft <= 1
-          ? undefined
-          : parsed.crisis,
-      secretWhisper:
-        !shouldEnd && isCoop && state.turnCount >= 2
-          ? parsed.secretWhisper
-          : undefined,
+      crisis: canTriggerCrisis ? parsed.crisis : undefined,
+      secretWhisper: canTriggerWhisper ? parsed.secretWhisper : undefined,
       worldState: nextWorld,
       ended: shouldEnd,
-      endingId: shouldEnd
-        ? parsed.endingId || defaultEnding?.id || 'ending_unfinished'
-        : undefined,
+      endingId: shouldEnd ? finalEnding?.id || 'ending_unfinished' : undefined,
       endingTitle: shouldEnd
-        ? parsed.endingTitle || defaultEnding?.title || 'บทสรุปของค่ำคืน'
+        ? parsed.endingTitle || finalEnding?.title || 'บทสรุปของค่ำคืน'
         : undefined,
       endingSummary: shouldEnd
         ? parsed.endingSummary ||
-          defaultEnding?.conditionSummary ||
+          finalEnding?.conditionSummary ||
           'เรื่องราวในค่ำคืนนี้จบลงท่ามกลางความเงียบงัน'
         : undefined,
       mode: 'gemini',
@@ -658,7 +1137,8 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       mode: 'demo',
       latencyMs: Date.now() - startedAt,
       ended: fallback.ended,
-      fallbackReason: error instanceof Error ? error.message.slice(0, 120) : 'unknown_error',
+      fallbackReason:
+        error instanceof Error ? error.message.slice(0, 120) : 'unknown_error',
     });
     return fallback;
   }

@@ -55,17 +55,65 @@ function matchChoiceIndexFromText(
 ): number {
   if (choices.length === 0) return 0;
   const normalized = playerInput.trim().toLowerCase();
+  if (!normalized) return 0;
 
   const exact = choices.findIndex(
     (c) => c.text.trim().toLowerCase() === normalized
   );
   if (exact >= 0) return exact;
 
-  // Keyword match for freeform Thai voice/text actions
+  // Dynamic match: score each choice by shared domain keywords present in both playerInput and choice.text
+  const domainTokens = [
+    'ประตู',
+    'ลูกบิด',
+    'หยุด',
+    'ปิด',
+    'เครื่องอัด',
+    'เทป',
+    'ไนท์',
+    'จี้ถาม',
+    'ถาม',
+    'ลิ้นชัก',
+    'ค้น',
+    'รปภ',
+    'โทร',
+    'มือถือ',
+    'ไฟฉาย',
+    'มิ้นต์',
+    'หลบ',
+    'ตู้',
+    'กรอ',
+    'ย้อน',
+    'อัดเสียง',
+    'ป้ายชื่อ',
+    'ขอโทษ',
+    'กระชาก',
+    'หนี',
+    'ท้ายม้วน',
+  ];
+
+  let bestIdx = -1;
+  let bestScore = 0;
+  for (let i = 0; i < choices.length; i++) {
+    const choiceText = choices[i].text.toLowerCase();
+    let score = 0;
+    for (const token of domainTokens) {
+      if (normalized.includes(token) && choiceText.includes(token)) {
+        score += token.length;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx >= 0) return bestIdx;
+
+  // Fallback keyword groups (no shadowed keywords across rows)
   const keywordGroups: string[][] = [
-    ['หยุด', 'ปิด', 'ไนท์', 'ถาม', 'จี้', 'ไฟฉาย', 'ป้าย', 'ขอโทษ'],
-    ['ฟัง', 'จับตา', 'ค้น', 'ลิ้นชัก', 'หลบ', 'ตู้', 'ประตู', 'หนี', 'มิ้นต์'],
-    ['ประตู', 'หน้าต่าง', 'โทร', 'รปภ', 'กรอ', 'ย้อน', 'เทป', 'อัด'],
+    ['ประตู', 'ลูกบิด', 'หน้าต่าง', 'ป้าย', 'ขอโทษ', 'ไฟฉาย'],
+    ['หยุด', 'ปิด', 'ค้น', 'ลิ้นชัก', 'หลบ', 'ตู้', 'มิ้นต์', 'หนี'],
+    ['ไนท์', 'ถาม', 'จี้', 'โทร', 'รปภ', 'กรอ', 'ย้อน', 'อัด'],
   ];
 
   for (let i = 0; i < choices.length && i < keywordGroups.length; i++) {

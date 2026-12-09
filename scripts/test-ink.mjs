@@ -62,6 +62,6 @@ async function runPath(label, choiceIndices, expectedEnding) {
   console.log(`PASS ${label} -> ${endingId} (${clock})`);
 }
 
-await runPath('Release path', [1, 0, 0, 0], 'ending_release');
+await runPath('Release path', [2, 0, 0, 0], 'ending_release');
 await runPath('Dark twist path', [0, 2, 1, 1], 'ending_no_shadow');
 await runPath('Secret tape path', [1, 1, 2, 2], 'ending_same_tape');

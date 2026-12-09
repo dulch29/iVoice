@@ -1,9 +1,12 @@
 const RETRY_DELAYS_MS = [900, 2000];
 
-function isNonRetryableGeminiError(error: unknown): boolean {
+export function isNonRetryableGeminiError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
+  if (error instanceof SyntaxError) return true;
+  const name = (error as { name?: unknown }).name;
+  if (name === 'ZodError' || name === 'SyntaxError') return true;
   const status = (error as { status?: unknown }).status;
-  return status === 400 || status === 401 || status === 403;
+  return status === 400 || status === 401 || status === 403 || status === 404;
 }
 
 export async function runWithGeminiRetry<T>(

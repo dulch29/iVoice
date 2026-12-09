@@ -10,10 +10,9 @@ import {
   markElevenLabsKeyCooldown,
 } from './elevenlabs-keys';
 import {
+  getAllGeminiKeys,
   getGeminiKeyCount,
-  getOrderedGeminiKeys,
   isRateLimitError,
-  markGeminiKeyRateLimited,
 } from './gemini-keys';
 import { normalizeThaiForTts, splitThaiForGtts } from './thai-tts-normalize';
 import {
@@ -28,14 +27,39 @@ const GEMINI_TTS_COOLDOWN_MS = 10 * 60_000;
 const OPENAI_TTS_COOLDOWN_MS = 5 * 60_000;
 const AZURE_TTS_COOLDOWN_MS = 5 * 60_000;
 
-const ELEVENLABS_TIMEOUT_MS = 8_000;
-const GEMINI_TTS_TIMEOUT_MS = 12_000;
-const OPENAI_TTS_TIMEOUT_MS = 8_000;
-const AZURE_TTS_TIMEOUT_MS = 6_000;
+const ELEVENLABS_TIMEOUT_MS = 7_500;
+const GEMINI_TTS_TIMEOUT_MS = 9_500;
+const OPENAI_TTS_TIMEOUT_MS = 7_000;
+const AZURE_TTS_TIMEOUT_MS = 5_000;
+const EDGE_TTS_TIMEOUT_MS = 6_000;
+const GTTS_TIMEOUT_MS = 5_000;
+
+const ELEVENLABS_STABILITY_BY_MOOD: Record<MoodType, number> = {
+  whisper: 0.32,
+  panic: 0.28,
+  tense: 0.4,
+  eerie: 0.42,
+  revelation: 0.45,
+  calm: 0.55,
+};
 
 let geminiTtsCooldownUntil = 0;
 let openaiTtsCooldownUntil = 0;
 let azureTtsCooldownUntil = 0;
+
+// Separate TTS-only cooldown map so Gemini TTS 429s never starve the shared Director LLM key pool
+const geminiTtsKeyCooldowns = new Map<string, number>();
+
+// Server-side singleflight map keyed by cacheKey to deduplicate concurrent Co-op requests
+const inFlightTts = new Map<string, Promise<TtsResult | null>>();
+
+export function resetTtsStateForTests(): void {
+  geminiTtsCooldownUntil = 0;
+  openaiTtsCooldownUntil = 0;
+  azureTtsCooldownUntil = 0;
+  geminiTtsKeyCooldowns.clear();
+  inFlightTts.clear();
+}
 
 export type TtsRoutingMode = 'balanced' | 'elevenlabs_first' | 'economy';
 
@@ -43,6 +67,8 @@ export interface TtsRequest {
   storyId?: string;
   text: string;
   spokenText?: string;
+  previousText?: string;
+  nextText?: string;
   speaker: SpeakerId;
   mood: MoodType;
   deliveryNote: string;
@@ -88,10 +114,20 @@ function resolveCastMetadata(req: TtsRequest): {
 function getTtsCacheKey(
   req: TtsRequest,
   voiceName: string,
-  gender: 'male' | 'female'
+  gender: 'male' | 'female',
+  providerTier: 'elevenlabs_primary' | 'tier2_primary'
 ): string {
-  // Provider-agnostic key so Blob-cached high-quality audio is still served even after a provider's credits expire
-  const raw = `v2|${req.speaker}|${gender}|${voiceName}|${req.mood}|${(req.spokenText || req.text).trim()}`;
+  const raw = [
+    'v3',
+    providerTier,
+    req.storyId ?? '',
+    req.speaker,
+    gender,
+    voiceName,
+    req.mood,
+    req.deliveryNote.trim(),
+    (req.spokenText || req.text).trim(),
+  ].join('|');
   return createHash('sha256').update(raw).digest('hex');
 }
 
@@ -104,23 +140,35 @@ function shouldPrioritizeElevenLabs(
   if (routingMode === 'elevenlabs_first') return true;
   if (routingMode === 'economy') return false;
 
-  // 'balanced': preserve ElevenLabs credits for female voices, ghost/tape lines,
-  // and high-tension whisper/panic beats; route routine male narration to Tier 2 first
-  // (only if a Tier 2 expressive provider is actually configured).
+  // 'balanced': route consistently per character/gender across all moods so
+  // narrator/knight never swap voice actors mid-scene when mood shifts.
   const hasTier2 =
     getGeminiKeyCount() > 0 || isOpenAiTtsConfigured() || isAzureTtsConfigured();
   if (!hasTier2) return true;
 
-  return (
-    gender === 'female' ||
-    req.speaker === 'tape' ||
-    req.mood === 'whisper' ||
-    req.mood === 'panic'
-  );
+  return gender === 'female' || req.speaker === 'tape';
+}
+
+function extractActingCues(spokenText?: string): string {
+  if (!spokenText) return '';
+  const matches = spokenText.match(/\[([a-zA-Z]+)\]/g);
+  if (!matches || matches.length === 0) return '';
+  const unique = Array.from(
+    new Set(matches.map((m) => m.slice(1, -1).toLowerCase()))
+  ).slice(0, 4);
+  return unique.join(', ');
+}
+
+function buildEffectiveDeliveryNote(req: TtsRequest): string {
+  const base = req.deliveryNote?.trim() ?? '';
+  const cues = extractActingCues(req.spokenText);
+  if (!cues) return base;
+  return base ? `${base} (cues: ${cues})` : `cues: ${cues}`;
 }
 
 /**
- * Distinct ElevenLabs premade voices separated by gender & role.
+ * Distinct guaranteed Free premade ElevenLabs voices separated by gender & role
+ * (verified via GET /v1/voices category === 'premade').
  */
 function getElevenLabsVoiceId(
   speaker: SpeakerId,
@@ -133,10 +181,10 @@ function getElevenLabsVoiceId(
     tape: process.env.ELEVENLABS_VOICE_TAPE,
   };
   const defaults: Record<SpeakerId, string> = {
-    narrator: 'JBFqnCBsd6RMkjVDRZzb', // George (male, deep narrative)
-    mint: 'cgSgspJ2msm6clMCkdW9', // Jessica (female, expressive)
-    knight: 'onwK4e9ZLuTAKqWW03F9', // Daniel (male, calm authoritative)
-    tape: 'EXAVITQu4vr4xnSDxMaL', // Sarah (female, soft + cassette filter)
+    narrator: 'JBFqnCBsd6RMkjVDRZzb', // George (premade male, storyteller)
+    mint: 'cgSgspJ2msm6clMCkdW9', // Jessica (premade female, expressive)
+    knight: 'onwK4e9ZLuTAKqWW03F9', // Daniel (premade male, calm authoritative)
+    tape: 'EXAVITQu4vr4xnSDxMaL', // Sarah (premade female, soft + cassette filter)
   };
   if (overrides[speaker]?.trim()) {
     return overrides[speaker]!.trim();
@@ -158,8 +206,23 @@ async function callElevenLabsTts(
   voiceId: string,
   modelId: string,
   text: string,
-  voiceSettings: Record<string, number | boolean>
+  voiceSettings: Record<string, number | boolean>,
+  context?: { previousText?: string; nextText?: string }
 ): Promise<Response> {
+  const body: Record<string, unknown> = {
+    text,
+    model_id: modelId,
+    language_code: 'th',
+    apply_text_normalization: 'on',
+    voice_settings: voiceSettings,
+  };
+  if (context?.previousText?.trim()) {
+    body.previous_text = context.previousText.trim();
+  }
+  if (context?.nextText?.trim()) {
+    body.next_text = context.nextText.trim();
+  }
+
   return fetch(
     `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`,
     {
@@ -169,11 +232,7 @@ async function callElevenLabsTts(
         'Content-Type': 'application/json',
       },
       signal: AbortSignal.timeout(ELEVENLABS_TIMEOUT_MS),
-      body: JSON.stringify({
-        text,
-        model_id: modelId,
-        voice_settings: voiceSettings,
-      }),
+      body: JSON.stringify(body),
     }
   );
 }
@@ -195,13 +254,12 @@ async function synthesizeWithElevenLabs(
     keepAudioTags: true,
   });
 
-  const stability =
-    req.mood === 'panic' || req.mood === 'whisper' ? 0.36 : 0.48;
+  const stability = ELEVENLABS_STABILITY_BY_MOOD[req.mood] ?? 0.45;
   const voiceSettings: Record<string, number | boolean> = {
     stability,
     similarity_boost: 0.78,
   };
-  if (modelId !== 'eleven_v4') {
+  if (!modelId.startsWith('eleven_v4')) {
     voiceSettings.style = req.mood === 'calm' ? 0.25 : 0.52;
   }
 
@@ -209,7 +267,6 @@ async function synthesizeWithElevenLabs(
 
   for (let keyIdx = 0; keyIdx < availableKeys.length; keyIdx++) {
     const apiKey = availableKeys[keyIdx];
-    const hasMoreKeys = keyIdx < availableKeys.length - 1;
     let voiceId = getElevenLabsVoiceId(req.speaker, gender);
     let retriedFallbackVoice = false;
 
@@ -220,7 +277,8 @@ async function synthesizeWithElevenLabs(
           voiceId,
           modelId,
           inputText,
-          voiceSettings
+          voiceSettings,
+          { previousText: req.previousText, nextText: req.nextText }
         );
 
         if (res.ok) {
@@ -238,15 +296,11 @@ async function synthesizeWithElevenLabs(
         if (res.status === 429) {
           markElevenLabsKeyCooldown(apiKey, 'rate_limit');
           lastReason = 'elevenlabs_http_429';
-          if (hasMoreKeys) break; // Fail over immediately to next key
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 800));
-            continue;
-          }
+          // Never immediately retry the same cooled-down key; move to next key or fall back
           break;
         }
 
-        if ((res.status === 402 || res.status === 404) && !retriedFallbackVoice) {
+        if (res.status === 404 && !retriedFallbackVoice) {
           const fallbackVoice = getSafeGenderFallbackVoiceId(gender);
           if (fallbackVoice !== voiceId) {
             voiceId = fallbackVoice;
@@ -274,6 +328,12 @@ async function synthesizeWithElevenLabs(
   return { result: null, reason: lastReason };
 }
 
+function getAvailableGeminiTtsKeys(): string[] {
+  const all = getAllGeminiKeys();
+  const now = Date.now();
+  return all.filter((k) => (geminiTtsKeyCooldowns.get(k) ?? 0) <= now);
+}
+
 async function synthesizeWithGemini(
   req: TtsRequest,
   voiceName: string
@@ -285,18 +345,27 @@ async function synthesizeWithGemini(
     return { result: null, reason: 'gemini_tts_cooldown' };
   }
 
+  const keys = getAvailableGeminiTtsKeys().slice(0, 3);
+  if (keys.length === 0) {
+    return { result: null, reason: 'gemini_tts_all_keys_cooldown' };
+  }
+
   const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-  const cleanText = normalizeThaiForTts(req.text);
+  const cleanText = normalizeThaiForTts(req.text, { keepEllipsis: true });
+  const effectiveDeliveryNote = buildEffectiveDeliveryNote(req);
   const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
-[อารมณ์: ${req.mood} | วิธีพากย์: ${req.deliveryNote}]
+[อารมณ์: ${req.mood} | วิธีพากย์: ${effectiveDeliveryNote}]
 "${cleanText}"`;
 
-  const keys = getOrderedGeminiKeys().slice(0, 3);
   let rateLimitedCount = 0;
 
   for (let i = 0; i < keys.length; i++) {
     const apiKey = keys[i];
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const abortController = new AbortController();
+    const timeoutId = setTimeout(
+      () => abortController.abort(),
+      GEMINI_TTS_TIMEOUT_MS
+    );
     try {
       const ai = new GoogleGenAI({
         apiKey,
@@ -307,6 +376,7 @@ async function synthesizeWithGemini(
           model,
           contents: directedPrompt,
           config: {
+            abortSignal: abortController.signal,
             responseModalities: ['AUDIO'],
             speechConfig: {
               voiceConfig: {
@@ -318,9 +388,10 @@ async function synthesizeWithGemini(
           },
         }),
         new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(
+          abortController.signal.addEventListener(
+            'abort',
             () => reject(new Error('gemini_tts_timeout')),
-            GEMINI_TTS_TIMEOUT_MS
+            { once: true }
           );
         }),
       ]);
@@ -352,7 +423,7 @@ async function synthesizeWithGemini(
       return { result: null, reason: 'gemini_empty_audio' };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error ?? '');
-      if (msg === 'gemini_tts_timeout') {
+      if (msg === 'gemini_tts_timeout' || abortController.signal.aborted) {
         console.warn(
           `[iVoice TTS] Gemini TTS timed out after ${GEMINI_TTS_TIMEOUT_MS}ms, falling back`
         );
@@ -360,7 +431,7 @@ async function synthesizeWithGemini(
       }
       if (isRateLimitError(error)) {
         rateLimitedCount += 1;
-        markGeminiKeyRateLimited(apiKey, GEMINI_TTS_COOLDOWN_MS);
+        geminiTtsKeyCooldowns.set(apiKey, Date.now() + GEMINI_TTS_COOLDOWN_MS);
         console.warn(`[iVoice TTS] Gemini TTS key#${i + 1} rate-limited`);
         continue;
       }
@@ -368,7 +439,7 @@ async function synthesizeWithGemini(
       if (i < keys.length - 1) continue;
       return { result: null, reason: 'gemini_exception' };
     } finally {
-      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      clearTimeout(timeoutId);
     }
   }
 
@@ -393,15 +464,18 @@ function getOpenAiVoice(
 
 function buildOpenAiInstructions(req: TtsRequest): string {
   const moodGuide: Record<MoodType, string> = {
-    whisper: 'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
+    whisper:
+      'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
     panic: 'Speak urgently in Thai with a shaken, breathless, terrified voice.',
     tense: 'Speak in Thai with a low, guarded, suspenseful voice.',
     eerie: 'Speak slowly in Thai with a calm yet unsettling, haunting tone.',
     revelation: 'Speak in Thai with quiet shock and heavy realization.',
     calm: 'Speak naturally in Thai with a steady, grounded storytelling tone.',
   };
-  const note = req.deliveryNote?.trim();
-  return note ? `${moodGuide[req.mood]} Direction: ${note}` : moodGuide[req.mood];
+  const note = buildEffectiveDeliveryNote(req);
+  return note
+    ? `${moodGuide[req.mood]} Direction: ${note}`
+    : moodGuide[req.mood];
 }
 
 async function synthesizeWithOpenAi(
@@ -496,7 +570,7 @@ function getNeuralProsody(
     if (mood === 'eerie' || speaker === 'tape') {
       return { rate: '-10%', pitch: '-3Hz' };
     }
-    return { rate: '-3%', pitch: '0Hz' };
+    return { rate: '-3%', pitch: '+0Hz' };
   }
 
   if (speaker === 'narrator') {
@@ -595,7 +669,7 @@ async function synthesizeEdgeChunk(
       const timeout = setTimeout(() => {
         audioStream.destroy();
         reject(new Error('edge_tts_timeout'));
-      }, 5000);
+      }, EDGE_TTS_TIMEOUT_MS);
       audioStream.on('data', (chunk: Buffer) => {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       });
@@ -687,6 +761,7 @@ async function synthesizeWithGoogleTranslateTts(
       if (!chunk) continue;
       const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=th&client=tw-ob&q=${encodeURIComponent(chunk)}`;
       const res = await fetch(url, {
+        signal: AbortSignal.timeout(GTTS_TIMEOUT_MS),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -694,6 +769,10 @@ async function synthesizeWithGoogleTranslateTts(
       });
       if (!res.ok) {
         return { result: null, reason: `gtts_http_${res.status}` };
+      }
+      const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+      if (!contentType.startsWith('audio/')) {
+        return { result: null, reason: 'gtts_invalid_content_type' };
       }
       buffers.push(Buffer.from(await res.arrayBuffer()));
     }
@@ -724,6 +803,7 @@ function logTtsTelemetry(payload: {
   routingMode: TtsRoutingMode;
   latencyMs: number;
   fallbackReason?: string;
+  fallbackReasons?: string[];
 }): void {
   console.info(JSON.stringify({ event: 'tts.synthesize', ...payload }));
 }
@@ -735,9 +815,10 @@ type ProviderStep = {
 
 /**
  * Provider-agnostic speech synthesis with L1 RAM + L2 Vercel Blob cache,
- * Smart Routing, ElevenLabs multi-key failover, and expressive Thai fallbacks:
- *   High-priority lines: ElevenLabs -> Gemini -> OpenAI -> Azure -> Edge (M/F) -> gTTS
- *   Routine lines (balanced): Gemini -> OpenAI -> Azure -> ElevenLabs -> Edge (M/F) -> gTTS
+ * server-side singleflight deduplication, Smart Routing, ElevenLabs multi-key failover,
+ * and expressive Thai fallbacks:
+ *   Female / Tape lines: ElevenLabs -> Gemini -> OpenAI -> Azure -> Edge (M/F) -> gTTS
+ *   Male narration (balanced): Gemini -> OpenAI -> Azure -> ElevenLabs -> Edge (M/F) -> gTTS
  */
 export async function synthesizeSpeech(
   req: TtsRequest
@@ -745,7 +826,15 @@ export async function synthesizeSpeech(
   const startedAt = Date.now();
   const routingMode = getTtsRoutingMode();
   const { gender, voiceName } = resolveCastMetadata(req);
-  const cacheKey = getTtsCacheKey(req, voiceName, gender);
+  const prioritizeElevenLabs = shouldPrioritizeElevenLabs(
+    req,
+    gender,
+    routingMode
+  );
+  const providerTier = prioritizeElevenLabs
+    ? 'elevenlabs_primary'
+    : 'tier2_primary';
+  const cacheKey = getTtsCacheKey(req, voiceName, gender, providerTier);
 
   const cached = await getCachedTtsAudio(cacheKey);
   if (cached) {
@@ -760,58 +849,72 @@ export async function synthesizeSpeech(
     return cached.result;
   }
 
-  const elevenStep: ProviderStep = {
-    name: 'elevenlabs',
-    run: () => synthesizeWithElevenLabs(req, gender),
-  };
-  const tier2Steps: ProviderStep[] = [
-    { name: 'gemini', run: () => synthesizeWithGemini(req, voiceName) },
-    { name: 'openai', run: () => synthesizeWithOpenAi(req, gender) },
-    { name: 'azure', run: () => synthesizeWithAzure(req, gender) },
-  ];
-  const freeSteps: ProviderStep[] = [
-    { name: 'edge', run: () => synthesizeWithEdgeTts(req, gender) },
-    { name: 'gtts', run: () => synthesizeWithGoogleTranslateTts(req) },
-  ];
-
-  const pipeline: ProviderStep[] = shouldPrioritizeElevenLabs(
-    req,
-    gender,
-    routingMode
-  )
-    ? [elevenStep, ...tier2Steps, ...freeSteps]
-    : [...tier2Steps, elevenStep, ...freeSteps];
-
-  let lastReason: string | undefined;
-
-  for (const step of pipeline) {
-    const attempt = await step.run();
-    if (attempt.result) {
-      storeCachedTtsAudio(cacheKey, attempt.result);
-      logTtsTelemetry({
-        storyId: req.storyId,
-        speaker: req.speaker,
-        provider: attempt.result.provider,
-        cacheLayer: 'miss',
-        routingMode,
-        latencyMs: Date.now() - startedAt,
-        fallbackReason: lastReason,
-      });
-      return attempt.result;
-    }
-    if (attempt.reason) {
-      lastReason = attempt.reason;
-    }
+  // Server-side singleflight: deduplicate concurrent identical requests (e.g. 4 Co-op players)
+  const existingInFlight = inFlightTts.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
-  logTtsTelemetry({
-    storyId: req.storyId,
-    speaker: req.speaker,
-    provider: 'browser',
-    cacheLayer: 'miss',
-    routingMode,
-    latencyMs: Date.now() - startedAt,
-    fallbackReason: lastReason,
+  const runPipeline = async (): Promise<TtsResult | null> => {
+    const elevenStep: ProviderStep = {
+      name: 'elevenlabs',
+      run: () => synthesizeWithElevenLabs(req, gender),
+    };
+    const tier2Steps: ProviderStep[] = [
+      { name: 'gemini', run: () => synthesizeWithGemini(req, voiceName) },
+      { name: 'openai', run: () => synthesizeWithOpenAi(req, gender) },
+      { name: 'azure', run: () => synthesizeWithAzure(req, gender) },
+    ];
+    const freeSteps: ProviderStep[] = [
+      { name: 'edge', run: () => synthesizeWithEdgeTts(req, gender) },
+      { name: 'gtts', run: () => synthesizeWithGoogleTranslateTts(req) },
+    ];
+
+    const pipeline: ProviderStep[] = prioritizeElevenLabs
+      ? [elevenStep, ...tier2Steps, ...freeSteps]
+      : [...tier2Steps, elevenStep, ...freeSteps];
+
+    const failedReasons: string[] = [];
+
+    for (const step of pipeline) {
+      const attempt = await step.run();
+      if (attempt.result) {
+        storeCachedTtsAudio(cacheKey, attempt.result);
+        logTtsTelemetry({
+          storyId: req.storyId,
+          speaker: req.speaker,
+          provider: attempt.result.provider,
+          cacheLayer: 'miss',
+          routingMode,
+          latencyMs: Date.now() - startedAt,
+          fallbackReason:
+            failedReasons.length > 0 ? failedReasons.join(',') : undefined,
+          fallbackReasons: failedReasons.length > 0 ? failedReasons : undefined,
+        });
+        return attempt.result;
+      }
+      if (attempt.reason) {
+        failedReasons.push(attempt.reason);
+      }
+    }
+
+    logTtsTelemetry({
+      storyId: req.storyId,
+      speaker: req.speaker,
+      provider: 'browser',
+      cacheLayer: 'miss',
+      routingMode,
+      latencyMs: Date.now() - startedAt,
+      fallbackReason:
+        failedReasons.length > 0 ? failedReasons.join(',') : undefined,
+      fallbackReasons: failedReasons.length > 0 ? failedReasons : undefined,
+    });
+    return null;
+  };
+
+  const promise = runPipeline().finally(() => {
+    inFlightTts.delete(cacheKey);
   });
-  return null;
+  inFlightTts.set(cacheKey, promise);
+  return promise;
 }

@@ -1,0 +1,497 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+  mockGenerateContent,
+  mockAfter,
+  mockBlobGet,
+  mockBlobPut,
+  mockEdgeToStream,
+} = vi.hoisted(() => ({
+  mockGenerateContent: vi.fn(),
+  mockAfter: vi.fn((cb: () => unknown) => {
+    void cb();
+  }),
+  mockBlobGet: vi.fn(),
+  mockBlobPut: vi.fn().mockResolvedValue({}),
+  mockEdgeToStream: vi.fn(),
+}));
+
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    models = {
+      generateContent: mockGenerateContent,
+    };
+  },
+}));
+
+vi.mock('next/server', () => ({
+  after: mockAfter,
+}));
+
+vi.mock('@vercel/blob', () => ({
+  BlobNotFoundError: class BlobNotFoundError extends Error {},
+  get: mockBlobGet,
+  put: mockBlobPut,
+}));
+
+vi.mock('msedge-tts', () => ({
+  OUTPUT_FORMAT: {
+    AUDIO_24KHZ_48KBITRATE_MONO_MP3: 'audio-24khz-48kbitrate-mono-mp3',
+  },
+  MsEdgeTTS: class MockMsEdgeTTS {
+    async setMetadata() {}
+    toStream(text: string, prosody: { rate: string; pitch: string }) {
+      return mockEdgeToStream(text, prosody);
+    }
+    close() {}
+  },
+}));
+
+import { resetElevenLabsKeysForTests } from '../elevenlabs-keys';
+import { getOrderedGeminiKeys, resetGeminiKeysForTests } from '../gemini-keys';
+import { resetTtsStateForTests, synthesizeSpeech } from '../tts';
+import {
+  getCachedTtsAudio,
+  resetTtsCacheForTests,
+  storeCachedTtsAudio,
+} from '../tts-cache';
+
+function makeAudioResponse(bytes = [1, 2, 3, 4], contentType = 'audio/mpeg') {
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: { 'content-type': contentType },
+  });
+}
+
+describe('tts.ts & tts-cache.ts (100% mocked)', () => {
+  const originalEnv = { ...process.env };
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    delete process.env.ELEVENLABS_API_KEY;
+    delete process.env.ELEVENLABS_API_KEYS;
+    delete process.env.ELEVENLABS_MODEL_ID;
+    delete process.env.ELEVENLABS_VOICE_NARRATOR;
+    delete process.env.ELEVENLABS_VOICE_MINT;
+    delete process.env.ELEVENLABS_VOICE_KNIGHT;
+    delete process.env.ELEVENLABS_VOICE_TAPE;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEYS;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.AZURE_SPEECH_KEY;
+    delete process.env.AZURE_SPEECH_REGION;
+    delete process.env.IVOICE_TTS_ROUTING;
+    delete process.env.BLOB_READ_WRITE_TOKEN;
+    process.env.IVOICE_TTS_BLOB_CACHE = 'false';
+
+    vi.clearAllMocks();
+    resetTtsStateForTests();
+    resetTtsCacheForTests();
+    resetGeminiKeysForTests();
+    resetElevenLabsKeysForTests();
+
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+    process.env = { ...originalEnv };
+  });
+
+  describe('ElevenLabs synthesis', () => {
+    it('sends language_code, apply_text_normalization, previous_text/next_text, and nuanced mood stability', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-test-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse());
+
+      const res = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'whisper',
+        deliveryNote: 'กระซิบเบาๆ',
+        text: 'อย่าเพิ่งกลับ...',
+        spokenText: '[whispers] อย่าเพิ่งกลับ...',
+        previousText: 'เมื่อกี้เสียงอะไร',
+        nextText: 'มีคนอยู่ข้างนอก',
+      });
+
+      expect(res?.provider).toBe('elevenlabs');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      // mint must use a distinct Free premade female voice (not Sarah/EXAVITQu4vr4xnSDxMaL)
+      expect(url).toContain('https://api.elevenlabs.io/v1/text-to-speech/');
+      expect(url).not.toContain('EXAVITQu4vr4xnSDxMaL');
+
+      const body = JSON.parse(String(init.body));
+      expect(body.language_code).toBe('th');
+      expect(body.apply_text_normalization).toBe('on');
+      expect(body.previous_text).toBe('เมื่อกี้เสียงอะไร');
+      expect(body.next_text).toBe('มีคนอยู่ข้างนอก');
+      expect(body.text).toContain('[whispers]');
+      expect(body.text).toContain('อย่าเพิ่งกลับ...');
+      expect(body.voice_settings.stability).toBe(0.32);
+    });
+
+    it('omits style and speed for eleven_v4 and eleven_v4_turbo models', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-test-key';
+      process.env.ELEVENLABS_MODEL_ID = 'eleven_v4_turbo';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse());
+
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'panic',
+        deliveryNote: 'ตื่นตระหนก',
+        text: 'ไฟดับแล้ว',
+      });
+
+      const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      const body = JSON.parse(String(init.body));
+      expect(body.model_id).toBe('eleven_v4_turbo');
+      expect(body.voice_settings.stability).toBe(0.28);
+      expect(body.voice_settings.style).toBeUndefined();
+      expect(body.voice_settings.speed).toBeUndefined();
+    });
+
+    it('cools down key immediately on HTTP 402 quota exhaustion without wasting an extra retry on the same key', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-quota-exhausted';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      // 1st call: ElevenLabs 402 quota_exceeded; fallback providers fail or gTTS succeeds
+      fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+        const u = String(input);
+        if (u.includes('api.elevenlabs.io')) {
+          return new Response(
+            JSON.stringify({ detail: { status: 'quota_exceeded' } }),
+            { status: 402 }
+          );
+        }
+        return makeAudioResponse([9, 9, 9], 'audio/mpeg');
+      });
+      mockEdgeToStream.mockImplementation(() => {
+        throw new Error('edge_unavailable');
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'tense',
+        deliveryNote: 'ตึงเครียด',
+        text: 'ทดสอบโควต้าหมด',
+      });
+
+      expect(res?.provider).toBe('gtts');
+      const elCalls = fetchSpy.mock.calls.filter((call: unknown[]) =>
+        String(call[0]).includes('api.elevenlabs.io')
+      );
+      // MUST NOT retry the same exhausted key!
+      expect(elCalls).toHaveLength(1);
+    });
+
+    it('does NOT immediately retry the same cooled-down key on HTTP 429 when only 1 key exists', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-single-429';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+        const u = String(input);
+        if (u.includes('api.elevenlabs.io')) {
+          return new Response('rate limited', { status: 429 });
+        }
+        return makeAudioResponse([5, 6], 'audio/mpeg');
+      });
+      mockEdgeToStream.mockImplementation(() => {
+        throw new Error('edge_unavailable');
+      });
+
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'tape',
+        mood: 'whisper',
+        deliveryNote: 'กระซิบ',
+        text: 'ทดสอบลิมิต',
+      });
+
+      const elCalls = fetchSpy.mock.calls.filter((call: unknown[]) =>
+        String(call[0]).includes('api.elevenlabs.io')
+      );
+      expect(elCalls).toHaveLength(1);
+    });
+  });
+
+  describe('voice-actor consistency in balanced routing', () => {
+    it('routes narrator consistently across calm and whisper moods without swapping providers', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-key';
+      process.env.GEMINI_API_KEY = 'gem-key';
+      process.env.IVOICE_TTS_ROUTING = 'balanced';
+
+      const pcm = Buffer.alloc(16, 1).toString('base64');
+      mockGenerateContent.mockResolvedValue({
+        candidates: [
+          {
+            content: {
+              parts: [{ inlineData: { data: pcm, mimeType: 'audio/pcm' } }],
+            },
+          },
+        ],
+      });
+      fetchSpy.mockResolvedValue(makeAudioResponse());
+
+      const rCalm = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'calm',
+        deliveryNote: 'นิ่ง',
+        text: 'บรรทัดแรก',
+      });
+      const rWhisper = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'whisper',
+        deliveryNote: 'กระซิบ',
+        text: 'บรรทัดสอง',
+      });
+
+      expect(rCalm?.provider).toBe('gemini');
+      expect(rWhisper?.provider).toBe('gemini');
+    });
+  });
+
+  describe('Gemini TTS improvements', () => {
+    it('preserves ... pauses in Gemini prompt and incorporates spokenText cues into deliveryNote', async () => {
+      process.env.GEMINI_API_KEY = 'gem-key';
+      const pcm = Buffer.alloc(16, 1).toString('base64');
+      mockGenerateContent.mockResolvedValueOnce({
+        candidates: [
+          {
+            content: {
+              parts: [{ inlineData: { data: pcm, mimeType: 'audio/pcm' } }],
+            },
+          },
+        ],
+      });
+
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'whisper',
+        deliveryNote: 'พูดช้าๆ',
+        text: 'อย่าเพิ่งกลับ... มีคนอยู่ในห้องนี้',
+        spokenText: '[whispers] [nervous] อย่าเพิ่งกลับ... มีคนอยู่ในห้องนี้',
+      });
+
+      expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+      const arg = mockGenerateContent.mock.calls[0][0];
+      expect(arg.contents).toContain('อย่าเพิ่งกลับ...');
+      expect(arg.contents).toMatch(/whispers|กระซิบ/);
+    });
+
+    it('uses a separate geminiTtsKeyCooldowns map without polluting the shared LLM key pool', async () => {
+      process.env.GEMINI_API_KEYS = 'gem-1,gem-2';
+      const err429 = Object.assign(new Error('429 RESOURCE_EXHAUSTED'), {
+        status: 429,
+      });
+      mockGenerateContent.mockRejectedValue(err429);
+      mockEdgeToStream.mockImplementation(() => {
+        throw new Error('edge_down');
+      });
+      fetchSpy.mockResolvedValue(makeAudioResponse([1, 2], 'audio/mpeg'));
+
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'calm',
+        deliveryNote: 'นิ่ง',
+        text: 'ทดสอบแยกคูลดาวน์',
+      });
+
+      // Shared LLM key pool must NOT be cooled down by Gemini TTS 429s
+      const orderedLlmKeys = getOrderedGeminiKeys();
+      expect(orderedLlmKeys).toHaveLength(2);
+      expect(orderedLlmKeys).toContain('gem-1');
+      expect(orderedLlmKeys).toContain('gem-2');
+    });
+  });
+
+  describe('Azure SSML, gTTS hardening, singleflight, and telemetry', () => {
+    it('sends pitch="+0Hz" (leading plus) in Azure SSML for calm female lines', async () => {
+      process.env.AZURE_SPEECH_KEY = 'az-key';
+      process.env.AZURE_SPEECH_REGION = 'southeastasia';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([7, 8], 'audio/mpeg'));
+
+      const res = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'calm',
+        deliveryNote: 'ปกติ',
+        text: 'สวัสดีค่ะ',
+      });
+
+      expect(res?.provider).toBe('azure');
+      const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(String(init.body)).toContain('pitch="+0Hz"');
+      expect(String(init.body)).not.toContain('pitch="0Hz"');
+    });
+
+    it('rejects gTTS HTML CAPTCHA responses and passes an AbortSignal', async () => {
+      mockEdgeToStream.mockImplementation(() => {
+        throw new Error('edge_down');
+      });
+      fetchSpy.mockResolvedValueOnce(
+        new Response('<html>CAPTCHA</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        })
+      );
+
+      const res = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'calm',
+        deliveryNote: 'นิ่ง',
+        text: 'ทดสอบแคปช่า',
+      });
+
+      expect(res).toBeNull();
+      const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(init.signal).toBeDefined();
+    });
+
+    it('deduplicates 4 concurrent identical requests with singleflight (only 1 provider call)', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-sf-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+
+      let resolveFetch!: (res: Response) => void;
+      fetchSpy.mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          })
+      );
+
+      const req = {
+        storyId: 'clubroom-404',
+        speaker: 'mint' as const,
+        mood: 'tense' as const,
+        deliveryNote: 'รีบ',
+        text: 'เสียงอะไรน่ะ',
+      };
+
+      const promises = [
+        synthesizeSpeech(req),
+        synthesizeSpeech(req),
+        synthesizeSpeech(req),
+        synthesizeSpeech(req),
+      ];
+
+      // Allow microtasks to kick off the single fetch
+      await new Promise((r) => setTimeout(r, 10));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      resolveFetch(makeAudioResponse([42, 43, 44], 'audio/mpeg'));
+      const results = await Promise.all(promises);
+      expect(results).toHaveLength(4);
+      for (const r of results) {
+        expect(r?.provider).toBe('elevenlabs');
+        expect(r?.audioBase64).toBe(Buffer.from([42, 43, 44]).toString('base64'));
+      }
+    });
+
+    it('records all failed provider reasons in telemetry instead of overwriting with missing_openai_key', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-fail';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+      fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+        if (String(input).includes('api.elevenlabs.io')) {
+          return new Response('quota', { status: 402 });
+        }
+        return makeAudioResponse([1, 2, 3], 'audio/mpeg');
+      });
+      mockEdgeToStream.mockImplementation(() => {
+        throw new Error('edge_down');
+      });
+
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'tense',
+        deliveryNote: 'ตึงเครียด',
+        text: 'ทดสอบบันทึกเหตุผล',
+      });
+
+      const logged = infoSpy.mock.calls
+        .map((c) => String(c[0]))
+        .find((s) => s.includes('tts.synthesize'));
+      expect(logged).toBeDefined();
+      const payload = JSON.parse(logged!);
+      expect(payload.fallbackReason).toContain('elevenlabs_http_402');
+      expect(payload.fallbackReason).toContain('edge_exception');
+      infoSpy.mockRestore();
+    });
+  });
+
+  describe('tts-cache.ts', () => {
+    it('never permanently caches gtts in Blob and uses after() for Blob persistence', () => {
+      process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_token';
+      delete process.env.IVOICE_TTS_BLOB_CACHE;
+
+      storeCachedTtsAudio('key-gtts', {
+        audioBase64: 'AAAA',
+        mimeType: 'audio/mpeg',
+        provider: 'gtts',
+      });
+      expect(mockBlobPut).not.toHaveBeenCalled();
+
+      storeCachedTtsAudio('key-el', {
+        audioBase64: 'BBBB',
+        mimeType: 'audio/mpeg',
+        provider: 'elevenlabs',
+      });
+      expect(mockAfter).toHaveBeenCalled();
+      expect(mockBlobPut).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not overwrite a cached higher-tier RAM entry with gtts', async () => {
+      storeCachedTtsAudio('key-tier', {
+        audioBase64: 'HIGH_QUALITY',
+        mimeType: 'audio/mpeg',
+        provider: 'elevenlabs',
+      });
+      storeCachedTtsAudio('key-tier', {
+        audioBase64: 'LOW_QUALITY',
+        mimeType: 'audio/mpeg',
+        provider: 'gtts',
+      });
+
+      const cached = await getCachedTtsAudio('key-tier');
+      expect(cached?.result.provider).toBe('elevenlabs');
+      expect(cached?.result.audioBase64).toBe('HIGH_QUALITY');
+    });
+
+    it('separates cache entries by deliveryNote and storyId', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-cache-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      fetchSpy
+        .mockResolvedValueOnce(makeAudioResponse([1], 'audio/mpeg'))
+        .mockResolvedValueOnce(makeAudioResponse([2], 'audio/mpeg'));
+
+      const r1 = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'tense',
+        deliveryNote: 'พูดช้าๆ',
+        text: 'ข้อความเดียวกัน',
+      });
+      const r2 = await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'tense',
+        deliveryNote: 'ตะโกนตกใจ',
+        text: 'ข้อความเดียวกัน',
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(r1?.audioBase64).not.toBe(r2?.audioBase64);
+    });
+  });
+});

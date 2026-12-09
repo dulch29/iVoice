@@ -2,14 +2,17 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
-if (existsSync('.env.local')) {
-  for (const line of readFileSync('.env.local', 'utf8').split(/\r?\n/)) {
-    const idx = line.indexOf('=');
-    if (idx > 0 && !line.trim().startsWith('#')) {
-      const key = line.slice(0, idx).trim();
-      const val = line.slice(idx + 1).trim();
-      if (!process.env[key]) process.env[key] = val;
+for (const envPath of ['.env.local', 'd:/Projects/iVoice/.env.local']) {
+  if (existsSync(envPath)) {
+    for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const idx = line.indexOf('=');
+      if (idx > 0 && !line.trim().startsWith('#')) {
+        const key = line.slice(0, idx).trim();
+        const val = line.slice(idx + 1).trim();
+        if (!process.env[key]) process.env[key] = val;
+      }
     }
   }
 }
@@ -35,15 +38,49 @@ function pcm16ToWavBuffer(pcmBase64, sampleRate = 24000, channels = 1) {
   return Buffer.concat([header, pcm]);
 }
 
-const VOICE_MAP = {
+function wavDurationSeconds(wavBuf) {
+  if (wavBuf.length < 44 || wavBuf.toString('ascii', 0, 4) !== 'RIFF') {
+    return null;
+  }
+  const byteRate = wavBuf.readUInt32LE(28);
+  const dataLen = wavBuf.readUInt32LE(40);
+  if (!byteRate) return null;
+  return dataLen / byteRate;
+}
+
+function normalizeThaiScriptText(raw) {
+  const ELLIPSIS = '\uE000';
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\b91\.5\b/g, 'เก้าสิบเอ็ดจุดห้า')
+    .replace(/\b904\b/g, 'เก้าศูนย์สี่')
+    .replace(/\b404\b/g, 'สี่ศูนย์สี่')
+    .replace(/\.{2,}|…+/g, ELLIPSIS)
+    .replace(/([\u0E00-\u0E7F])\./g, '$1 ')
+    .replace(new RegExp(ELLIPSIS, 'g'), '...')
+    .replace(/[“”"'—–]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const GEMINI_VOICE_MAP = {
   narrator: 'Charon',
   mint: 'Aoede',
   knight: 'Fenrir',
   tape: 'Kore',
 };
 
+// Verified ElevenLabs Free premade voices (category === 'premade')
+const ELEVENLABS_VOICE_MAP = {
+  narrator: 'JBFqnCBsd6RMkjVDRZzb', // George
+  mint: 'cgSgspJ2msm6clMCkdW9', // Jessica
+  knight: 'onwK4e9ZLuTAKqWW03F9', // Daniel
+  tape: 'EXAVITQu4vr4xnSDxMaL', // Sarah
+};
+
 const LINES = [
   {
+    id: 'clubroom-404/open-0',
     storyId: 'clubroom-404',
     file: 'open-0.wav',
     speaker: 'narrator',
@@ -52,6 +89,7 @@ const LINES = [
     text: 'ห้าทุ่มสี่สิบห้า... คุณกับเพื่อนอีกสองคน — มิ้นต์ กับ ไนท์ — แอบขึ้นมาเคลียร์ของเก่าที่ห้องชมรมถ่ายภาพชั้นสี่ก่อนตึกปิด เพราะพรุ่งนี้เขาจะรื้อห้องนี้ทิ้งแล้ว',
   },
   {
+    id: 'clubroom-404/open-1',
     storyId: 'clubroom-404',
     file: 'open-1.wav',
     speaker: 'mint',
@@ -60,54 +98,61 @@ const LINES = [
     text: 'นี่ เธอช่วยเก็บกล่องตรงโต๊ะนั้นทีนะ จะได้รีบกลับก่อนฝนหนัก... เอ๊ะ เดี๋ยว เมื่อกี้ได้ยินเสียงกลอนประตูดังกริ๊กป่ะ เหมือนมันล็อกเองเลยอ่ะ ลองไปดูหน่อยดิ',
   },
   {
+    id: 'clubroom-404/open-2',
     storyId: 'clubroom-404',
-    file: 'open-2.wav',
+    file: 'open-2.mp3',
     speaker: 'tape',
     mood: 'whisper',
-    deliveryNote: 'กระซิบแผ่วๆ เย็นยะเยือก สั้นๆ',
+    deliveryNote: 'กระซิบแผ่วๆ เย็นยะเยือก สั้นๆ จังหวะธรรมชาติ',
     text: 'อย่าเพิ่งกลับ... มีคนในห้องนี้ยังไม่ได้กลับบ้าน...',
   },
   {
+    id: 'clubroom-404/open-3',
     storyId: 'clubroom-404',
-    file: 'open-3.wav',
+    file: 'open-3.mp3',
     speaker: 'knight',
     mood: 'tense',
     deliveryNote: 'น้ำเสียงนิ่งเกินไป กดต่ำ หันมาบอกผู้เล่นตรงๆ',
     text: 'เฮ้ย อย่าเพิ่งไปแตะเครื่องอัดเสียงนะ... แกได้ยินใช่ไหม เมื่อกี้มันเสียงพี่พราว',
   },
   {
+    id: 'highway-2am/open-0',
     storyId: 'highway-2am',
-    file: 'open-0.wav',
+    file: 'open-0.mp3',
     speaker: 'narrator',
     mood: 'calm',
     deliveryNote: 'พูดช้า นิ่ง เล่าจากมุมมองคนขับรถตอนดึก',
     text: 'ตีสองตรง... คุณกำลังขับรถกลับบ้านบนทางด่วนหลังเลิกงานศพเพื่อนร่วมชั้น โดยมี "ฟ้า" เพื่อนสนิทที่นั่งเงียบมาตลอดทางอยู่เบาะข้างๆ ฝนเพิ่งซา เหลือแค่เสียงยางบดถนน',
   },
   {
+    id: 'highway-2am/open-1',
     storyId: 'highway-2am',
-    file: 'open-1.wav',
+    file: 'open-1.mp3',
     speaker: 'mint',
     mood: 'tense',
-    deliveryNote: 'เริ่มพูดปกติแล้วชะงัก หันมาถามคนขับตรงๆ เสียงเริ่มสั่น',
+    deliveryNote: 'เริ่มพูดปกติแล้วชะงัก หันมาถามคนขับตรงๆ เสียงเริ่มสั่น จังหวะธรรมชาติ',
     text: 'ขับอีกประมาณสิบห้านาทีก็ลงทางด่วนแล้วเนอะ... เอ๊ะ เมื่อกี้เธอเผลอไปโดนปุ่มวิทยุหรือเปล่า ทำไมมันจูนไปคลื่น 91.5 เองวะ คลื่นนี้มันปิดไปสามปีแล้วนะ',
   },
   {
+    id: 'highway-2am/open-2',
     storyId: 'highway-2am',
-    file: 'open-2.wav',
+    file: 'open-2.mp3',
     speaker: 'tape',
     mood: 'whisper',
-    deliveryNote: 'นุ่มเหมือนพิธีกรวิทยุดึก แต่เย็นยะเยือก',
+    deliveryNote: 'นุ่มเหมือนพิธีกรวิทยุดึก แต่เย็นยะเยือก อ่านชัดเจนเป็นธรรมชาติ',
     text: 'สวัสดีค่ะคนที่ยังขับรถอยู่ตอนตีสอง... นี่คือคลื่นดึกบนทางด่วน คืนนี้พี่ขอรับสายผู้ฟังคนสุดท้ายนะคะ',
   },
   {
+    id: 'apartment-904/open-0',
     storyId: 'apartment-904',
     file: 'open-0.wav',
     speaker: 'narrator',
     mood: 'calm',
-    deliveryNote: 'พูดช้า นิ่ง เล่าจากมุมมองบุคคลที่หนึ่งตอนเพิ่งสะดุ้งตื่น',
+    deliveryNote: 'พูดจังหวะธรรมชาติ นิ่ง ชัดเจน ไม่ลากเสียง เล่าจากมุมมองบุคคลที่หนึ่งตอนเพิ่งสะดุ้งตื่น',
     text: 'ตีหนึ่งสิบห้า... คุณสะดุ้งตื่นบนโซฟาในคอนโดห้องเก้าร้อยสี่ หลังกินยาแก้แพ้หลับไปตอนห้าทุ่ม ข้างนอกฝนเทลงมาหนัก แต่ในครัวกลับมีเสียงคนชงชา ทั้งที่คุณจำได้ว่าล็อกห้องอยู่คนเดียว',
   },
   {
+    id: 'apartment-904/open-1',
     storyId: 'apartment-904',
     file: 'open-1.wav',
     speaker: 'mint',
@@ -116,6 +161,7 @@ const LINES = [
     text: 'อ้าว ตื่นแล้วเหรอแก... ฉันเอง เมย์ไง ก็ฉันขอมาค้างด้วยตั้งแต่สามทุ่มก่อนฝนจะตก แกกินยาแล้วลืมอีกแล้วป่ะเนี่ย อ่ะ ดื่มชาอุ่นๆ ก่อนดิ จะได้หายมึน',
   },
   {
+    id: 'apartment-904/open-2',
     storyId: 'apartment-904',
     file: 'open-2.wav',
     speaker: 'knight',
@@ -124,6 +170,7 @@ const LINES = [
     text: 'ขอโทษนะครับห้องเก้าร้อยสี่ ผมเอกยามกะดึกข้างล่าง เมื่อยี่สิบนาทีก่อนมีผู้หญิงใส่เสื้อกันฝนสีเทาใช้คีย์การ์ดสำรองห้องคุณแตะขึ้นลิฟต์ไปชั้นเก้า... ตอนนี้ในห้องมีคนอยู่กับคุณหรือเปล่าครับ',
   },
   {
+    id: 'apartment-904/open-3',
     storyId: 'apartment-904',
     file: 'open-3.wav',
     speaker: 'mint',
@@ -133,67 +180,270 @@ const LINES = [
   },
 ];
 
-const apiKey = process.env.GEMINI_API_KEY?.trim();
-if (!apiKey) {
-  console.error('Missing GEMINI_API_KEY in .env.local');
-  process.exit(1);
+function getEnvKeys(poolVar, singleVar) {
+  const pool = process.env[poolVar]?.trim() ?? '';
+  const single = process.env[singleVar]?.trim() ?? '';
+  return Array.from(
+    new Set([...pool.split(/[\s,]+/), single].map((k) => k.trim()).filter(Boolean))
+  );
 }
 
-const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-
-const storyFilter = process.argv[2]?.trim();
-
-for (const line of LINES) {
-  if (storyFilter && line.storyId !== storyFilter) continue;
-  const dir = path.join('public', 'audio', 'voices', line.storyId);
-  await mkdir(dir, { recursive: true });
-  const outPath = path.join(dir, line.file);
-  const mp3Sibling = outPath.replace(/\.wav$/, '.mp3');
-  if (existsSync(outPath) || existsSync(mp3Sibling)) {
-    console.log(`SKIP (exists) ${outPath}`);
-    continue;
+async function checkElevenLabsQuota() {
+  const keys = getEnvKeys('ELEVENLABS_API_KEYS', 'ELEVENLABS_API_KEY');
+  if (keys.length === 0) {
+    return { availableKey: null, remaining: 0, details: 'no_keys' };
   }
-
-  const prompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
-[อารมณ์: ${line.mood} | วิธีพากย์: ${line.deliveryNote}]
-"${line.text}"`;
-
-  let wavBuf = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let i = 0; i < keys.length; i++) {
     try {
-      const res = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: VOICE_MAP[line.speaker] },
+      const res = await fetch('https://api.elevenlabs.io/v1/user/subscription', {
+        headers: { 'xi-api-key': keys[i] },
+      });
+      if (!res.ok) continue;
+      const sub = await res.json();
+      const remaining = (sub.character_limit ?? 0) - (sub.character_count ?? 0);
+      console.log(
+        `[ElevenLabs Quota] key#${i + 1} tier=${sub.tier} used=${sub.character_count}/${sub.character_limit} remaining=${remaining}`
+      );
+      if (remaining >= 3000) {
+        return { availableKey: keys[i], remaining, details: 'ok' };
+      }
+    } catch {
+      // ignore and check next key
+    }
+  }
+  return { availableKey: null, remaining: 0, details: 'below_3000_threshold' };
+}
+
+async function synthesizeElevenLabs(apiKey, line, normalizedText) {
+  const voiceId = ELEVENLABS_VOICE_MAP[line.speaker];
+  const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3';
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: normalizedText,
+        model_id: modelId,
+        language_code: 'th',
+        apply_text_normalization: 'on',
+        voice_settings: {
+          stability: line.mood === 'whisper' ? 0.32 : 0.45,
+          similarity_boost: 0.78,
+        },
+      }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`ElevenLabs HTTP ${res.status}`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+async function synthesizeGemini(geminiKeys, line, normalizedText) {
+  const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
+  const prompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูดด้วยความเร็วธรรมชาติ เว้นจังหวะตามเครื่องหมาย ... สั้นๆ พอดี ไม่ลากเสียง):
+[อารมณ์: ${line.mood} | วิธีพากย์: ${line.deliveryNote}]
+"${normalizedText}"`;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    for (const apiKey of geminiKeys) {
+      try {
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { apiVersion: 'v1beta' },
+        });
+        const res = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            abortSignal: AbortSignal.timeout(30_000),
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: GEMINI_VOICE_MAP[line.speaker],
+                },
+              },
             },
           },
-        },
-      });
-      const parts = res.candidates?.[0]?.content?.parts ?? [];
-      const inline = parts.find((p) => p.inlineData?.data)?.inlineData;
-      if (inline?.data) {
-        wavBuf = inline.mimeType?.includes('wav')
-          ? Buffer.from(inline.data, 'base64')
-          : pcm16ToWavBuffer(inline.data, 24000, 1);
-        break;
+        });
+        const parts = res.candidates?.[0]?.content?.parts ?? [];
+        const inline = parts.find((p) => p.inlineData?.data)?.inlineData;
+        if (inline?.data) {
+          const wavBuf = inline.mimeType?.includes('wav')
+            ? Buffer.from(inline.data, 'base64')
+            : pcm16ToWavBuffer(inline.data, 24000, 1);
+          const dur = wavDurationSeconds(wavBuf);
+          if (dur !== null && dur > 20) {
+            console.warn(
+              `[Gemini TTS] Rejected sluggish audio for ${line.id} (${dur.toFixed(2)}s > 20s), retrying...`
+            );
+            continue;
+          }
+          return wavBuf;
+        }
+      } catch (err) {
+        console.warn(
+          `[Gemini TTS] Retry ${attempt + 1} for ${line.id}:`,
+          err?.message ?? err
+        );
       }
-    } catch (err) {
-      console.warn(`Retry ${attempt + 1} for ${outPath}:`, err.message);
-      await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+    }
+    await new Promise((r) => setTimeout(r, 2500 * (attempt + 1)));
+  }
+  throw new Error(`Failed to generate ${line.id} via Gemini TTS`);
+}
+
+async function synthesizeEdgeNeural(line, normalizedText) {
+  const isFemale = line.speaker === 'mint' || line.speaker === 'tape';
+  const voice = isFemale ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
+  const prosody = isFemale
+    ? line.mood === 'whisper'
+      ? { rate: '-14%', pitch: '-4Hz' }
+      : { rate: '-3%', pitch: '+0Hz' }
+    : { rate: '-8%', pitch: '-4Hz' };
+  const edgeText = normalizedText.replace(/\.{2,}/g, ', ');
+
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  const { audioStream } = tts.toStream(edgeText, prosody);
+  const chunks = [];
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        audioStream.destroy();
+        reject(new Error('edge_tts_timeout'));
+      }, 15_000);
+      audioStream.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+      audioStream.on('end', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      audioStream.on('error', (err) => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+    });
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // ignore
+    }
+  }
+  const buf = Buffer.concat(chunks);
+  if (buf.length === 0) throw new Error('edge_empty_audio');
+  return buf;
+}
+
+function parseArgs(argv) {
+  let force = false;
+  let checkQuotaOnly = false;
+  let provider = 'auto';
+  const onlyFilters = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--force') {
+      force = true;
+    } else if (arg === '--check-quota') {
+      checkQuotaOnly = true;
+    } else if (arg === '--only' && argv[i + 1]) {
+      onlyFilters.push(
+        ...argv[++i]
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+    } else if (arg === '--provider' && argv[i + 1]) {
+      provider = argv[++i].trim().toLowerCase();
+    } else if (!arg.startsWith('--')) {
+      onlyFilters.push(arg.trim());
     }
   }
 
-  if (!wavBuf) {
-    throw new Error(`Failed to generate ${outPath}`);
+  return { force, checkQuotaOnly, provider, onlyFilters };
+}
+
+function matchesFilter(line, filters) {
+  if (filters.length === 0) return true;
+  return filters.some(
+    (f) =>
+      f === line.storyId ||
+      f === line.id ||
+      f === `${line.storyId}/${line.file}`
+  );
+}
+
+async function main() {
+  const { force, checkQuotaOnly, provider, onlyFilters } = parseArgs(
+    process.argv.slice(2)
+  );
+
+  const quota = await checkElevenLabsQuota();
+  if (checkQuotaOnly) {
+    console.log('Quota check complete:', JSON.stringify({ remaining: quota.remaining, details: quota.details }));
+    return;
   }
 
-  await writeFile(outPath, wavBuf);
-  console.log(`OK [gemini:${VOICE_MAP[line.speaker]}] ${outPath} (${wavBuf.length} bytes)`);
-  // Gentle pacing to respect Gemini TTS free-tier RPM
-  await new Promise((r) => setTimeout(r, 2500));
+  const geminiKeys = getEnvKeys('GEMINI_API_KEYS', 'GEMINI_API_KEY');
+  const useElevenLabs =
+    (provider === 'elevenlabs' || provider === 'auto') &&
+    Boolean(quota.availableKey);
+
+  if (!useElevenLabs && geminiKeys.length === 0) {
+    console.error('No usable ElevenLabs quota (>=3000 chars) and no GEMINI_API_KEY configured.');
+    process.exit(1);
+  }
+
+  console.log(
+    `[Opening Voices] provider=${useElevenLabs ? 'elevenlabs' : 'gemini'} force=${force} filters=${onlyFilters.join(',') || 'all'}`
+  );
+
+  for (const line of LINES) {
+    if (!matchesFilter(line, onlyFilters)) continue;
+    const dir = path.join('public', 'audio', 'voices', line.storyId);
+    await mkdir(dir, { recursive: true });
+    const outPath = path.join(dir, line.file);
+
+    if (!force && existsSync(outPath)) {
+      console.log(`SKIP (exists) ${outPath}`);
+      continue;
+    }
+
+    const normalizedText = normalizeThaiScriptText(line.text);
+    let buf;
+    let usedProvider = useElevenLabs ? 'elevenlabs' : `gemini:${GEMINI_VOICE_MAP[line.speaker]}`;
+    if (provider === 'edge') {
+      buf = await synthesizeEdgeNeural(line, normalizedText);
+      usedProvider = 'edge';
+    } else if (useElevenLabs) {
+      buf = await synthesizeElevenLabs(quota.availableKey, line, normalizedText);
+    } else {
+      try {
+        buf = await synthesizeGemini(geminiKeys, line, normalizedText);
+      } catch (err) {
+        console.warn(`[Opening Voices] Gemini unavailable (${err.message}); falling back to Edge Neural TTS for ${line.id}`);
+        buf = await synthesizeEdgeNeural(line, normalizedText);
+        usedProvider = 'edge';
+      }
+    }
+
+    await writeFile(outPath, buf);
+    const dur = wavDurationSeconds(buf);
+    const estMp3Dur = dur === null ? buf.length / 6000 : dur; // 48kbps = 6000 bytes/sec
+    console.log(
+      `OK [${usedProvider}] ${outPath} (${buf.length} bytes, ~${estMp3Dur.toFixed(2)}s)`
+    );
+    await new Promise((r) => setTimeout(r, 2000));
+  }
 }
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

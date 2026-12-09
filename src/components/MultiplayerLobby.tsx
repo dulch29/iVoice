@@ -438,7 +438,7 @@ export function MultiplayerLobby({
 
         {room ? (
           /* Waiting Room View */
-          <div className="flex flex-col gap-6">
+          <div key="lobby-waiting" className="ivoice-panel-enter flex flex-col gap-6">
             <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
@@ -591,7 +591,7 @@ export function MultiplayerLobby({
           </div>
         ) : (
           /* Create or Join Form */
-          <div className="flex flex-col gap-6">
+          <div key="lobby-entry" className="ivoice-panel-enter flex flex-col gap-6">
             <div>
               <h1 className="text-2xl font-semibold tracking-tight text-foreground">
                 เล่นกับเพื่อนพร้อมกัน
@@ -645,8 +645,9 @@ export function MultiplayerLobby({
 
             {tab === 'create' ? (
               <form
+                key="create"
                 onSubmit={(e) => void handleCreateRoom(e)}
-                className="flex flex-col gap-4"
+                className="ivoice-panel-enter flex flex-col gap-4"
               >
                 <div className="flex flex-col gap-2">
                   <label
@@ -690,8 +691,9 @@ export function MultiplayerLobby({
               </form>
             ) : (
               <form
+                key="join"
                 onSubmit={(e) => void handleJoinRoom(e)}
-                className="flex flex-col gap-4"
+                className="ivoice-panel-enter flex flex-col gap-4"
               >
                 <div className="flex flex-col gap-2">
                   <label

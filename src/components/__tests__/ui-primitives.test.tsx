@@ -147,6 +147,9 @@ describe('StartScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: /กลับ/ }));
     fireEvent.click(screen.getByRole('button', { name: /Mode/i }));
 
+    // Redundant episode dropdown should not be rendered inside Mode panel
+    expect(screen.queryByLabelText('เปลี่ยนตอนที่จะเล่น')).not.toBeInTheDocument();
+
     // Driving Mode must be disabled when !micSupported
     const drivingBtn = screen.getByRole('button', { name: /Driving Mode/i });
     expect(drivingBtn).toBeDisabled();

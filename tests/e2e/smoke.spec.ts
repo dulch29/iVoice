@@ -103,13 +103,17 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
       focusInfo?.boxShadow !== 'none' || focusInfo?.outlineStyle !== 'none'
     ).toBe(true);
 
-    // Open Mode panel and verify active episode switcher is shown
+    // Open Mode panel and verify clean mode options (no redundant episode dropdown)
     await page.getByRole('button', { name: /Mode/i }).click();
     const modeRegion = page.getByRole('region', { name: /Mode/i });
     await expect(modeRegion).toBeVisible();
-    const switcher = modeRegion.locator('#mode-episode-switcher');
-    await expect(switcher).toBeVisible();
-    await expect(switcher).toHaveValue(CLUBROOM_404_BLUEPRINT.id);
+    await expect(modeRegion.locator('#mode-episode-switcher')).toHaveCount(0);
+    await expect(
+      modeRegion.getByRole('button', { name: /Solo/i })
+    ).toBeVisible();
+    await expect(
+      modeRegion.getByRole('button', { name: /Co-op/i })
+    ).toBeVisible();
     await modeRegion.getByRole('button', { name: 'กลับ' }).click();
     await expect(modeRegion).toBeHidden();
 

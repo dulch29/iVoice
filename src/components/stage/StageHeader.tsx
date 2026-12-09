@@ -246,7 +246,7 @@ export function StageHeader({
                 <div
                   role="dialog"
                   aria-label="ปรับระดับเสียงหลัก"
-                  className="absolute right-0 top-12 z-40 w-48 rounded-md border border-border bg-card p-3 shadow-md"
+                  className="ivoice-popover-enter absolute right-0 top-12 z-40 w-48 rounded-md border border-border bg-card p-3 shadow-md"
                 >
                   <div className="mb-2 flex items-center justify-between text-xs">
                     <span className="text-zinc-200">ระดับเสียง</span>

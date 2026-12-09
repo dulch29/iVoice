@@ -11,7 +11,6 @@ import {
 import {
   ArrowLeft,
   Car,
-  ChevronDown,
   Headphones,
   Mic,
   MicOff,
@@ -621,7 +620,10 @@ export function StartScreen({
         {/* Right Column: Main Menu OR Active Sub-Panel */}
         <div className="md:col-span-5">
           {activePanel === null ? (
-            <div className="flex flex-col gap-6 md:pl-8">
+            <div
+              key="menu-home"
+              className="ivoice-panel-enter flex flex-col gap-6 md:pl-8"
+            >
               {/* Direct Play / Continue Clarity Card */}
               <div className="flex flex-col gap-3 rounded-md border border-border bg-card/90 p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -715,9 +717,10 @@ export function StartScreen({
             </div>
           ) : (
             <div
+              key={activePanel}
               role="region"
               aria-label={PANEL_TITLES[activePanel]}
-              className="flex flex-col gap-4 rounded-md border border-border bg-card/95 p-4 sm:p-6"
+              className="ivoice-panel-enter flex flex-col gap-4 rounded-md border border-border bg-card/95 p-4 sm:p-6"
             >
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <h2 className="text-lg font-semibold tracking-tight text-foreground">
@@ -833,7 +836,7 @@ export function StartScreen({
                       <form
                         ref={generatorFormRef}
                         onSubmit={(e) => void handleGenerateEpisode(e)}
-                        className="flex flex-col gap-2 rounded border border-border bg-zinc-950 p-3"
+                        className="ivoice-popover-enter flex flex-col gap-2 rounded border border-border bg-zinc-950 p-3"
                       >
                         <div className="flex items-center gap-2">
                           <Input
@@ -894,35 +897,6 @@ export function StartScreen({
               {/* MODE PANEL */}
               {activePanel === 'mode' && (
                 <div className="flex flex-col gap-3">
-                  {/* Active episode & quick switcher */}
-                  <div className="flex flex-col gap-2 rounded-md border border-border bg-zinc-950/90 p-3">
-                    <label
-                      htmlFor="mode-episode-switcher"
-                      className="text-xs text-muted-foreground"
-                    >
-                      ตอนที่จะเล่น
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="mode-episode-switcher"
-                        value={blueprint.id}
-                        onChange={(e) => handleStorySelect(e.target.value)}
-                        aria-label="เปลี่ยนตอนที่จะเล่น"
-                        className={`min-h-[44px] w-full appearance-none rounded-md border border-border bg-card py-2 pl-3 pr-9 text-sm text-foreground ${FOCUS_RING}`}
-                      >
-                        {allSummaries.map((story) => (
-                          <option key={story.id} value={story.id}>
-                            {story.title}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </div>
-
                   <button
                     type="button"
                     onMouseEnter={() => onUiClick?.('hover')}

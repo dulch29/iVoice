@@ -870,44 +870,50 @@ export function GameStage() {
   if (!started) {
     if (mpMode === 'stage' && mpSession) {
       return (
-        <MultiplayerStage
-          initialRoom={mpSession.room}
-          playerId={mpSession.playerId}
-          ensureEngine={ensureEngine}
-          engineRef={engineRef}
-          onExit={handleExitMultiplayer}
-        />
+        <div key="view-coop" className="ivoice-page-enter">
+          <MultiplayerStage
+            initialRoom={mpSession.room}
+            playerId={mpSession.playerId}
+            ensureEngine={ensureEngine}
+            engineRef={engineRef}
+            onExit={handleExitMultiplayer}
+          />
+        </div>
       );
     }
 
     if (mpMode === 'lobby') {
       return (
-        <MultiplayerLobby
-          initialStoryId={mpSelectedStoryId ?? gameState.storyId}
-          initialJoinCode={mpInitialCode}
-          onBack={handleExitMultiplayer}
-          onUnlockAudio={handleUnlockMultiplayerAudio}
-          onEnterStage={handleEnterMultiplayerStage}
-        />
+        <div key="view-lobby" className="ivoice-page-enter">
+          <MultiplayerLobby
+            initialStoryId={mpSelectedStoryId ?? gameState.storyId}
+            initialJoinCode={mpInitialCode}
+            onBack={handleExitMultiplayer}
+            onUnlockAudio={handleUnlockMultiplayerAudio}
+            onEnterStage={handleEnterMultiplayerStage}
+          />
+        </div>
       );
     }
 
     return (
-      <StartScreen
-        initialStoryId={mpSelectedStoryId ?? gameState.storyId}
-        onNewGame={handleStartGame}
-        onResume={handleResumeGame}
-        onMultiplayer={handleOpenMultiplayer}
-        onVolumeChange={(v) => engineRef.current?.setMasterVolume(v)}
-        onUiClick={(type) => engineRef.current?.playUiClick(type)}
-        onMenuAmbienceToggle={(enabled) => {
-          if (enabled) {
-            void ensureEngine().then((eng) => eng.startMenuAmbience(true));
-          } else {
-            engineRef.current?.stopMenuAmbience();
-          }
-        }}
-      />
+      <div key="view-start" className="ivoice-page-enter">
+        <StartScreen
+          initialStoryId={mpSelectedStoryId ?? gameState.storyId}
+          onNewGame={handleStartGame}
+          onResume={handleResumeGame}
+          onMultiplayer={handleOpenMultiplayer}
+          onVolumeChange={(v) => engineRef.current?.setMasterVolume(v)}
+          onUiClick={(type) => engineRef.current?.playUiClick(type)}
+          onMenuAmbienceToggle={(enabled) => {
+            if (enabled) {
+              void ensureEngine().then((eng) => eng.startMenuAmbience(true));
+            } else {
+              engineRef.current?.stopMenuAmbience();
+            }
+          }}
+        />
+      </div>
     );
   }
 
@@ -929,11 +935,12 @@ export function GameStage() {
             : 'ตาคุณโต้ตอบ';
 
   return (
-    <main
-      className={`mx-auto flex min-h-dvh max-w-2xl flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 ${
-        impactFlash ? 'ivoice-shake' : ''
-      }`}
-    >
+    <div key="view-solo" className="ivoice-page-enter">
+      <main
+        className={`mx-auto flex min-h-dvh max-w-2xl flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 ${
+          impactFlash ? 'ivoice-shake' : ''
+        }`}
+      >
       {/* Living Scene Backdrop */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
         {backdropUrl && (
@@ -1224,6 +1231,7 @@ export function GameStage() {
           </div>
         )}
       </footer>
-    </main>
+      </main>
+    </div>
   );
 }

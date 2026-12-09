@@ -95,11 +95,11 @@ export function StageNotesDrawer({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 bg-black/75"
+        className="ivoice-backdrop-enter fixed inset-0 bg-black/75"
       />
 
       {/* Right Slide-Over Drawer on Desktop, Full-Height Sheet on Mobile */}
-      <div className="fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card text-xs shadow-md sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0">
+      <div className="ivoice-drawer-enter fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card text-xs shadow-md sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-col gap-0.5">
             <h2 className="truncate text-sm font-medium tracking-tight text-zinc-100">

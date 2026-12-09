@@ -138,7 +138,12 @@ body {
   .ivoice-shake,
   .ivoice-glitch-flash,
   .ivoice-signal-sweep,
-  .ivoice-fade-in {
+  .ivoice-fade-in,
+  .ivoice-page-enter,
+  .ivoice-panel-enter,
+  .ivoice-backdrop-enter,
+  .ivoice-drawer-enter,
+  .ivoice-popover-enter {
     animation: none;
   }
 }
@@ -156,6 +161,94 @@ body {
 
 .ivoice-fade-in {
   animation: ivoice-fade-in 420ms ease-out both;
+}
+
+@keyframes ivoice-page-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ivoice-page-enter {
+  animation: ivoice-page-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@keyframes ivoice-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ivoice-panel-enter {
+  animation: ivoice-panel-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@keyframes ivoice-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ivoice-backdrop-enter {
+  animation: ivoice-backdrop-enter 160ms ease-out backwards;
+}
+
+@keyframes ivoice-drawer-enter-mobile {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ivoice-drawer-enter-desktop {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ivoice-drawer-enter {
+  animation: ivoice-drawer-enter-mobile 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@media (min-width: 640px) {
+  .ivoice-drawer-enter {
+    animation-name: ivoice-drawer-enter-desktop;
+  }
+}
+
+@keyframes ivoice-popover-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.ivoice-popover-enter {
+  animation: ivoice-popover-enter 140ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 @keyframes ivoice-shake {

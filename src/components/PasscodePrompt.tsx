@@ -54,11 +54,11 @@ export function PasscodePrompt({
           onCancel?.();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-6"
+      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-6"
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-md border border-border bg-card p-6 shadow-md"
+        className="ivoice-popover-enter w-full max-w-sm rounded-md border border-border bg-card p-6 shadow-md"
       >
         <h2
           id="passcode-prompt-title"

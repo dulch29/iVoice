@@ -1,17 +1,21 @@
 import { runWithGeminiRetry } from './retry';
 
 const DEFAULT_COOLDOWN_MS = 60_000;
+const AUTH_ERROR_COOLDOWN_MS = 30 * 60_000;
+
 const keyCooldowns = new Map<string, number>();
 let roundRobinCursor = 0;
+
+export function resetGeminiKeysForTests(): void {
+  keyCooldowns.clear();
+  roundRobinCursor = 0;
+}
 
 export function getAllGeminiKeys(): string[] {
   const poolRaw = process.env.GEMINI_API_KEYS?.trim() ?? '';
   const singleRaw = process.env.GEMINI_API_KEY?.trim() ?? '';
 
-  const parts = [
-    ...poolRaw.split(/[\s,]+/),
-    singleRaw,
-  ]
+  const parts = [...poolRaw.split(/[\s,]+/), singleRaw]
     .map((k) => k.trim())
     .filter(Boolean);
 
@@ -27,8 +31,25 @@ export function isRateLimitError(error: unknown): boolean {
   const status = (error as { status?: unknown }).status;
   if (status === 429) return true;
   const message =
-    error instanceof Error ? error.message : String((error as { message?: unknown }).message ?? '');
+    error instanceof Error
+      ? error.message
+      : String((error as { message?: unknown }).message ?? '');
   return /429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(message);
+}
+
+function isAuthError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const status = (error as { status?: unknown }).status;
+  return status === 401 || status === 403;
+}
+
+function isNonFailoverError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  if (error instanceof SyntaxError) return true;
+  const name = (error as { name?: unknown }).name;
+  if (name === 'ZodError' || name === 'SyntaxError') return true;
+  const status = (error as { status?: unknown }).status;
+  return status === 400;
 }
 
 export function markGeminiKeyRateLimited(
@@ -87,11 +108,20 @@ export async function runWithGeminiKeyFailover<T>(
           ? (err as { cause?: unknown }).cause
           : err;
       lastError = unwrapped;
+
+      if (isNonFailoverError(unwrapped)) {
+        throw unwrapped;
+      }
+      if (isAuthError(unwrapped)) {
+        markGeminiKeyRateLimited(apiKey, AUTH_ERROR_COOLDOWN_MS);
+        if (i < keys.length - 1) continue;
+        throw unwrapped;
+      }
       if (isRateLimitError(unwrapped)) {
         markGeminiKeyRateLimited(apiKey);
         continue;
       }
-      // For non-rate-limit errors (e.g. 503 after retries), try next key if available
+      // For non-rate-limit transient errors (e.g. 503 after retries), try next key if available
       if (i < keys.length - 1) {
         continue;
       }

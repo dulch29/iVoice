@@ -4,6 +4,11 @@ const QUOTA_EXHAUSTED_COOLDOWN_MS = 30 * 60_000;
 const keyCooldowns = new Map<string, number>();
 let roundRobinCursor = 0;
 
+export function resetElevenLabsKeysForTests(): void {
+  keyCooldowns.clear();
+  roundRobinCursor = 0;
+}
+
 export function getAllElevenLabsKeys(): string[] {
   const poolRaw = process.env.ELEVENLABS_API_KEYS?.trim() ?? '';
   const singleRaw = process.env.ELEVENLABS_API_KEY?.trim() ?? '';

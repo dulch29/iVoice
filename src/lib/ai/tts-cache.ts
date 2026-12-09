@@ -3,6 +3,7 @@ import {
   get as blobGet,
   put as blobPut,
 } from '@vercel/blob';
+import { after } from 'next/server';
 import type { VoiceProviderType } from '@/stories/types';
 
 export type ServerTtsProvider = Exclude<VoiceProviderType, 'browser'>;
@@ -25,6 +26,15 @@ const PERSISTENT_PROVIDERS = new Set<ServerTtsProvider>([
   'azure',
 ]);
 
+const PROVIDER_TIER_RANK: Record<ServerTtsProvider, number> = {
+  elevenlabs: 5,
+  gemini: 4,
+  openai: 3,
+  azure: 2,
+  edge: 1,
+  gtts: 0,
+};
+
 const globalForTtsCache = globalThis as typeof globalThis & {
   __ivoiceTtsRamCache?: Map<string, CachedTtsAudio>;
 };
@@ -32,6 +42,10 @@ const globalForTtsCache = globalThis as typeof globalThis & {
 const ramCache: Map<string, CachedTtsAudio> =
   globalForTtsCache.__ivoiceTtsRamCache ?? new Map<string, CachedTtsAudio>();
 globalForTtsCache.__ivoiceTtsRamCache = ramCache;
+
+export function resetTtsCacheForTests(): void {
+  ramCache.clear();
+}
 
 export function isTtsBlobCacheEnabled(): boolean {
   if (process.env.IVOICE_TTS_BLOB_CACHE?.trim() === 'false') {
@@ -41,6 +55,15 @@ export function isTtsBlobCacheEnabled(): boolean {
 }
 
 function setRamCache(key: string, value: CachedTtsAudio): void {
+  const existing = ramCache.get(key);
+  if (
+    existing &&
+    value.provider === 'gtts' &&
+    PROVIDER_TIER_RANK[existing.provider] > PROVIDER_TIER_RANK[value.provider]
+  ) {
+    return;
+  }
+
   if (ramCache.has(key)) {
     ramCache.delete(key);
   } else if (ramCache.size >= MAX_RAM_CACHE_ENTRIES) {
@@ -59,6 +82,9 @@ export async function getCachedTtsAudio(
 ): Promise<{ result: CachedTtsAudio; layer: 'ram' | 'blob' } | null> {
   const fromRam = ramCache.get(key);
   if (fromRam) {
+    // Refresh RAM LRU order on hit
+    ramCache.delete(key);
+    ramCache.set(key, fromRam);
     return { result: fromRam, layer: 'ram' };
   }
 
@@ -106,13 +132,23 @@ export function storeCachedTtsAudio(key: string, value: CachedTtsAudio): void {
     return;
   }
 
-  // Fire-and-forget persistence so playback latency stays minimal
-  void blobPut(blobPathForKey(key), JSON.stringify(value), {
-    access: 'private',
-    addRandomSuffix: false,
-    allowOverwrite: true,
-    contentType: 'application/json',
-  }).catch((error) => {
-    console.warn('[iVoice TTS Cache] Blob write failed:', error);
-  });
+  const persist = async () => {
+    try {
+      await blobPut(blobPathForKey(key), JSON.stringify(value), {
+        access: 'private',
+        addRandomSuffix: false,
+        allowOverwrite: true,
+        contentType: 'application/json',
+      });
+    } catch (error) {
+      console.warn('[iVoice TTS Cache] Blob write failed:', error);
+    }
+  };
+
+  try {
+    after(persist);
+  } catch {
+    // Outside a Next.js request context (e.g. scripts or unit tests)
+    void persist();
+  }
 }

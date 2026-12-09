@@ -845,7 +845,7 @@ export function StartScreen({
                               setCustomPrompt(e.target.value);
                               if (genError) setGenError('');
                             }}
-                            placeholder="เช่น โรงพยาบาลร้าง, ติดลิฟต์คนเดียว..."
+                            placeholder="เช่น คดีฆาตกรรมในบ้านพัก, ปล้นแผนพังผ่านวิทยุ, แก๊งล่าท้าผี..."
                             disabled={isGenerating}
                             aria-label="ธีมเรื่องใหม่"
                             className="min-h-[44px] border-zinc-800 bg-transparent text-xs"

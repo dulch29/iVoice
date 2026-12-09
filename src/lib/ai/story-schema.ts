@@ -146,6 +146,8 @@ export const StoryThemeSchema = z.enum([
   'classic-horror',
   'psychological-horror',
   'mystery',
+  'social-thriller',
+  'panic-comedy',
 ]);
 
 export const StoryBlueprintSchema = z.object({

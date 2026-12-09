@@ -62,7 +62,9 @@ export type AmbientProfile = 'room' | 'car' | 'condo';
 export type StoryTheme =
   | 'classic-horror'
   | 'psychological-horror'
-  | 'mystery';
+  | 'mystery'
+  | 'social-thriller'
+  | 'panic-comedy';
 
 export interface NarrationSegment {
   speaker: SpeakerId;

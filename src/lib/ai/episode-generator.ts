@@ -102,13 +102,13 @@ function stripMarkdownFences(rawText: string): string {
 
 function buildGeneratorPrompt(userPrompt: string): string {
   const storyDesignRules = getStoryDesignRulesPrompt();
-  return `คุณคือผู้สร้างบทละครวิทยุสยองขวัญภาษาไทย (Project iVoice)
+  return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบได้ (Project iVoice — รองรับทั้งระทึกขวัญ สืบสวน จับผิดคนในกลุ่ม สยองขวัญ และปั่นประสาทชุลมุน)
 จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${userPrompt}"
 
 ${storyDesignRules}
 
 ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
-1. theme: เลือก 1 ธีมหลักให้ชัด ('classic-horror' | 'psychological-horror' | 'mystery')
+1. theme: เลือก 1 ธีมหลักให้ชัด ('classic-horror' | 'psychological-horror' | 'mystery' | 'social-thriller' | 'panic-comedy') — หากไอเดียเกี่ยวกับฆาตกรรมในกลุ่ม ปล้นแผนพัง หรือจับผิดคนโกหกให้เลือก 'social-thriller' (ห้ามใส่ผี), หากเกี่ยวกับแก๊งล่าท้าผี/ความโลภ/หักหลังชุลมุนให้เลือก 'panic-comedy'
 2. goal & deadline: กำหนดเป้าหมายหลักที่ผู้เล่นเข้าใจตั้งแต่เทิร์น 1 และเส้นตาย 15 นาทีให้ชัด
 3. containment & specialRules: ระบุเหตุผลที่ยังหนีออกไปง่ายๆ ไม่ได้ และกฎพิเศษ/ราคาของการกระทำเสี่ยง 2-3 ข้อ
 4. keyClues: เบาะแสหลัก 3-4 ชิ้นที่หาได้จากการซักถามหรือสำรวจจริง (ห้ามเฉลยตรงๆ ตั้งแต่ต้น)

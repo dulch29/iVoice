@@ -7,6 +7,7 @@ import {
   StoryBeatSchema,
   StoryBlueprintSchema,
   StoryEndingSchema,
+  StoryThemeSchema,
   VoiceDspProfileSchema,
 } from '@/lib/ai/story-schema';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
@@ -211,6 +212,22 @@ describe('story-schema security & validation', () => {
       expect(
         StoryBlueprintSchema.safeParse({ ...CLUBROOM_404_BLUEPRINT, endings: sevenEndings }).success
       ).toBe(false);
+    });
+
+    it('accepts all 5 StoryThemeSchema values including social-thriller and panic-comedy', () => {
+      for (const theme of [
+        'classic-horror',
+        'psychological-horror',
+        'mystery',
+        'social-thriller',
+        'panic-comedy',
+      ]) {
+        expect(StoryThemeSchema.safeParse(theme).success).toBe(true);
+        expect(
+          StoryBlueprintSchema.safeParse({ ...CLUBROOM_404_BLUEPRINT, theme }).success
+        ).toBe(true);
+      }
+      expect(StoryThemeSchema.safeParse('unknown-theme').success).toBe(false);
     });
   });
 });

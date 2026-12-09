@@ -416,6 +416,10 @@ export function buildDirectorSystemPrompt(
       'Psychological Horror — เน้นความระแวง พิรุธของคนใกล้ตัว คำโกหก ความทรงจำบิดเบือน และความไม่น่าไว้ใจ (ห้ามใส่ผีหรือสิ่งเหนือธรรมชาติเด็ดขาด)',
     mystery:
       'Mystery (Hybrid) — เน้นสืบสวน จับพิรุธคำให้การ และปะติดปะต่อเบาะแสให้ต่อกันได้จริงโดยไม่เฉลยตรงๆ ก่อนจังหวะ',
+    'social-thriller':
+      'Social Thriller / Deduction — ระทึกขวัญเชิงจิตวิทยาระหว่างคนในกลุ่ม (เช่น ฆาตกรรมในบ้านพัก, ปล้นแผนพัง, ทรัพยากรไม่พอรอดทุกคน) เน้นข้อมูลไม่เท่ากัน การบลัฟ จับผิด และหักหลัง (ห้ามใส่ผีหรือสิ่งเหนือธรรมชาติเด็ดขาด)',
+    'panic-comedy':
+      'Panic Chaos / Horror-Comedy — คงบรรยากาศและน้ำเสียงที่จริงจังกดดัน แต่ชงสถานการณ์ให้เกิดความชุลมุน ความโลภ และทางเลือกหักหลังเพื่อนสไตล์ Lethal Company / Phasmophobia',
   };
 
   const designContractLines: string[] = [];
@@ -450,7 +454,7 @@ export function buildDirectorSystemPrompt(
 
   const beatBlock = formatBeatGuidance(blueprint, currentBeat);
 
-  return `คุณคือ **AI Game Master + นักเขียนบทละครวิทยุสยองขวัญภาษาไทย** ของเกม "${blueprint.title}"
+  return `คุณคือ **AI Game Master + นักเขียนบทเกมเสียงภาษาไทย (ระทึกขวัญ / สืบสวน / สยองขวัญ / ปั่นประสาท)** ของเกม "${blueprint.title}"
 
 ฉากและบริบท:
 ${blueprint.setting}
@@ -531,7 +535,9 @@ function buildPrematureEndingInterruption(
   blueprint: StoryBlueprint,
   nextWorld: WorldState
 ): { segments: NarrationSegment[]; choices: StoryChoice[] } {
-  const isPsych = blueprint.theme === 'psychological-horror';
+  const isPsych =
+    blueprint.theme === 'psychological-horror' ||
+    blueprint.theme === 'social-thriller';
   const isCar = blueprint.ambience === 'car';
   const isCondo = blueprint.ambience === 'condo';
 
@@ -619,7 +625,9 @@ function buildGenericDemoTurn(
   const chosenEnding = ended ? pickTimeoutEnding(blueprint) : undefined;
   const isCar = blueprint.ambience === 'car';
   const isCondo = blueprint.ambience === 'condo';
-  const isPsych = blueprint.theme === 'psychological-horror';
+  const isPsych =
+    blueprint.theme === 'psychological-horror' ||
+    blueprint.theme === 'social-thriller';
 
   // Award next undiscovered key clue from blueprint.keyClues
   const nextClue = (blueprint.keyClues ?? []).find(

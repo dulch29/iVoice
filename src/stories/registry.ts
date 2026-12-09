@@ -23,6 +23,8 @@ export const STORY_THEME_LABELS: Record<StoryTheme, string> = {
   'classic-horror': 'Classic Horror',
   'psychological-horror': 'Psychological Horror',
   mystery: 'Mystery',
+  'social-thriller': 'Social Thriller',
+  'panic-comedy': 'Panic Chaos',
 };
 
 export function getStoryById(id: string): StoryBlueprint | undefined {

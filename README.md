@@ -1,8 +1,20 @@
 # Project iVoice
 
-Audio-First Thai Supernatural Horror × Mystery web game (**「ห้องชมรมชั้น 4 หลังเที่ยงคืน」** / *Clubroom 404 After Midnight*).
+Audio-First Thai Interactive **Thriller, Mystery, Social Deduction & Horror** web game — playable solo, hands-free in Driving Mode, or with 2–4 friends in Co-op.
 
-Built with **Next.js (App Router + TypeScript + Tailwind CSS)**, **inkjs** deterministic narrative skeleton, **ElevenLabs `eleven_v3`** / **Gemini TTS** expressive Thai voice acting, and **Web Audio API** procedural soundscape.
+Built with **Next.js 16 (App Router + TypeScript + Tailwind CSS 4)**, **AI Game Master (`director.ts`)** with Bounded Sandbox rules, **Expressive Thai TTS Cascade** (Local F5-TTS-Thai → ElevenLabs → Gemini TTS → Edge → gTTS → Browser fallback), and **Web Audio API** procedural soundscape & DSP.
+
+---
+
+## Core Features
+
+- **3 Built-in Episodes + Custom AI Episode Generator:** Play *Clubroom 404*, *Highway 2AM*, or *Apartment 904*, or generate a custom tape from any Thai prompt.
+- **5 Supported Story Themes:** `classic-horror`, `psychological-horror`, `mystery`, `social-thriller` (non-ghost deduction/heist/betrayal), and `panic-comedy` (serious horror atmosphere + chaotic multiplayer betrayal).
+- **Solo, Driving Mode & Co-op (2–4P):** Simultaneous blind action submission (`pendingActions`), private per-player `selfSecretWhisper`, crisis countdowns, and multiple endings.
+- **Design & Brainstorm Docs:**
+  - [Story Design Rules (`docs/STORY_DESIGN_RULES.md`)](./docs/STORY_DESIGN_RULES.md) — Canonical rules shared by human authors and the AI Game Master.
+  - [Story Authoring Guide (`docs/STORY_AUTHORING.md`)](./docs/STORY_AUTHORING.md) — Blueprint schema and cast setup.
+  - [Claude Brainstorm Brief (`docs/CLAUDE_BRAINSTORM_BRIEF.md`)](./docs/CLAUDE_BRAINSTORM_BRIEF.md) — Game design evolution brief for Werewolf/Social Deduction & Panic Chaos modes.
 
 ---
 
@@ -16,22 +28,9 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-- **Recommended Voice Setup (`ELEVENLABS_API_KEY`)**: Uses **ElevenLabs `eleven_v3`** with inline Thai acting tags (`[whispers]`, `[nervous]`, `[gasps]`, `[sighs]`, `[pauses]`, `...`) and parallel segment prefetching.
-- **Recommended Story Setup (`GEMINI_API_KEY`)**: Uses **Gemini 3.5 Flash-Lite** as a 2-Stage Thai Horror Screenwriter constrained by the deterministic `inkjs` plot skeleton (plus Gemini TTS fallback if `ELEVENLABS_API_KEY` is unset).
-- **Without API Keys**: Runs in **Ink Demo Mode** with browser Thai speech synthesis (`th-TH`) and the full Web Audio procedural horror soundscape.
-
----
-
-## GitHub Team Ownership
-
-| Folder | Owner / Responsibility |
-|---|---|
-| `src/stories/` | Ink narrative skeleton (`.ink.ts`), cast profiles, and demo scripts |
-| `src/lib/narrative/` | `inkjs` compiler & deterministic state runner |
-| `src/lib/ai/` | 2-Stage Thai Screenwriter (`director.ts`) & ElevenLabs/Gemini TTS adapters |
-| `src/lib/audio/` | Web Audio procedural rain, tension drone, ducking, cassette hiss, and SFX |
-| `src/components/` | Audio-first player UI, parallel TTS prefetch queue, waveform visualizer |
-| `src/app/api/` | Next.js API routes (`/api/story/turn`, `/api/voice/tts`) |
+- **LLM Key Pool (`GEMINI_API_KEYS` or `GEMINI_API_KEY`):** Powers the AI Game Master (`director.ts`) and custom episode generator (`episode-generator.ts`) with automatic key rotation.
+- **TTS Key Pool (`ELEVENLABS_API_KEYS` / `GEMINI_API_KEYS` / `IVOICE_LOCAL_TTS_URL`):** Supports multi-key ElevenLabs & Gemini TTS failover, or a local GPU F5-TTS-Thai server (`scripts/local-tts/`).
+- **Without API Keys:** Runs in deterministic **Demo Mode** with browser Thai speech synthesis (`th-TH`) and the full Web Audio soundscape.
 
 ---
 
@@ -40,5 +39,7 @@ Open [http://localhost:3000](http://localhost:3000).
 ```bash
 npx tsc --noEmit
 npm run lint
+npm test
 npm run build
+npm run test:e2e
 ```

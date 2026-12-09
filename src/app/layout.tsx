@@ -20,9 +20,9 @@ const ibmPlexMono = IBM_Plex_Mono({
   variable: '--font-mono',
 });
 
-const SITE_TITLE = 'iVoice — เกมสยองขวัญเชิงเสียงภาษาไทย';
+const SITE_TITLE = 'iVoice — เกมระทึกขวัญ สืบสวน และสยองขวัญเชิงเสียงภาษาไทย';
 const SITE_DESCRIPTION =
-  'ใส่หูฟังแล้วฟังเทปผีเรื่องสั้น พูดหรือพิมพ์โต้ตอบได้อิสระ ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทยสร้างอารมณ์';
+  'ใส่หูฟังแล้วฟังเทปเสียง พูดหรือพิมพ์โต้ตอบได้อิสระ เล่นคนเดียวหรือจับผิดปั่นหัวกับเพื่อน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทย';
 
 export const metadata: Metadata = {
   metadataBase: new URL(

@@ -1,0 +1,234 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('next/server', async () => {
+  const actual = await vi.importActual<typeof import('next/server')>('next/server');
+  return {
+    ...actual,
+    connection: vi.fn().mockResolvedValue(undefined),
+  };
+});
+
+vi.mock('@/lib/ai/tts', () => ({
+  synthesizeSpeech: vi.fn(),
+  getTtsRoutingMode: vi.fn(() => 'balanced'),
+  isAzureTtsConfigured: vi.fn(() => false),
+  isOpenAiTtsConfigured: vi.fn(() => false),
+}));
+
+vi.mock('@/lib/ai/director', () => ({
+  generateNextTurn: vi.fn(),
+}));
+
+import { synthesizeSpeech } from '@/lib/ai/tts';
+import { generateNextTurn } from '@/lib/ai/director';
+import { resetRoomStoreForTests, createRoom } from '@/lib/multiplayer/room-store';
+import { resetRateLimitStoreForTests } from '@/lib/security/rate-limit';
+import { GET as healthGet } from '../health/route';
+import { GET as roomGet, maxDuration as roomMaxDuration } from '../rooms/[code]/route';
+import { maxDuration as actionMaxDuration } from '../rooms/[code]/action/route';
+import { POST as turnPost, maxDuration as turnMaxDuration } from '../story/turn/route';
+import { maxDuration as generateMaxDuration } from '../story/generate/route';
+import { POST as ttsPost, maxDuration as ttsMaxDuration } from '../voice/tts/route';
+
+const mockedSynthesizeSpeech = vi.mocked(synthesizeSpeech);
+const mockedGenerateNextTurn = vi.mocked(generateNextTurn);
+
+describe('API route hardening', () => {
+  const origNodeEnv = process.env.NODE_ENV;
+  const origAccessCode = process.env.IVOICE_ACCESS_CODE;
+
+  beforeEach(() => {
+    resetRateLimitStoreForTests();
+    resetRoomStoreForTests();
+    mockedSynthesizeSpeech.mockReset();
+    mockedGenerateNextTurn.mockReset();
+    delete process.env.IVOICE_ACCESS_CODE;
+  });
+
+  afterEach(() => {
+    resetRateLimitStoreForTests();
+    resetRoomStoreForTests();
+    vi.stubEnv('NODE_ENV', origNodeEnv ?? 'test');
+    if (origAccessCode === undefined) {
+      delete process.env.IVOICE_ACCESS_CODE;
+    } else {
+      process.env.IVOICE_ACCESS_CODE = origAccessCode;
+    }
+  });
+
+  describe('maxDuration exports', () => {
+    it('exports maxDuration = 60 on long-running routes', () => {
+      expect(turnMaxDuration).toBe(60);
+      expect(generateMaxDuration).toBe(60);
+      expect(ttsMaxDuration).toBe(60);
+      expect(roomMaxDuration).toBe(60);
+      expect(actionMaxDuration).toBe(60);
+    });
+  });
+
+  describe('/api/voice/tts validation', () => {
+    it('rejects invalid voiceName with 400', async () => {
+      const req = new Request('http://localhost/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'สวัสดีครับ',
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'whisper',
+          voiceName: 'NotAValidVoice',
+        }),
+      });
+      const res = await ttsPost(req);
+      expect(res.status).toBe(400);
+      expect(mockedSynthesizeSpeech).not.toHaveBeenCalled();
+    });
+
+    it('rejects oversized deliveryNote (>180 chars) and text (>500 chars) with 400', async () => {
+      const reqNote = new Request('http://localhost/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'สวัสดีครับ',
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'x'.repeat(181),
+        }),
+      });
+      expect((await ttsPost(reqNote)).status).toBe(400);
+
+      const reqText = new Request('http://localhost/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'ก'.repeat(501),
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'calm',
+        }),
+      });
+      expect((await ttsPost(reqText)).status).toBe(400);
+    });
+
+    it('accepts allowlisted voiceName and optional previousText/nextText', async () => {
+      mockedSynthesizeSpeech.mockResolvedValueOnce({
+        audioBase64: 'AAAA',
+        mimeType: 'audio/mpeg',
+        provider: 'elevenlabs',
+      });
+
+      const req = new Request('http://localhost/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storyId: 'clubroom-404',
+          text: 'สวัสดีครับ',
+          spokenText: '[whispers] สวัสดีครับ',
+          speaker: 'narrator',
+          mood: 'whisper',
+          deliveryNote: 'soft whisper',
+          voiceName: 'Charon',
+          previousText: 'ก่อนหน้านี้',
+          nextText: 'ต่อไปนี้',
+        }),
+      });
+      const res = await ttsPost(req);
+      expect(res.status).toBe(200);
+      expect(mockedSynthesizeSpeech).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('/api/rooms/[code] GET headers & error handling', () => {
+    it('sets Cache-Control and Vary headers and returns 400 JSON on invalid room code', async () => {
+      const badReq = new Request('http://localhost/api/rooms/INVALID_CODE');
+      const badRes = await roomGet(badReq, {
+        params: Promise.resolve({ code: 'INVALID_CODE' }),
+      });
+      expect(badRes.status).toBe(400);
+      expect(badRes.headers.get('cache-control')).toContain('no-store');
+      expect(badRes.headers.get('vary')).toContain('x-ivoice-player');
+
+      const created = await createRoom({
+        hostName: 'Host',
+        storyId: 'clubroom-404',
+      });
+      const okReq = new Request(`http://localhost/api/rooms/${created.code}`, {
+        headers: { 'x-ivoice-player': created.playerId },
+      });
+      const okRes = await roomGet(okReq, {
+        params: Promise.resolve({ code: created.code }),
+      });
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers.get('cache-control')).toBe('no-store, private, max-age=0');
+      expect(okRes.headers.get('vary')).toBe('x-ivoice-player, x-ivoice-code');
+      const body = (await okRes.json()) as { room: { blueprint: { truthSheet: string } } };
+      expect(body.room.blueprint.truthSheet).toBe('');
+    });
+  });
+
+  describe('/api/health', () => {
+    it('sets Cache-Control: no-store, reports storageMode, and hides sensitive fields in production', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      process.env.IVOICE_ACCESS_CODE = 'top-secret';
+
+      const req = new Request('http://localhost/api/health');
+      const res = await healthGet(req);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toContain('no-store');
+
+      const data = (await res.json()) as Record<string, unknown>;
+      expect(data.ok).toBe(true);
+      expect(data.storageMode).toBe('memory');
+      expect(data.passcodeEnabled).toBeUndefined();
+      expect(data.geminiKeysCount).toBeUndefined();
+      expect(data.elevenLabsKeysCount).toBeUndefined();
+    });
+  });
+
+  describe('/api/story/turn schema', () => {
+    it('accepts optional crisisCount and whisperCount in GameState', async () => {
+      mockedGenerateNextTurn.mockResolvedValueOnce({
+        clockTime: '23:25',
+        currentBeat: 2,
+        tensionDelta: 5,
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'tense',
+            deliveryNote: 'low',
+            text: 'ทดสอบ',
+            pauseMs: 300,
+          },
+        ],
+        choices: [{ id: '1', label: 'ต่อ' }],
+        ended: false,
+        mode: 'demo',
+      });
+
+      const req = new Request('http://localhost/api/story/turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storyId: 'clubroom-404',
+          playerInput: 'สำรวจห้อง',
+          state: {
+            storyId: 'clubroom-404',
+            clockTime: '23:20',
+            currentBeat: 1,
+            turnCount: 1,
+            tension: 25,
+            trust: { mint: 50, knight: 50 },
+            cluesFound: [],
+            history: [],
+            crisisCount: 1,
+            whisperCount: 2,
+            ended: false,
+          },
+        }),
+      });
+      const res = await turnPost(req);
+      expect(res.status).toBe(200);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+    });
+  });
+});

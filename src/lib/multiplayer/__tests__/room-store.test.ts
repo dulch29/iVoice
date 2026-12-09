@@ -1,0 +1,312 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DirectorTurnResponse } from '@/stories/types';
+
+vi.mock('@/lib/ai/director', () => ({
+  generateNextTurn: vi.fn(),
+}));
+
+import { generateNextTurn } from '@/lib/ai/director';
+import {
+  createRoom,
+  getRoom,
+  joinRoom,
+  leaveRoom,
+  normalizeRoomCode,
+  resetRoomStoreForTests,
+  resolveRoomTurn,
+  RoomError,
+  type RoomStorageAdapter,
+  type RoomStorageRecord,
+  setRoomStorageAdapterForTests,
+  startRoom,
+  submitRoomAction,
+} from '../room-store';
+import type { MultiplayerRoom } from '../types';
+
+const mockedGenerateNextTurn = vi.mocked(generateNextTurn);
+
+function makeTurn(overrides: Partial<DirectorTurnResponse> = {}): DirectorTurnResponse {
+  return {
+    clockTime: '23:20',
+    currentBeat: 2,
+    tensionDelta: 10,
+    trustDelta: { mint: 5, knight: -5 },
+    newClues: ['clue-1'],
+    segments: [
+      {
+        speaker: 'narrator',
+        mood: 'tense',
+        deliveryNote: 'low',
+        text: 'เสียงฝีเท้าหยุดลงหน้าประตู',
+        pauseMs: 500,
+      },
+    ],
+    choices: [{ id: 'c1', label: 'เปิดประตู' }],
+    ended: false,
+    mode: 'demo',
+    ...overrides,
+  };
+}
+
+describe('multiplayer/room-store', () => {
+  beforeEach(() => {
+    resetRoomStoreForTests();
+    mockedGenerateNextTurn.mockReset();
+    mockedGenerateNextTurn.mockResolvedValue(makeTurn());
+  });
+
+  afterEach(() => {
+    resetRoomStoreForTests();
+    vi.useRealTimers();
+  });
+
+  describe('normalizeRoomCode', () => {
+    it('accepts valid 4-char alphanumeric codes and uppercases them', () => {
+      expect(normalizeRoomCode(' ab29 ')).toBe('AB29');
+    });
+
+    it('rejects invalid room codes with RoomError 400 INVALID_CODE', () => {
+      for (const bad of ['', 'AB', 'ABCDE', 'AB-1', 'AB 1', '../A']) {
+        expect(() => normalizeRoomCode(bad)).toThrowError(RoomError);
+        try {
+          normalizeRoomCode(bad);
+        } catch (err) {
+          expect((err as RoomError).status).toBe(400);
+          expect((err as RoomError).code).toBe('INVALID_CODE');
+        }
+      }
+    });
+  });
+
+  describe('truthSheet redaction', () => {
+    it('strips blueprint.truthSheet from RoomPublicView on create, join, and get', async () => {
+      const created = await createRoom({
+        hostName: 'โฮสต์',
+        storyId: 'clubroom-404',
+      });
+      expect(created.room.blueprint.truthSheet).toBe('');
+
+      const joined = await joinRoom(created.code, 'ผู้เล่น2');
+      expect(joined.room.blueprint.truthSheet).toBe('');
+
+      const fetched = await getRoom(created.code, joined.playerId);
+      expect(fetched).not.toBeNull();
+      expect(fetched!.blueprint.truthSheet).toBe('');
+    });
+  });
+
+  describe('duplicate-name collision', () => {
+    it('checks ALL existing player names when assigning (2)/(3) suffixes', async () => {
+      const created = await createRoom({
+        hostName: 'มินท์',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'มินท์ (2)');
+      expect(p2.room.players.find((p) => p.isSelf)?.name).toBe('มินท์ (2)');
+
+      const p3 = await joinRoom(created.code, 'มินท์');
+      expect(p3.room.players.find((p) => p.isSelf)?.name).toBe('มินท์ (3)');
+
+      const p4 = await joinRoom(created.code, 'มินท์');
+      expect(p4.room.players.find((p) => p.isSelf)?.name).toBe('มินท์ (4)');
+    });
+  });
+
+  describe('concurrent joins race (CAS)', () => {
+    it('preserves all concurrent joiners under async storage contention', async () => {
+      const map = new Map<string, MultiplayerRoom>();
+      const delayedAdapter: RoomStorageAdapter = {
+        mode: 'memory',
+        async get(code: string): Promise<RoomStorageRecord | null> {
+          await new Promise((r) => setTimeout(r, 5));
+          const room = map.get(code);
+          return room ? { room: structuredClone(room), etag: `v${room.roomVersion}` } : null;
+        },
+        async create(room: MultiplayerRoom): Promise<boolean> {
+          if (map.has(room.code)) return false;
+          map.set(room.code, structuredClone(room));
+          return true;
+        },
+        async updateCas(room: MultiplayerRoom, expectedVersion: number): Promise<boolean> {
+          await new Promise((r) => setTimeout(r, 5));
+          const cur = map.get(room.code);
+          if (!cur || cur.roomVersion !== expectedVersion) return false;
+          map.set(room.code, structuredClone(room));
+          return true;
+        },
+        async delete(code: string): Promise<void> {
+          map.delete(code);
+        },
+      };
+      setRoomStorageAdapterForTests(delayedAdapter);
+
+      const created = await createRoom({
+        hostName: 'Host',
+        storyId: 'clubroom-404',
+      });
+
+      const results = await Promise.all([
+        joinRoom(created.code, 'Alice'),
+        joinRoom(created.code, 'Bob'),
+        joinRoom(created.code, 'Charlie'),
+      ]);
+
+      expect(results).toHaveLength(3);
+      const finalView = await getRoom(created.code, created.playerId);
+      expect(finalView!.players.map((p) => p.name).sort()).toEqual([
+        'Alice',
+        'Bob',
+        'Charlie',
+        'Host',
+      ]);
+    });
+  });
+
+  describe('concurrent actions + single LLM resolution + pendingActionSummaries', () => {
+    it('calls generateNextTurn exactly once when concurrent actions/force-resolve race', async () => {
+      mockedGenerateNextTurn.mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        return makeTurn();
+      });
+
+      const created = await createRoom({
+        hostName: 'Host',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'Player2');
+      await startRoom(created.code, created.playerId);
+
+      // Player 1 submits -> pendingActionSummaries exposes their action
+      const firstSub = await submitRoomAction(created.code, created.playerId, 'ตรวจดูหน้าต่าง');
+      expect(firstSub.autoResolved).toBe(false);
+      expect(firstSub.room.pendingActionSummaries).toEqual([
+        { playerName: 'Host', text: 'ตรวจดูหน้าต่าง' },
+      ]);
+
+      // Idempotent duplicate submit does NOT overwrite
+      const dupSub = await submitRoomAction(created.code, created.playerId, 'ข้อความใหม่ที่ห้ามทับ');
+      expect(dupSub.autoResolved).toBe(false);
+      expect(dupSub.room.pendingActionSummaries).toEqual([
+        { playerName: 'Host', text: 'ตรวจดูหน้าต่าง' },
+      ]);
+
+      // Player 2 submits last action concurrently with Host force-resolving
+      await Promise.all([
+        submitRoomAction(created.code, p2.playerId, 'ฟังเสียงหน้าประตู'),
+        resolveRoomTurn(created.code, created.playerId, { force: true }),
+      ]);
+
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('secretWhisper isolation & history memory', () => {
+    it('delivers whisper only to targetPublicId and records it in gameState.history', async () => {
+      mockedGenerateNextTurn.mockResolvedValueOnce(
+        makeTurn({
+          secretWhisper: {
+            targetPlayerName: 'มินท์ (2)',
+            text: 'คุณเห็นรอยเลือดบนแขนเสื้อของเพื่อน',
+          },
+        })
+      );
+
+      const created = await createRoom({
+        hostName: 'มินท์',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'มินท์');
+      await startRoom(created.code, created.playerId);
+
+      await submitRoomAction(created.code, created.playerId, 'เปิดไฟฉาย');
+      const res = await submitRoomAction(created.code, p2.playerId, 'มองรอบห้อง');
+      expect(res.autoResolved).toBe(true);
+
+      const viewHost = await getRoom(created.code, created.playerId);
+      const viewP2 = await getRoom(created.code, p2.playerId);
+
+      expect(viewHost!.selfSecretWhisper).toBeNull();
+      expect(viewP2!.selfSecretWhisper).toBe('คุณเห็นรอยเลือดบนแขนเสื้อของเพื่อน');
+
+      const hasWhisperInHistory = viewHost!.gameState.history.some((h) =>
+        h.summary.includes('[กระซิบส่วนตัวถึง มินท์ (2): คุณเห็นรอยเลือดบนแขนเสื้อของเพื่อน]')
+      );
+      expect(hasWhisperInHistory).toBe(true);
+    });
+  });
+
+  describe('host-leave auto-resolve & stale-host takeover', () => {
+    it('transfers host and auto-resolves turn when host leaves after remaining players submitted', async () => {
+      const created = await createRoom({
+        hostName: 'Host',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'Player2');
+      await startRoom(created.code, created.playerId);
+
+      // Player 2 submits; Host has NOT submitted
+      const sub = await submitRoomAction(created.code, p2.playerId, 'รีบปิดประตู');
+      expect(sub.autoResolved).toBe(false);
+
+      // Host leaves -> Player 2 becomes host AND turn auto-resolves!
+      const left = await leaveRoom(created.code, created.playerId);
+      expect(left.deleted).toBe(false);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+
+      const viewP2 = await getRoom(created.code, p2.playerId);
+      expect(viewP2!.isHost).toBe(true);
+      expect(viewP2!.turnVersion).toBe(2);
+    });
+
+    it('allows remaining player to take over and force-resolve when host is stale (>45s)', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+
+      const created = await createRoom({
+        hostName: 'AFKHost',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'ActiveP2');
+      await startRoom(created.code, created.playerId);
+
+      await submitRoomAction(created.code, p2.playerId, 'เดินไปดูประตู');
+
+      // Advance 50 seconds; host is unseen (>45s)
+      vi.advanceTimersByTime(50_000);
+
+      const resolved = await resolveRoomTurn(created.code, p2.playerId, { force: true });
+      expect(resolved.isHost).toBe(true);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('transcript cap', () => {
+    it('caps transcript at 80 entries across many turns', async () => {
+      const created = await createRoom({
+        hostName: 'SoloHost',
+        storyId: 'clubroom-404',
+      });
+      await startRoom(created.code, created.playerId);
+
+      mockedGenerateNextTurn.mockResolvedValue(
+        makeTurn({
+          segments: Array.from({ length: 6 }, (_, i) => ({
+            speaker: 'narrator' as const,
+            mood: 'tense' as const,
+            deliveryNote: 'low',
+            text: `บรรทัดที่ ${i}`,
+            pauseMs: 300,
+          })),
+        })
+      );
+
+      for (let t = 0; t < 15; t += 1) {
+        await submitRoomAction(created.code, created.playerId, `action ${t}`);
+      }
+
+      const view = await getRoom(created.code, created.playerId);
+      expect(view!.transcript.length).toBeLessThanOrEqual(80);
+      expect(view!.gameState.history.length).toBeLessThanOrEqual(50);
+    });
+  });
+});

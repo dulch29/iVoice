@@ -6,6 +6,8 @@ import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/secur
 import { getStoryById } from '@/stories/registry';
 import type { GameState } from '@/stories/types';
 
+export const maxDuration = 60;
+
 const RequestSchema = z.object({
   storyId: z.string().default('clubroom-404'),
   playerInput: z.string().min(1).max(500),
@@ -32,6 +34,8 @@ const RequestSchema = z.object({
       .max(60),
     worldState: WorldStateSchema.optional(),
     inkStateJson: z.string().max(16000).optional(),
+    crisisCount: z.number().int().min(0).optional(),
+    whisperCount: z.number().int().min(0).optional(),
     ended: z.boolean(),
     endingId: z.string().optional(),
     endingTitle: z.string().optional(),

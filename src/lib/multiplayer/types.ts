@@ -39,8 +39,13 @@ export interface RoomActionSummary {
   text: string;
 }
 
+export interface RoomSecretWhisper extends SecretWhisper {
+  targetPublicId?: string | null;
+}
+
 export interface MultiplayerRoom {
   code: string;
+  roomVersion: number;
   status: RoomStatus;
   storyId: string;
   blueprint: StoryBlueprint;
@@ -49,7 +54,7 @@ export interface MultiplayerRoom {
   gameState: GameState;
   peakTension: number;
   currentTurn: DirectorTurnResponse;
-  secretWhisper: SecretWhisper | null;
+  secretWhisper: RoomSecretWhisper | null;
   turnVersion: number;
   pendingActions: Record<string, PendingAction>;
   lastTurnActions: RoomActionSummary[];
@@ -86,6 +91,7 @@ export interface RoomPublicView {
   peakTension: number;
   selfSecretWhisper: string | null;
   currentTurn: DirectorTurnResponse;
+  pendingActionSummaries: RoomActionSummary[];
   lastTurnActions: RoomActionSummary[];
   transcript: RoomTranscriptEntry[];
   updatedAt: number;

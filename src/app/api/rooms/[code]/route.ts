@@ -14,6 +14,13 @@ import {
   readJsonBodyWithLimit,
 } from '@/lib/security/rate-limit';
 
+export const maxDuration = 60;
+
+const ROOM_POLL_HEADERS = {
+  'Cache-Control': 'no-store, private, max-age=0',
+  Vary: 'x-ivoice-player, x-ivoice-code',
+};
+
 const RoomControlSchema = z.object({
   action: z.enum(['start', 'resolve', 'rematch', 'leave']),
   playerId: z.string().trim().min(8).max(64).optional(),
@@ -31,22 +38,36 @@ export async function GET(
 ) {
   const blocked = guardApiRequest(request, {
     bucket: 'rooms-poll',
-    limit: getEnvLimit('IVOICE_RATE_LIMIT_ROOMS_POLL', 240),
+    limit: getEnvLimit('IVOICE_RATE_LIMIT_ROOMS_POLL', 600),
   });
   if (blocked) return blocked;
 
-  const { code } = await context.params;
-  const playerId = request.headers.get('x-ivoice-player')?.trim() || null;
+  try {
+    const { code } = await context.params;
+    const playerId = request.headers.get('x-ivoice-player')?.trim() || null;
 
-  const room = await getRoom(code, playerId);
-  if (!room) {
+    const room = await getRoom(code, playerId);
+    if (!room) {
+      return NextResponse.json(
+        { error: 'ไม่พบห้องนี้ หรือห้องหมดอายุแล้ว', code: 'ROOM_NOT_FOUND' },
+        { status: 404, headers: ROOM_POLL_HEADERS }
+      );
+    }
+
+    return NextResponse.json({ room }, { headers: ROOM_POLL_HEADERS });
+  } catch (error) {
+    if (error instanceof RoomError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        { status: error.status, headers: ROOM_POLL_HEADERS }
+      );
+    }
+    console.error('[API /rooms/[code] GET] Error:', error);
     return NextResponse.json(
-      { error: 'ไม่พบห้องนี้ หรือห้องหมดอายุแล้ว', code: 'ROOM_NOT_FOUND' },
-      { status: 404 }
+      { error: 'ไม่สามารถโหลดข้อมูลห้องได้ในขณะนี้' },
+      { status: 500, headers: ROOM_POLL_HEADERS }
     );
   }
-
-  return NextResponse.json({ room });
 }
 
 export async function POST(

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generateNextTurn } from '@/lib/ai/director';
@@ -34,6 +34,21 @@ describe('Story Blueprints validation & consistency', () => {
         if (seg.audioUrl) {
           const audioPath = join(publicDir, seg.audioUrl.replace(/^\//, ''));
           expect(existsSync(audioPath), `Missing audioUrl for ${bp.id}: ${seg.audioUrl}`).toBe(true);
+          const buf = readFileSync(audioPath);
+          expect(buf.length, `Empty audio file: ${seg.audioUrl}`).toBeGreaterThan(1000);
+          const isWav = buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE';
+          const isMp3 =
+            buf.toString('ascii', 0, 3) === 'ID3' ||
+            (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+          if (seg.audioUrl.endsWith('.wav')) {
+            expect(isWav, `Expected RIFF/WAVE header for ${seg.audioUrl}`).toBe(true);
+            const byteRate = buf.readUInt32LE(28);
+            const dataLen = buf.readUInt32LE(40);
+            const durSec = byteRate > 0 ? dataLen / byteRate : 0;
+            expect(durSec, `Sluggish WAV duration (${durSec.toFixed(2)}s) for ${seg.audioUrl}`).toBeLessThanOrEqual(20);
+          } else if (seg.audioUrl.endsWith('.mp3')) {
+            expect(isMp3, `Expected MP3 header for ${seg.audioUrl}`).toBe(true);
+          }
         }
       }
     }

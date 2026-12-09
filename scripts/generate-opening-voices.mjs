@@ -100,7 +100,7 @@ const LINES = [
   {
     id: 'clubroom-404/open-2',
     storyId: 'clubroom-404',
-    file: 'open-2.mp3',
+    file: 'open-2.wav',
     speaker: 'tape',
     mood: 'whisper',
     deliveryNote: 'กระซิบแผ่วๆ เย็นยะเยือก สั้นๆ จังหวะธรรมชาติ',
@@ -127,7 +127,7 @@ const LINES = [
   {
     id: 'highway-2am/open-1',
     storyId: 'highway-2am',
-    file: 'open-1.mp3',
+    file: 'open-1.wav',
     speaker: 'mint',
     mood: 'tense',
     deliveryNote: 'เริ่มพูดปกติแล้วชะงัก หันมาถามคนขับตรงๆ เสียงเริ่มสั่น จังหวะธรรมชาติ',
@@ -145,7 +145,7 @@ const LINES = [
   {
     id: 'apartment-904/open-0',
     storyId: 'apartment-904',
-    file: 'open-0.wav',
+    file: 'open-0.mp3',
     speaker: 'narrator',
     mood: 'calm',
     deliveryNote: 'พูดจังหวะธรรมชาติ นิ่ง ชัดเจน ไม่ลากเสียง เล่าจากมุมมองบุคคลที่หนึ่งตอนเพิ่งสะดุ้งตื่น',
@@ -298,19 +298,30 @@ async function synthesizeGemini(geminiKeys, line, normalizedText) {
   throw new Error(`Failed to generate ${line.id} via Gemini TTS`);
 }
 
-async function synthesizeEdgeNeural(line, normalizedText) {
-  const isFemale = line.speaker === 'mint' || line.speaker === 'tape';
-  const voice = isFemale ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
-  const prosody = isFemale
-    ? line.mood === 'whisper'
-      ? { rate: '-14%', pitch: '-4Hz' }
-      : { rate: '-3%', pitch: '+0Hz' }
-    : { rate: '-8%', pitch: '-4Hz' };
-  const edgeText = normalizedText.replace(/\.{2,}/g, ', ');
+function splitThaiChunks(text, maxLen = 90) {
+  const cleaned = text.replace(/\.{2,}/g, ', ').replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxLen) return [cleaned];
+  const parts = cleaned.split(/(?<=,)\s+|\s+/);
+  const chunks = [];
+  let current = '';
+  for (const part of parts) {
+    if (!current) {
+      current = part;
+    } else if ((current + ' ' + part).length <= maxLen) {
+      current += ' ' + part;
+    } else {
+      chunks.push(current.trim());
+      current = part;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks;
+}
 
+async function synthesizeEdgeChunk(voice, chunkText, prosody) {
   const tts = new MsEdgeTTS();
   await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-  const { audioStream } = tts.toStream(edgeText, prosody);
+  const { audioStream } = tts.toStream(chunkText, prosody);
   const chunks = [];
   try {
     await new Promise((resolve, reject) => {
@@ -338,6 +349,35 @@ async function synthesizeEdgeNeural(line, normalizedText) {
   const buf = Buffer.concat(chunks);
   if (buf.length === 0) throw new Error('edge_empty_audio');
   return buf;
+}
+
+async function synthesizeEdgeNeural(line, normalizedText) {
+  const isFemale = line.speaker === 'mint' || line.speaker === 'tape';
+  const voice = isFemale ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
+  const prosody = isFemale
+    ? line.mood === 'whisper'
+      ? { rate: '-5%' }
+      : { rate: '-3%' }
+    : { rate: '-8%', pitch: '-4Hz' };
+
+  const textChunks = splitThaiChunks(normalizedText, isFemale ? 45 : 140);
+  const audioBuffers = [];
+  for (const chunkText of textChunks) {
+    let chunkBuf = null;
+    let lastErr;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        chunkBuf = await synthesizeEdgeChunk(voice, chunkText, prosody);
+        break;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      }
+    }
+    if (!chunkBuf) throw lastErr ?? new Error('edge_chunk_failed');
+    audioBuffers.push(chunkBuf);
+  }
+  return Buffer.concat(audioBuffers);
 }
 
 function parseArgs(argv) {
@@ -433,11 +473,14 @@ async function main() {
       }
     }
 
-    await writeFile(outPath, buf);
+    const isWav = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF';
+    const expectedExt = isWav ? '.wav' : '.mp3';
+    const actualOutPath = outPath.replace(/\.(wav|mp3)$/i, expectedExt);
+    await writeFile(actualOutPath, buf);
     const dur = wavDurationSeconds(buf);
     const estMp3Dur = dur === null ? buf.length / 6000 : dur; // 48kbps = 6000 bytes/sec
     console.log(
-      `OK [${usedProvider}] ${outPath} (${buf.length} bytes, ~${estMp3Dur.toFixed(2)}s)`
+      `OK [${usedProvider}] ${actualOutPath} (${buf.length} bytes, ~${estMp3Dur.toFixed(2)}s)`
     );
     await new Promise((r) => setTimeout(r, 2000));
   }

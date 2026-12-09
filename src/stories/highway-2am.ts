@@ -192,7 +192,7 @@ export const HIGHWAY_2AM_BLUEPRINT: StoryBlueprint = {
         text: 'ขับอีกประมาณสิบห้านาทีก็ลงทางด่วนแล้วเนอะ... เอ๊ะ เมื่อกี้เธอเผลอไปโดนปุ่มวิทยุหรือเปล่า ทำไมมันจูนไปคลื่น 91.5 เองวะ คลื่นนี้มันปิดไปสามปีแล้วนะ',
         spokenText:
           'ขับอีกประมาณสิบห้านาทีก็ลงทางด่วนแล้วเนอะ... [pauses] เอ๊ะ [nervous] เมื่อกี้เธอเผลอไปโดนปุ่มวิทยุหรือเปล่า ทำไมมันจูนไปคลื่นเก้าสิบเอ็ดจุดห้าเองวะ... [whispers] คลื่นนี้มันปิดไปสามปีแล้วนะ',
-        audioUrl: '/audio/voices/highway-2am/open-1.mp3',
+        audioUrl: '/audio/voices/highway-2am/open-1.wav',
         pauseMs: 450,
         sfx: 'radio_static',
       },

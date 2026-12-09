@@ -211,7 +211,7 @@ export const CLUBROOM_404_BLUEPRINT: StoryBlueprint = {
         text: 'อย่าเพิ่งกลับ... มีคนในห้องนี้ยังไม่ได้กลับบ้าน...',
         spokenText:
           '[whispers] อย่าเพิ่งกลับ... [pauses] มีคนในห้องนี้... ยังไม่ได้กลับบ้าน...',
-        audioUrl: '/audio/voices/clubroom-404/open-2.mp3',
+        audioUrl: '/audio/voices/clubroom-404/open-2.wav',
         pauseMs: 700,
         sfx: 'whisper_sting',
       },

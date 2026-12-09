@@ -4,18 +4,37 @@ import {
   MoodTypeSchema,
   SpeakerIdSchema,
 } from '@/lib/ai/story-schema';
-import { synthesizeSpeech } from '@/lib/ai/tts';
+import { synthesizeSpeech, type TtsRequest } from '@/lib/ai/tts';
 import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
 
+export const maxDuration = 60;
+
+const ALLOWED_VOICE_NAMES = [
+  'Charon',
+  'Aoede',
+  'Fenrir',
+  'Kore',
+  'Puck',
+  'Leda',
+  'Orus',
+  'Zephyr',
+  'Sulafat',
+  'Achernar',
+  'Gacrux',
+  'Enceladus',
+] as const;
+
 const TtsBodySchema = z.object({
-  storyId: z.string().optional(),
-  text: z.string().min(1).max(1000),
-  spokenText: z.string().max(1200).optional(),
+  storyId: z.string().trim().max(100).optional(),
+  text: z.string().min(1).max(500),
+  spokenText: z.string().max(650).optional(),
   speaker: SpeakerIdSchema,
   mood: MoodTypeSchema,
-  deliveryNote: z.string().default(''),
-  voiceName: z.string().optional(),
+  deliveryNote: z.string().max(180).default(''),
+  voiceName: z.enum(ALLOWED_VOICE_NAMES).optional(),
   gender: z.enum(['male', 'female']).optional(),
+  previousText: z.string().max(250).optional(),
+  nextText: z.string().max(250).optional(),
 });
 
 export async function POST(request: Request) {
@@ -37,7 +56,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await synthesizeSpeech(parsed.data);
+    const ttsPayload: TtsRequest & {
+      previousText?: string;
+      nextText?: string;
+    } = parsed.data;
+
+    const result = await synthesizeSpeech(ttsPayload);
     if (!result) {
       return NextResponse.json({ fallback: true, provider: 'browser' });
     }

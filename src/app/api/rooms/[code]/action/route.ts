@@ -7,6 +7,8 @@ import {
   readJsonBodyWithLimit,
 } from '@/lib/security/rate-limit';
 
+export const maxDuration = 60;
+
 const ActionSchema = z.object({
   text: z.string().trim().min(1).max(500),
   playerId: z.string().trim().min(8).max(64).optional(),

@@ -1,13 +1,15 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   BlobNotFoundError,
+  BlobPreconditionFailedError,
   del as blobDel,
   get as blobGet,
+  head as blobHead,
   put as blobPut,
 } from '@vercel/blob';
 import { generateNextTurn } from '@/lib/ai/director';
 import { getStoryById } from '@/stories/registry';
-import { createGameState } from '@/stories/state';
+import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
   DirectorTurnResponse,
   GameState,
@@ -26,12 +28,50 @@ import type {
 // Excludes ambiguous characters 0/O and 1/I
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 4;
+const ROOM_CODE_REGEX = /^[A-Z0-9]{4}$/;
 export const MAX_PLAYERS_PER_ROOM = 4;
 const MAX_CONCURRENT_ROOMS = 200;
 const DEFAULT_ROOM_TTL_MINUTES = 10;
 const REDIS_KEY_PREFIX = 'ivoice:room:';
 const BLOB_KEY_PREFIX = 'ivoice-rooms/';
 const RESOLVING_STALE_MS = 45_000;
+const HOST_STALE_MS = 45_000;
+const HEARTBEAT_THROTTLE_MS = 10_000;
+const MAX_CAS_RETRIES = 4;
+const MAX_HISTORY_ENTRIES = 50;
+const MAX_TRANSCRIPT_ENTRIES = 80;
+
+const REDIS_CAS_LUA = `
+local cur = redis.call('GET', KEYS[1])
+if not cur then return 0 end
+local ok, decoded = pcall(cjson.decode, cur)
+if not ok or type(decoded) ~= 'table' then return 0 end
+local ver = tonumber(decoded['roomVersion'] or 0)
+if ver ~= tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+`;
+
+export type RoomStorageMode = 'redis' | 'blob' | 'memory';
+
+export interface RoomStorageRecord {
+  room: MultiplayerRoom;
+  etag?: string;
+}
+
+export interface RoomStorageAdapter {
+  readonly mode: RoomStorageMode;
+  get(code: string): Promise<RoomStorageRecord | null>;
+  has?(code: string): Promise<boolean>;
+  create(room: MultiplayerRoom, ttlMs: number): Promise<boolean>;
+  updateCas(
+    room: MultiplayerRoom,
+    expectedVersion: number,
+    ttlMs: number,
+    expectedEtag?: string
+  ): Promise<boolean>;
+  delete(code: string): Promise<void>;
+}
 
 function getRoomTtlMs(): number {
   const raw = process.env.IVOICE_ROOM_TTL_MINUTES?.trim();
@@ -100,11 +140,23 @@ export class RoomError extends Error {
 const globalForRooms = globalThis as typeof globalThis & {
   __ivoiceRooms?: Map<string, MultiplayerRoom>;
   __ivoiceWarnedNoStore?: boolean;
+  __ivoiceTestRoomAdapter?: RoomStorageAdapter | null;
 };
 
 const roomStore: Map<string, MultiplayerRoom> =
   globalForRooms.__ivoiceRooms ?? new Map<string, MultiplayerRoom>();
 globalForRooms.__ivoiceRooms = roomStore;
+
+export function setRoomStorageAdapterForTests(
+  adapter: RoomStorageAdapter | null
+): void {
+  globalForRooms.__ivoiceTestRoomAdapter = adapter;
+}
+
+export function resetRoomStoreForTests(): void {
+  roomStore.clear();
+  globalForRooms.__ivoiceTestRoomAdapter = null;
+}
 
 function warnIfVercelWithoutSharedStore(): void {
   if (
@@ -138,7 +190,223 @@ function pruneExpiredMemoryRooms(now: number): void {
   }
 }
 
+function createMemoryAdapter(): RoomStorageAdapter {
+  return {
+    mode: 'memory',
+    async get(code: string): Promise<RoomStorageRecord | null> {
+      warnIfVercelWithoutSharedStore();
+      pruneExpiredMemoryRooms(Date.now());
+      const existing = roomStore.get(code);
+      if (!existing) return null;
+      const cloned = structuredClone(existing);
+      return { room: cloned, etag: String(cloned.roomVersion ?? 0) };
+    },
+    async has(code: string): Promise<boolean> {
+      pruneExpiredMemoryRooms(Date.now());
+      return roomStore.has(code);
+    },
+    async create(room: MultiplayerRoom): Promise<boolean> {
+      warnIfVercelWithoutSharedStore();
+      pruneExpiredMemoryRooms(Date.now());
+      if (roomStore.has(room.code)) return false;
+      roomStore.set(room.code, structuredClone(room));
+      return true;
+    },
+    async updateCas(
+      room: MultiplayerRoom,
+      expectedVersion: number
+    ): Promise<boolean> {
+      warnIfVercelWithoutSharedStore();
+      pruneExpiredMemoryRooms(Date.now());
+      const existing = roomStore.get(room.code);
+      if (!existing || (existing.roomVersion ?? 0) !== expectedVersion) {
+        return false;
+      }
+      roomStore.set(room.code, structuredClone(room));
+      return true;
+    },
+    async delete(code: string): Promise<void> {
+      roomStore.delete(code);
+    },
+  };
+}
+
+function createRedisAdapter(config: {
+  url: string;
+  token: string;
+}): RoomStorageAdapter {
+  return {
+    mode: 'redis',
+    async get(code: string): Promise<RoomStorageRecord | null> {
+      const raw = await redisCommand<string | null>(config, [
+        'GET',
+        `${REDIS_KEY_PREFIX}${code}`,
+      ]);
+      if (!raw) return null;
+      try {
+        const room = JSON.parse(raw) as MultiplayerRoom;
+        if (Date.now() - room.updatedAt > getRoomTtlMs()) {
+          void this.delete(code).catch(() => {});
+          return null;
+        }
+        return { room };
+      } catch {
+        return null;
+      }
+    },
+    async has(code: string): Promise<boolean> {
+      const exists = await redisCommand<number>(config, [
+        'EXISTS',
+        `${REDIS_KEY_PREFIX}${code}`,
+      ]);
+      return exists > 0;
+    },
+    async create(room: MultiplayerRoom, ttlMs: number): Promise<boolean> {
+      const ttlSec = Math.max(60, Math.ceil(ttlMs / 1000));
+      const res = await redisCommand<string | null>(config, [
+        'SET',
+        `${REDIS_KEY_PREFIX}${room.code}`,
+        JSON.stringify(room),
+        'EX',
+        String(ttlSec),
+        'NX',
+      ]);
+      return res === 'OK';
+    },
+    async updateCas(
+      room: MultiplayerRoom,
+      expectedVersion: number,
+      ttlMs: number
+    ): Promise<boolean> {
+      const ttlSec = Math.max(60, Math.ceil(ttlMs / 1000));
+      const res = await redisCommand<number>(config, [
+        'EVAL',
+        REDIS_CAS_LUA,
+        '1',
+        `${REDIS_KEY_PREFIX}${room.code}`,
+        String(expectedVersion),
+        JSON.stringify(room),
+        String(ttlSec),
+      ]);
+      return Number(res) === 1;
+    },
+    async delete(code: string): Promise<void> {
+      await redisCommand(config, ['DEL', `${REDIS_KEY_PREFIX}${code}`]);
+    },
+  };
+}
+
+function createBlobAdapter(): RoomStorageAdapter {
+  return {
+    mode: 'blob',
+    async get(code: string): Promise<RoomStorageRecord | null> {
+      try {
+        const result = await blobGet(blobPathForRoom(code), {
+          access: 'private',
+          useCache: false,
+        });
+        if (!result || result.statusCode !== 200 || !result.stream) {
+          return null;
+        }
+        const raw = await new Response(result.stream).text();
+        const room = JSON.parse(raw) as MultiplayerRoom;
+        if (Date.now() - room.updatedAt > getRoomTtlMs()) {
+          void this.delete(code).catch(() => {});
+          return null;
+        }
+        return { room, etag: result.blob.etag };
+      } catch (error) {
+        if (error instanceof BlobNotFoundError) {
+          return null;
+        }
+        throw error;
+      }
+    },
+    async has(code: string): Promise<boolean> {
+      try {
+        const meta = await blobHead(blobPathForRoom(code));
+        if (Date.now() - meta.uploadedAt.getTime() > getRoomTtlMs()) {
+          void this.delete(code).catch(() => {});
+          return false;
+        }
+        return true;
+      } catch (error) {
+        if (error instanceof BlobNotFoundError) {
+          return false;
+        }
+        throw error;
+      }
+    },
+    async create(room: MultiplayerRoom): Promise<boolean> {
+      try {
+        await blobPut(blobPathForRoom(room.code), JSON.stringify(room), {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: false,
+          contentType: 'application/json',
+        });
+        return true;
+      } catch (error) {
+        if (
+          error instanceof BlobPreconditionFailedError ||
+          (error instanceof Error &&
+            /already exists|overwrite/i.test(error.message))
+        ) {
+          return false;
+        }
+        throw error;
+      }
+    },
+    async updateCas(
+      room: MultiplayerRoom,
+      _expectedVersion: number,
+      _ttlMs: number,
+      expectedEtag?: string
+    ): Promise<boolean> {
+      try {
+        await blobPut(blobPathForRoom(room.code), JSON.stringify(room), {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: true,
+          ...(expectedEtag ? { ifMatch: expectedEtag } : {}),
+          contentType: 'application/json',
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof BlobPreconditionFailedError) {
+          return false;
+        }
+        throw error;
+      }
+    },
+    async delete(code: string): Promise<void> {
+      try {
+        await blobDel(blobPathForRoom(code));
+      } catch {
+        // ignore if already deleted
+      }
+    },
+  };
+}
+
+function getStorageAdapter(): RoomStorageAdapter {
+  if (globalForRooms.__ivoiceTestRoomAdapter) {
+    return globalForRooms.__ivoiceTestRoomAdapter;
+  }
+  const redis = getRedisConfig();
+  if (redis) return createRedisAdapter(redis);
+  if (hasBlobStorage()) return createBlobAdapter();
+  return createMemoryAdapter();
+}
+
+export function getRoomStorageMode(): RoomStorageMode {
+  return getStorageAdapter().mode;
+}
+
 function normalizeLoadedRoom(room: MultiplayerRoom, now: number): MultiplayerRoom {
+  if (typeof room.roomVersion !== 'number' || !Number.isFinite(room.roomVersion)) {
+    room.roomVersion = 1;
+  }
   // Auto-recover if a previous serverless invocation timed out mid-resolve
   if (room.status === 'resolving' && now - room.updatedAt > RESOLVING_STALE_MS) {
     room.status = 'playing';
@@ -146,123 +414,10 @@ function normalizeLoadedRoom(room: MultiplayerRoom, now: number): MultiplayerRoo
   return room;
 }
 
-async function loadRoom(code: string): Promise<MultiplayerRoom | null> {
-  const ttlMs = getRoomTtlMs();
-  const now = Date.now();
-
-  // Priority 1: Upstash Redis / Vercel KV
-  const redis = getRedisConfig();
-  if (redis) {
-    const raw = await redisCommand<string | null>(redis, [
-      'GET',
-      `${REDIS_KEY_PREFIX}${code}`,
-    ]);
-    if (!raw) return null;
-    try {
-      const room = JSON.parse(raw) as MultiplayerRoom;
-      if (now - room.updatedAt > ttlMs) {
-        void deleteRoom(code).catch(() => {});
-        return null;
-      }
-      return normalizeLoadedRoom(room, now);
-    } catch {
-      return null;
-    }
-  }
-
-  // Priority 2: Vercel Private Blob Store (shared across all serverless instances)
-  if (hasBlobStorage()) {
-    try {
-      const result = await blobGet(blobPathForRoom(code), {
-        access: 'private',
-        useCache: false,
-      });
-      if (!result || result.statusCode !== 200 || !result.stream) {
-        return null;
-      }
-      const raw = await new Response(result.stream).text();
-      const room = JSON.parse(raw) as MultiplayerRoom;
-      if (now - room.updatedAt > ttlMs) {
-        void deleteRoom(code).catch(() => {});
-        return null;
-      }
-      return normalizeLoadedRoom(room, now);
-    } catch (error) {
-      if (error instanceof BlobNotFoundError) {
-        return null;
-      }
-      throw error;
-    }
-  }
-
-  // Priority 3: In-memory Map (local dev)
-  warnIfVercelWithoutSharedStore();
-  pruneExpiredMemoryRooms(now);
-  const memRoom = roomStore.get(code);
-  return memRoom ? normalizeLoadedRoom(memRoom, now) : null;
-}
-
-async function saveRoom(room: MultiplayerRoom): Promise<void> {
-  const redis = getRedisConfig();
-  if (redis) {
-    const ttlSec = Math.max(60, Math.ceil(getRoomTtlMs() / 1000));
-    await redisCommand(redis, [
-      'SET',
-      `${REDIS_KEY_PREFIX}${room.code}`,
-      JSON.stringify(room),
-      'EX',
-      String(ttlSec),
-    ]);
-    return;
-  }
-
-  if (hasBlobStorage()) {
-    await blobPut(blobPathForRoom(room.code), JSON.stringify(room), {
-      access: 'private',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: 'application/json',
-    });
-    return;
-  }
-
-  warnIfVercelWithoutSharedStore();
-  pruneExpiredMemoryRooms(Date.now());
-  roomStore.set(room.code, room);
-}
-
-async function deleteRoom(code: string): Promise<void> {
-  const redis = getRedisConfig();
-  if (redis) {
-    await redisCommand(redis, ['DEL', `${REDIS_KEY_PREFIX}${code}`]);
-    return;
-  }
-  if (hasBlobStorage()) {
-    try {
-      await blobDel(blobPathForRoom(code));
-    } catch {
-      // ignore if already deleted
-    }
-    return;
-  }
-  roomStore.delete(code);
-}
-
-async function hasRoom(code: string): Promise<boolean> {
-  const redis = getRedisConfig();
-  if (redis) {
-    const exists = await redisCommand<number>(redis, [
-      'EXISTS',
-      `${REDIS_KEY_PREFIX}${code}`,
-    ]);
-    return exists > 0;
-  }
-  if (hasBlobStorage()) {
-    const existing = await loadRoom(code);
-    return existing !== null;
-  }
-  pruneExpiredMemoryRooms(Date.now());
-  return roomStore.has(code);
+async function sleepJitterMs(attempt: number): Promise<void> {
+  const base = 10 * (attempt + 1);
+  const jitter = randomInt(20);
+  await new Promise((resolve) => setTimeout(resolve, base + jitter));
 }
 
 async function mutateRoom<T>(
@@ -270,24 +425,56 @@ async function mutateRoom<T>(
   mutator: (room: MultiplayerRoom) => { save: boolean; delete?: boolean; result: T }
 ): Promise<T> {
   const code = normalizeRoomCode(rawCode);
-  const room = await loadRoom(code);
-  if (!room) {
-    throw new RoomError(404, 'ROOM_NOT_FOUND', 'ไม่พบห้องนี้ หรือห้องหมดอายุแล้ว');
+  const adapter = getStorageAdapter();
+  const ttlMs = getRoomTtlMs();
+
+  for (let attempt = 0; attempt <= MAX_CAS_RETRIES; attempt += 1) {
+    const record = await adapter.get(code);
+    if (!record) {
+      throw new RoomError(404, 'ROOM_NOT_FOUND', 'ไม่พบห้องนี้ หรือห้องหมดอายุแล้ว');
+    }
+
+    const room = normalizeLoadedRoom(record.room, Date.now());
+    const expectedVersion = room.roomVersion;
+    const outcome = mutator(room);
+
+    if (outcome.delete) {
+      await adapter.delete(code);
+      return outcome.result;
+    }
+
+    if (!outcome.save) {
+      return outcome.result;
+    }
+
+    room.roomVersion = expectedVersion + 1;
+    const ok = await adapter.updateCas(room, expectedVersion, ttlMs, record.etag);
+    if (ok) {
+      return outcome.result;
+    }
+
+    if (attempt < MAX_CAS_RETRIES) {
+      await sleepJitterMs(attempt);
+    }
   }
 
-  const outcome = mutator(room);
-  if (outcome.delete) {
-    await deleteRoom(code);
-    return outcome.result;
-  }
-  if (outcome.save) {
-    await saveRoom(room);
-  }
-  return outcome.result;
+  throw new RoomError(
+    409,
+    'ROOM_CONFLICT',
+    'มีผู้เล่นหลายคนอัปเดตห้องพร้อมกัน กรุณาลองอีกครั้ง'
+  );
 }
 
 export function normalizeRoomCode(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cleaned = raw.trim().toUpperCase();
+  if (!ROOM_CODE_REGEX.test(cleaned)) {
+    throw new RoomError(
+      400,
+      'INVALID_CODE',
+      'รหัสห้องต้องเป็นตัวอักษรภาษาอังกฤษหรือตัวเลข 4 ตัว'
+    );
+  }
+  return cleaned;
 }
 
 function sanitizePlayerName(raw: string): string {
@@ -312,20 +499,6 @@ function randomRoomCode(): string {
     code += ROOM_CODE_ALPHABET[randomInt(ROOM_CODE_ALPHABET.length)];
   }
   return code;
-}
-
-async function generateRoomCode(): Promise<string> {
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    const code = randomRoomCode();
-    if (!(await hasRoom(code))) {
-      return code;
-    }
-  }
-  throw new RoomError(
-    503,
-    'ROOM_CAPACITY',
-    'ไม่สามารถสร้างรหัสห้องได้ในขณะนี้ กรุณาลองใหม่'
-  );
 }
 
 function formatSpeakerLabel(
@@ -360,6 +533,28 @@ export function formatCombinedMultiplayerInput(
   return `การกระทำของผู้เล่นทุกคนในเทิร์นนี้:\n${lines.join('\n')}`;
 }
 
+function getPendingActionSummaries(room: MultiplayerRoom): RoomActionSummary[] {
+  return Object.values(room.pendingActions)
+    .sort((a, b) => a.submittedAt - b.submittedAt)
+    .map((a) => ({
+      playerName: a.playerName,
+      text: a.text,
+    }));
+}
+
+function transferHost(room: MultiplayerRoom, newHostId: string): void {
+  room.hostId = newHostId;
+  for (const player of room.players) {
+    player.isHost = player.id === newHostId;
+  }
+}
+
+function isHostStale(room: MultiplayerRoom, now: number): boolean {
+  const host = room.players.find((p) => p.id === room.hostId);
+  if (!host) return true;
+  return now - host.lastSeenAt > HOST_STALE_MS;
+}
+
 function toPublicView(
   room: MultiplayerRoom,
   viewerPlayerId?: string | null
@@ -368,16 +563,28 @@ function toPublicView(
     ? room.players.find((p) => p.id === viewerPlayerId) ?? null
     : null;
   const selfPending = self ? room.pendingActions[self.id] : undefined;
-  const selfSecretWhisper =
-    self &&
-    room.secretWhisper &&
-    room.secretWhisper.targetPlayerName.trim().toLowerCase() ===
+
+  let selfSecretWhisper: string | null = null;
+  if (self && room.secretWhisper) {
+    if (room.secretWhisper.targetPublicId !== undefined) {
+      if (room.secretWhisper.targetPublicId === self.publicId) {
+        selfSecretWhisper = room.secretWhisper.text;
+      }
+    } else if (
+      room.secretWhisper.targetPlayerName.trim().toLowerCase() ===
       self.name.trim().toLowerCase()
-      ? room.secretWhisper.text
-      : null;
+    ) {
+      selfSecretWhisper = room.secretWhisper.text;
+    }
+  }
 
   const publicCurrentTurn: DirectorTurnResponse = { ...room.currentTurn };
   delete publicCurrentTurn.secretWhisper;
+
+  const publicBlueprint: StoryBlueprint = {
+    ...room.blueprint,
+    truthSheet: '',
+  };
 
   return {
     code: room.code,
@@ -385,7 +592,7 @@ function toPublicView(
     storyId: room.storyId,
     storyTitle: room.blueprint.title,
     storySubtitle: room.blueprint.subtitle,
-    blueprint: room.blueprint,
+    blueprint: publicBlueprint,
     players: room.players.map((p) => ({
       publicId: p.publicId,
       name: p.name,
@@ -405,6 +612,7 @@ function toPublicView(
     peakTension: room.peakTension ?? room.gameState.tension,
     selfSecretWhisper,
     currentTurn: publicCurrentTurn,
+    pendingActionSummaries: getPendingActionSummaries(room),
     lastTurnActions: room.lastTurnActions,
     transcript: room.transcript,
     updatedAt: room.updatedAt,
@@ -425,8 +633,9 @@ export async function createRoom(params: {
 
   const hostName = sanitizePlayerName(params.hostName);
   const hostId = generateSecretPlayerId();
-  const code = await generateRoomCode();
   const initialState = createGameState(blueprint);
+  const adapter = getStorageAdapter();
+  const ttlMs = getRoomTtlMs();
 
   const hostPlayer: RoomPlayer = {
     id: hostId,
@@ -437,32 +646,43 @@ export async function createRoom(params: {
     lastSeenAt: now,
   };
 
-  const room: MultiplayerRoom = {
-    code,
-    status: 'lobby',
-    storyId: blueprint.id,
-    blueprint,
-    hostId,
-    players: [hostPlayer],
-    gameState: initialState,
-    peakTension: initialState.tension,
-    currentTurn: blueprint.openingTurn,
-    secretWhisper: null,
-    turnVersion: 0,
-    pendingActions: {},
-    lastTurnActions: [],
-    transcript: [],
-    createdAt: now,
-    updatedAt: now,
-  };
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const code = randomRoomCode();
+    const room: MultiplayerRoom = {
+      code,
+      roomVersion: 1,
+      status: 'lobby',
+      storyId: blueprint.id,
+      blueprint,
+      hostId,
+      players: [hostPlayer],
+      gameState: initialState,
+      peakTension: initialState.tension,
+      currentTurn: blueprint.openingTurn,
+      secretWhisper: null,
+      turnVersion: 0,
+      pendingActions: {},
+      lastTurnActions: [],
+      transcript: [],
+      createdAt: now,
+      updatedAt: now,
+    };
 
-  await saveRoom(room);
+    const created = await adapter.create(room, ttlMs);
+    if (created) {
+      return {
+        code,
+        playerId: hostId,
+        room: toPublicView(room, hostId),
+      };
+    }
+  }
 
-  return {
-    code,
-    playerId: hostId,
-    room: toPublicView(room, hostId),
-  };
+  throw new RoomError(
+    503,
+    'ROOM_CAPACITY',
+    'ไม่สามารถสร้างรหัสห้องได้ในขณะนี้ กรุณาลองใหม่'
+  );
 }
 
 export async function getRoom(
@@ -470,8 +690,37 @@ export async function getRoom(
   playerId?: string | null
 ): Promise<RoomPublicView | null> {
   const code = normalizeRoomCode(rawCode);
-  const room = await loadRoom(code);
-  if (!room) return null;
+  const adapter = getStorageAdapter();
+  const record = await adapter.get(code);
+  if (!record) return null;
+
+  const now = Date.now();
+  const room = normalizeLoadedRoom(record.room, now);
+
+  if (playerId) {
+    const self = room.players.find((p) => p.id === playerId);
+    if (self) {
+      const needsHeartbeat = now - self.lastSeenAt > HEARTBEAT_THROTTLE_MS;
+      const shouldClaimStaleHost =
+        room.status === 'playing' &&
+        room.hostId !== self.id &&
+        isHostStale(room, now);
+
+      if (needsHeartbeat || shouldClaimStaleHost) {
+        const expectedVersion = room.roomVersion;
+        self.lastSeenAt = now;
+        if (shouldClaimStaleHost) {
+          transferHost(room, self.id);
+        }
+        room.updatedAt = now;
+        room.roomVersion = expectedVersion + 1;
+        // Best-effort CAS heartbeat — ignore conflicts so polling never fails
+        await adapter
+          .updateCas(room, expectedVersion, getRoomTtlMs(), record.etag)
+          .catch(() => false);
+      }
+    }
+  }
 
   return toPublicView(room, playerId);
 }
@@ -503,11 +752,17 @@ export async function joinRoom(
       );
     }
 
-    const duplicateCount = room.players.filter(
-      (p) => p.name.toLowerCase() === baseName.toLowerCase()
-    ).length;
-    const finalName =
-      duplicateCount > 0 ? `${baseName} (${duplicateCount + 1})` : baseName;
+    const existingNames = new Set(
+      room.players.map((p) => p.name.trim().toLowerCase())
+    );
+    let finalName = baseName;
+    if (existingNames.has(finalName.toLowerCase())) {
+      let suffix = 2;
+      while (existingNames.has(`${baseName} (${suffix})`.toLowerCase())) {
+        suffix += 1;
+      }
+      finalName = `${baseName} (${suffix})`;
+    }
 
     room.players.push({
       id: playerId,
@@ -542,13 +797,20 @@ export async function startRoom(
     }
 
     const now = Date.now();
+    const host = room.players.find((p) => p.id === playerId);
+    if (host) host.lastSeenAt = now;
+
     room.status = 'playing';
     room.peakTension = room.gameState.tension;
     room.secretWhisper = null;
     room.turnVersion = 1;
     room.pendingActions = {};
     room.lastTurnActions = [];
-    room.transcript = segmentsToTranscript(room.blueprint, room.currentTurn, 1);
+    room.transcript = segmentsToTranscript(
+      room.blueprint,
+      room.currentTurn,
+      1
+    ).slice(-MAX_TRANSCRIPT_ENTRIES);
     room.updatedAt = now;
 
     return { save: true, result: toPublicView(room, playerId) };
@@ -560,14 +822,27 @@ export async function rematchRoom(
   playerId: string
 ): Promise<RoomPublicView> {
   return mutateRoom(rawCode, (room) => {
+    const now = Date.now();
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
+    }
     if (room.hostId !== playerId) {
-      throw new RoomError(403, 'HOST_ONLY', 'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มใหม่ได้');
+      if (isHostStale(room, now)) {
+        transferHost(room, playerId);
+      } else {
+        throw new RoomError(
+          403,
+          'HOST_ONLY',
+          'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มใหม่ได้'
+        );
+      }
     }
     if (room.status === 'resolving') {
       throw new RoomError(409, 'ROOM_RESOLVING', 'AI กำลังประมวลผลเทิร์นนี้อยู่');
     }
 
-    const now = Date.now();
+    player.lastSeenAt = now;
     room.gameState = createGameState(room.blueprint);
     room.peakTension = room.gameState.tension;
     room.currentTurn = room.blueprint.openingTurn;
@@ -580,7 +855,7 @@ export async function rematchRoom(
       room.blueprint,
       room.currentTurn,
       room.turnVersion
-    );
+    ).slice(-MAX_TRANSCRIPT_ENTRIES);
     room.updatedAt = now;
 
     return { save: true, result: toPublicView(room, playerId) };
@@ -606,17 +881,22 @@ export async function resolveRoomTurn(
 
   // Phase 1: Atomically claim the `resolving` lock via CAS so only 1 serverless instance calls the LLM
   const claimed = await mutateRoom<ClaimResult>(rawCode, (room) => {
+    const now = Date.now();
     const player = room.players.find((p) => p.id === requesterId);
     if (!player) {
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
 
     if (options?.force && room.hostId !== requesterId) {
-      throw new RoomError(
-        403,
-        'HOST_ONLY',
-        'เฉพาะเจ้าของห้องเท่านั้นที่กดให้ AI ตัดสินก่อนได้'
-      );
+      if (isHostStale(room, now)) {
+        transferHost(room, requesterId);
+      } else {
+        throw new RoomError(
+          403,
+          'HOST_ONLY',
+          'เฉพาะเจ้าของห้องเท่านั้นที่กดให้ AI ตัดสินก่อนได้'
+        );
+      }
     }
 
     if (room.status === 'resolving') {
@@ -646,8 +926,9 @@ export async function resolveRoomTurn(
       );
     }
 
+    player.lastSeenAt = now;
     room.status = 'resolving';
-    room.updatedAt = Date.now();
+    room.updatedAt = now;
 
     return {
       save: true,
@@ -691,52 +972,39 @@ export async function resolveRoomTurn(
 
     // Phase 2: Persist resolved turn via CAS (preserves any player who late-joined during LLM generation)
     return await mutateRoom(claimed.code, (room) => {
-      const nextTension = Math.max(
-        0,
-        Math.min(100, room.gameState.tension + (turn.tensionDelta || 0))
-      );
-      const mergedClues = Array.from(
-        new Set([...room.gameState.cluesFound, ...(turn.newClues || [])])
+      const updatedState = applyTurnToGameState(
+        room.gameState,
+        turn,
+        combinedInput,
+        { maxHistory: MAX_HISTORY_ENTRIES }
       );
 
-      const updatedState: GameState = {
-        ...room.gameState,
-        clockTime: turn.clockTime,
-        currentBeat: turn.currentBeat,
-        turnCount: room.gameState.turnCount + 1,
-        tension: nextTension,
-        trust: {
-          mint: Math.max(
-            0,
-            Math.min(
-              100,
-              room.gameState.trust.mint + (turn.trustDelta?.mint || 0)
-            )
-          ),
-          knight: Math.max(
-            0,
-            Math.min(
-              100,
-              room.gameState.trust.knight + (turn.trustDelta?.knight || 0)
-            )
-          ),
-        },
-        cluesFound: mergedClues,
-        history: [
-          ...room.gameState.history,
-          { role: 'user', summary: combinedInput },
-          {
-            role: 'director',
-            summary: turn.segments.map((s) => s.text).join(' '),
-          },
-        ],
-        worldState: turn.worldState ?? room.gameState.worldState,
-        inkStateJson: turn.inkStateJson ?? room.gameState.inkStateJson,
-        ended: turn.ended,
-        endingId: turn.endingId,
-        endingTitle: turn.endingTitle,
-        endingSummary: turn.endingSummary,
-      };
+      let resolvedWhisper: MultiplayerRoom['secretWhisper'] = null;
+      if (turn.secretWhisper) {
+        const targetNorm = turn.secretWhisper.targetPlayerName
+          .trim()
+          .toLowerCase();
+        const matchedPlayer = room.players.find(
+          (p) => p.name.trim().toLowerCase() === targetNorm
+        );
+        const resolvedName =
+          matchedPlayer?.name ?? turn.secretWhisper.targetPlayerName.trim();
+        resolvedWhisper = {
+          targetPlayerName: resolvedName,
+          text: turn.secretWhisper.text,
+          targetPublicId: matchedPlayer?.publicId ?? null,
+        };
+
+        const whisperHistoryEntry = {
+          role: 'director' as const,
+          summary: `[กระซิบส่วนตัวถึง ${resolvedName}: ${turn.secretWhisper.text}]`,
+        };
+        const appended = [...updatedState.history, whisperHistoryEntry];
+        updatedState.history =
+          appended.length <= MAX_HISTORY_ENTRIES
+            ? appended
+            : [appended[0], ...appended.slice(-(MAX_HISTORY_ENTRIES - 1))];
+      }
 
       const nextVersion = room.turnVersion + 1;
       const playerEntries: RoomTranscriptEntry[] = actionSummaries.map(
@@ -759,9 +1027,9 @@ export async function resolveRoomTurn(
 
       room.peakTension = Math.max(
         room.peakTension ?? room.gameState.tension,
-        nextTension
+        updatedState.tension
       );
-      room.secretWhisper = turn.secretWhisper ?? null;
+      room.secretWhisper = resolvedWhisper;
       room.gameState = updatedState;
       room.currentTurn = sanitizedTurn;
       room.turnVersion = nextVersion;
@@ -771,7 +1039,7 @@ export async function resolveRoomTurn(
         ...room.transcript,
         ...playerEntries,
         ...directorEntries,
-      ];
+      ].slice(-MAX_TRANSCRIPT_ENTRIES);
       room.status = turn.ended ? 'ended' : 'playing';
       room.updatedAt = Date.now();
 
@@ -817,6 +1085,18 @@ export async function submitRoomAction(
       throw new RoomError(409, 'ROOM_NOT_PLAYING', 'ห้องไม่ได้อยู่ในสถานะกำลังเล่น');
     }
 
+    // Idempotent: if player already submitted for this turn, return current state without overwriting
+    if (room.pendingActions[player.id]) {
+      return {
+        save: false,
+        result: {
+          code: room.code,
+          allSubmitted: false,
+          view: toPublicView(room, playerId),
+        },
+      };
+    }
+
     const now = Date.now();
     player.lastSeenAt = now;
     room.pendingActions[player.id] = {
@@ -855,20 +1135,29 @@ export async function leaveRoom(
   playerId: string
 ): Promise<{ deleted: boolean; room: RoomPublicView | null }> {
   const code = normalizeRoomCode(rawCode);
-  const existing = await loadRoom(code);
+  const adapter = getStorageAdapter();
+  const existing = await adapter.get(code);
   if (!existing) {
     return { deleted: true, room: null };
   }
 
   try {
-    return await mutateRoom<{ deleted: boolean; room: RoomPublicView | null }>(
-      code,
-      (room) => {
+    const outcome = await mutateRoom<{
+      deleted: boolean;
+      room: RoomPublicView | null;
+      shouldAutoResolve: boolean;
+      nextHostId: string | null;
+    }>(code, (room) => {
       const idx = room.players.findIndex((p) => p.id === playerId);
       if (idx === -1) {
         return {
           save: false,
-          result: { deleted: false, room: toPublicView(room, null) },
+          result: {
+            deleted: false,
+            room: toPublicView(room, null),
+            shouldAutoResolve: false,
+            nextHostId: null,
+          },
         };
       }
 
@@ -879,21 +1168,43 @@ export async function leaveRoom(
         return {
           save: false,
           delete: true,
-          result: { deleted: true, room: null },
+          result: {
+            deleted: true,
+            room: null,
+            shouldAutoResolve: false,
+            nextHostId: null,
+          },
         };
       }
 
       if (room.hostId === playerId) {
-        room.hostId = room.players[0].id;
-        room.players[0].isHost = true;
+        transferHost(room, room.players[0].id);
       }
 
       room.updatedAt = Date.now();
+      const shouldAutoResolve =
+        room.status === 'playing' &&
+        !room.gameState.ended &&
+        room.players.length > 0 &&
+        room.players.every((p) => Boolean(room.pendingActions[p.id]));
+
       return {
         save: true,
-        result: { deleted: false, room: toPublicView(room, null) },
+        result: {
+          deleted: false,
+          room: toPublicView(room, null),
+          shouldAutoResolve,
+          nextHostId: room.hostId,
+        },
       };
     });
+
+    if (outcome.shouldAutoResolve && outcome.nextHostId) {
+      const resolvedRoom = await resolveRoomTurn(code, outcome.nextHostId);
+      return { deleted: false, room: resolvedRoom };
+    }
+
+    return { deleted: outcome.deleted, room: outcome.room };
   } catch (error) {
     if (error instanceof RoomError && error.code === 'ROOM_NOT_FOUND') {
       return { deleted: true, room: null };

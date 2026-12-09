@@ -1,10 +1,17 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 
 const MAX_BUCKETS = 1000;
 const AUTH_FAIL_LIMIT = 8;
 const AUTH_FAIL_WINDOW_MS = 5 * 60_000;
-const requestLog = new Map<string, number[]>();
+
+const globalForRateLimit = globalThis as typeof globalThis & {
+  __ivoiceRateLimitLog?: Map<string, number[]>;
+};
+
+const requestLog: Map<string, number[]> =
+  globalForRateLimit.__ivoiceRateLimitLog ?? new Map<string, number[]>();
+globalForRateLimit.__ivoiceRateLimitLog = requestLog;
 
 export interface RateLimitConfig {
   bucket: string;
@@ -18,6 +25,10 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
+export function resetRateLimitStoreForTests(): void {
+  requestLog.clear();
+}
+
 export function getEnvLimit(envKey: string, fallback: number): number {
   const raw = process.env[envKey]?.trim();
   if (!raw) return fallback;
@@ -25,26 +36,53 @@ export function getEnvLimit(envKey: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function getClientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
+function getRightmostHeaderHop(raw: string | null): string | null {
+  if (!raw) return null;
+  const parts = raw.split(',');
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const hop = parts[i]?.trim();
+    if (hop) return hop;
   }
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  return realIp || 'local';
+  return null;
 }
 
-function pruneStaleEntries(now: number, windowMs: number): void {
+export function getClientIp(request: Request): string {
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+
+  const vercelForwarded = getRightmostHeaderHop(
+    request.headers.get('x-vercel-forwarded-for')
+  );
+  if (vercelForwarded) return vercelForwarded;
+
+  const forwarded = getRightmostHeaderHop(
+    request.headers.get('x-forwarded-for')
+  );
+  if (forwarded) return forwarded;
+
+  return 'local';
+}
+
+function setBucketLru(key: string, timestamps: number[]): void {
+  requestLog.delete(key);
+  requestLog.set(key, timestamps);
+}
+
+function enforceBucketCap(now: number, windowMs: number): void {
   if (requestLog.size <= MAX_BUCKETS) return;
   const cutoff = now - windowMs;
   for (const [key, timestamps] of requestLog.entries()) {
     const recent = timestamps.filter((ts) => ts > cutoff);
     if (recent.length === 0) {
       requestLog.delete(key);
-    } else {
+    } else if (recent.length !== timestamps.length) {
       requestLog.set(key, recent);
     }
+  }
+  while (requestLog.size > MAX_BUCKETS) {
+    const oldestKey = requestLog.keys().next().value;
+    if (oldestKey === undefined) break;
+    requestLog.delete(oldestKey);
   }
 }
 
@@ -56,13 +94,17 @@ function decodeHeaderValue(raw: string): string {
   }
 }
 
+function sha256Digest(value: string): Buffer {
+  return createHash('sha256').update(value, 'utf8').digest();
+}
+
 function isAuthLockedOut(request: Request): { locked: boolean; retryAfterSec: number } {
   const now = Date.now();
   const cutoff = now - AUTH_FAIL_WINDOW_MS;
   const key = `auth-fail:${getClientIp(request)}`;
   const recent = (requestLog.get(key) ?? []).filter((ts) => ts > cutoff);
   if (recent.length >= AUTH_FAIL_LIMIT) {
-    requestLog.set(key, recent);
+    setBucketLru(key, recent);
     const oldest = recent[0] ?? now;
     return {
       locked: true,
@@ -80,14 +122,10 @@ export function checkPasscodeGate(request: Request): { authorized: boolean } {
 
   const rawHeader = request.headers.get('x-ivoice-code')?.trim() ?? '';
   const provided = decodeHeaderValue(rawHeader).trim();
-  const expectedBuf = Buffer.from(expected, 'utf8');
-  const providedBuf = Buffer.from(provided, 'utf8');
+  const expectedHash = sha256Digest(expected);
+  const providedHash = sha256Digest(provided);
 
-  if (expectedBuf.length !== providedBuf.length) {
-    return { authorized: false };
-  }
-
-  return { authorized: timingSafeEqual(expectedBuf, providedBuf) };
+  return { authorized: timingSafeEqual(expectedHash, providedHash) };
 }
 
 export function checkRateLimit(
@@ -99,20 +137,20 @@ export function checkRateLimit(
   const ip = getClientIp(request);
   const key = `${bucket}:${ip}`;
 
-  pruneStaleEntries(now, windowMs);
-
   const existing = requestLog.get(key) ?? [];
   const recent = existing.filter((ts) => ts > cutoff);
 
   if (recent.length >= limit) {
-    requestLog.set(key, recent);
+    setBucketLru(key, recent);
+    enforceBucketCap(now, windowMs);
     const oldest = recent[0] ?? now;
     const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
     return { allowed: false, remaining: 0, retryAfterSec };
   }
 
   recent.push(now);
-  requestLog.set(key, recent);
+  setBucketLru(key, recent);
+  enforceBucketCap(now, windowMs);
 
   return {
     allowed: true,
@@ -173,6 +211,13 @@ export function guardApiRequest(
   return null;
 }
 
+function payloadTooLargeResponse(): NextResponse {
+  return NextResponse.json(
+    { error: 'ข้อมูลมีขนาดใหญ่เกินกำหนด' },
+    { status: 413 }
+  );
+}
+
 export async function readJsonBodyWithLimit(
   request: Request,
   maxBytes: number
@@ -181,25 +226,39 @@ export async function readJsonBodyWithLimit(
   if (contentLength) {
     const declared = Number.parseInt(contentLength, 10);
     if (Number.isFinite(declared) && declared > maxBytes) {
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { error: 'ข้อมูลมีขนาดใหญ่เกินกำหนด' },
-          { status: 413 }
-        ),
-      };
+      return { ok: false, response: payloadTooLargeResponse() };
     }
   }
 
-  const raw = await request.text();
-  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { error: 'ข้อมูลมีขนาดใหญ่เกินกำหนด' },
-        { status: 413 }
-      ),
-    };
+  let raw: string;
+  if (request.body) {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return { ok: false, response: payloadTooLargeResponse() };
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    raw = Buffer.concat(chunks, totalBytes).toString('utf8');
+  } else {
+    raw = await request.text();
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+      return { ok: false, response: payloadTooLargeResponse() };
+    }
   }
 
   try {

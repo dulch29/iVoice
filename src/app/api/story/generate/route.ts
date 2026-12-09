@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { generateCustomEpisode } from '@/lib/ai/episode-generator';
 import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
 
+export const maxDuration = 60;
+
 const GenerateRequestSchema = z.object({
   prompt: z.string().trim().min(2).max(300),
 });

@@ -49,11 +49,12 @@ import type { StoryBlueprint } from '@/stories/types';
 
 const BUILTIN_SUMMARIES = listStorySummaries();
 
-type MenuPanel = null | 'episodes' | 'mode' | 'options' | 'credits';
+type MenuPanel = null | 'episodes' | 'mode' | 'howto' | 'options' | 'credits';
 
 const PANEL_TITLES: Record<Exclude<MenuPanel, null>, string> = {
   episodes: 'เลือกตอน (Episodes)',
   mode: 'โหมดการเล่น (Mode)',
+  howto: 'วิธีเล่น (How to Play)',
   options: 'ตั้งค่า (Options)',
   credits: 'เครดิต (Credits)',
 };
@@ -441,6 +442,11 @@ export function StartScreen({
       hint: options.defaultDrivingMode
         ? 'ค่าเริ่มต้น: โหมดขับรถ · Solo / Co-op'
         : 'ค่าเริ่มต้น: Solo · Co-op / ขับรถ',
+    },
+    {
+      id: 'howto',
+      label: 'How to Play',
+      hint: 'วิธีเล่น · ปุ่มลัด · ใส่หูฟัง',
     },
     {
       id: 'options',
@@ -986,6 +992,73 @@ export function StartScreen({
                         : 'เบราว์เซอร์นี้ไม่รองรับการสั่งงานด้วยเสียง (Web Speech) จึงไม่สามารถใช้โหมดขับรถได้'}
                     </span>
                   </button>
+                </div>
+              )}
+
+              {/* HOW TO PLAY PANEL */}
+              {activePanel === 'howto' && (
+                <div className="flex flex-col gap-4 text-xs">
+                  <ol className="flex flex-col gap-2.5">
+                    <li className="rounded-md border border-border bg-zinc-950/90 p-3">
+                      <p className="font-medium text-foreground">
+                        1. ใส่หูฟังแล้วฟังเบาะแสจากเสียง
+                      </p>
+                      <p className="mt-1 leading-relaxed text-muted-foreground">
+                        เกมออกแบบให้ฟังเสียงรอบทิศทางและโทนเสียงตัวละครเป็นหลัก
+                        คำพูดขัดกันและเสียงพื้นหลังคือเบาะแสจริง
+                      </p>
+                    </li>
+                    <li className="rounded-md border border-border bg-zinc-950/90 p-3">
+                      <p className="font-medium text-foreground">
+                        2. โต้ตอบได้อิสระ — ไม่บังคับตามตัวเลือก
+                      </p>
+                      <p className="mt-1 leading-relaxed text-muted-foreground">
+                        กดเลือกแนวทางที่แนะนำ หรือกดไมค์พูด/พิมพ์ทำอะไรนอกกรอบก็ได้
+                        (ซักถาม จับพิรุธ ตรวจของ หรือหนี) AI จะจำลองผลลัพธ์จริงพร้อมราคา
+                      </p>
+                    </li>
+                    <li className="rounded-md border border-border bg-zinc-950/90 p-3">
+                      <p className="font-medium text-foreground">
+                        3. แข่งกับเวลา 15 นาที เพื่อปลดล็อกฉากจบ
+                      </p>
+                      <p className="mt-1 leading-relaxed text-muted-foreground">
+                        แต่ละตอนมีหลายฉากจบ (True / Survival / Dark Twist / Secret)
+                        เปิดปุ่ม “บันทึก” ดูเป้าหมาย ของติดตัว และเบาะแสที่พบได้ตลอด
+                      </p>
+                    </li>
+                  </ol>
+
+                  <div className="rounded-md border border-border bg-zinc-950/90 p-3">
+                    <p className="mb-2 font-medium text-foreground">
+                      ปุ่มลัดบนคอมพิวเตอร์
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+                      <span>
+                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
+                          1–3
+                        </kbd>{' '}
+                        เลือกตัวเลือก
+                      </span>
+                      <span>
+                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
+                          Space
+                        </kbd>{' '}
+                        กดค้างพูด
+                      </span>
+                      <span>
+                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
+                          N
+                        </kbd>{' '}
+                        เปิด/ปิดบันทึก
+                      </span>
+                      <span>
+                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
+                          M
+                        </kbd>{' '}
+                        ปิด/เปิดเสียง
+                      </span>
+                    </div>
+                  </div>
                 </div>
               )}
 

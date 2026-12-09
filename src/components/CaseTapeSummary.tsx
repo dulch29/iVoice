@@ -9,15 +9,53 @@ export interface CaseTapePlayer {
   isHost?: boolean;
 }
 
+export interface CaseTapeTrustItem {
+  name: string;
+  value: number;
+}
+
+export function resolveEndingTier(
+  endingId?: string,
+  endingTitle?: string
+): { label: string; variant: 'crimson' | 'default' | 'muted' } {
+  const combined = `${endingId ?? ''} ${endingTitle ?? ''}`;
+  if (
+    /secret|เทปม้วนเดิม|ตีสองรอบที่สอง|ผู้ชมคนที่สอง/i.test(combined)
+  ) {
+    return { label: 'Secret Ending', variant: 'crimson' };
+  }
+  if (
+    /true|release|last_listener|clean|ปลดปล่อย|หน้ากากที่หลุดออก|ผู้ฟังคนสุดท้าย/i.test(
+      combined
+    )
+  ) {
+    return { label: 'True Ending', variant: 'crimson' };
+  }
+  if (
+    /dark|no_shadow|empty_seat|ไม่มีเงา|ว่างเปล่า|กินรวบ|ที่นั่งข้างคนขับ|เพื่อนที่หวังดีที่สุด/i.test(
+      combined
+    )
+  ) {
+    return { label: 'Dark Twist', variant: 'crimson' };
+  }
+  if (/escape|survive|รอด|หนี/i.test(combined)) {
+    return { label: 'Survival Ending', variant: 'default' };
+  }
+  return { label: 'Bad Ending', variant: 'muted' };
+}
+
 export interface CaseTapeSummaryProps {
   storyId?: string;
   endingIds?: string[];
+  endingId?: string;
   storyTitle: string;
   clockTime: string;
   endingTitle?: string;
   endingSummary?: string;
   cluesCount: number;
+  totalKeyClues?: number;
   peakTension: number;
+  castTrust?: CaseTapeTrustItem[];
   players?: CaseTapePlayer[];
   shareCopied: boolean;
   onCopyShare: () => void;
@@ -32,12 +70,15 @@ export interface CaseTapeSummaryProps {
 export function CaseTapeSummary({
   storyId,
   endingIds,
+  endingId,
   storyTitle,
   clockTime,
   endingTitle,
   endingSummary,
   cluesCount,
+  totalKeyClues,
   peakTension,
+  castTrust,
   players,
   shareCopied,
   onCopyShare,
@@ -48,13 +89,16 @@ export function CaseTapeSummary({
   secondaryActionLabel,
   onSecondaryAction,
 }: CaseTapeSummaryProps) {
+  const tier = resolveEndingTier(endingId, endingTitle);
+
   return (
     <section
-      className="w-full space-y-4 rounded-md border border-border bg-card p-4 text-left sm:p-6"
+      className="ivoice-panel-enter w-full space-y-4 rounded-md border border-border bg-card p-4 text-left sm:p-6"
       aria-label="สรุปเหตุการณ์"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={tier.variant}>{tier.label}</Badge>
           <span className="font-mono text-xs text-red-400">
             สิ้นสุดเทป · {clockTime} น.
           </span>
@@ -88,7 +132,9 @@ export function CaseTapeSummary({
         <div className="flex min-w-0 flex-col justify-between">
           <dt className="text-xs leading-snug text-muted-foreground">เบาะแสที่พบ</dt>
           <dd className="mt-2 font-mono text-sm font-medium text-foreground tabular-nums">
-            {cluesCount} ชิ้น
+            {typeof totalKeyClues === 'number' && totalKeyClues > 0
+              ? `${cluesCount} / ${totalKeyClues} ชิ้น`
+              : `${cluesCount} ชิ้น`}
           </dd>
         </div>
         <div className="flex min-w-0 flex-col justify-between">
@@ -98,6 +144,28 @@ export function CaseTapeSummary({
           </dd>
         </div>
       </dl>
+
+      {castTrust && castTrust.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-muted-foreground">ความไว้ใจท้ายเรื่อง</span>
+          <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+            {castTrust.map((c) => (
+              <span key={c.name} className="text-zinc-200">
+                {c.name}{' '}
+                <span className="text-muted-foreground">
+                  {Math.round(c.value)}%
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {endingIds && endingIds.length > 1 && (
+        <p className="border-l-2 border-zinc-700 pl-3 text-xs leading-relaxed text-muted-foreground">
+          ยังมีฉากจบอื่นซ่อนอยู่ — ลองเก็บเบาะแสให้ครบหรือเลือกเส้นทางตรงข้ามในรอบถัดไป
+        </p>
+      )}
 
       {players && players.length > 0 && (
         <div className="space-y-2">

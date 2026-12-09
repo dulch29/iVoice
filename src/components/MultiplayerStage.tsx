@@ -28,6 +28,10 @@ import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
 import {
+  diffTurnConsequences,
+  type ConsequenceItem,
+} from '@/lib/story/consequence-feed';
+import {
   getGameOptions,
   updateGameOptions,
   useGameOptions,
@@ -96,17 +100,21 @@ export function MultiplayerStage({
   const [shareCopied, setShareCopied] = useState(false);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [endingRevealed, setEndingRevealed] = useState(false);
+  const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
   const missCountRef = useRef(0);
   const pollDelayRef = useRef(BASE_POLL_INTERVAL_MS);
   const roomRef = useRef<RoomPublicView>(initialRoom);
+  const prevGameStateRef = useRef(initialRoom.gameState);
   const prevClueCountRef = useRef(initialRoom.gameState.cluesFound.length);
   const lastWhisperRef = useRef<string | null>(null);
   const leftExplicitlyRef = useRef(false);
   const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clueToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const consequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isResolvingRef = useRef(initialRoom.status === 'resolving');
   const handleForceResolveRef = useRef<
@@ -263,13 +271,22 @@ export function MultiplayerStage({
     }
 
     // Reset clue tracking on rematch for both host and guests
-    if (
+    const isReset =
       latest.gameState.turnCount <= 1 ||
-      latest.gameState.cluesFound.length < prevClueCountRef.current
-    ) {
+      latest.gameState.cluesFound.length < prevClueCountRef.current;
+    if (isReset) {
       prevClueCountRef.current = 0;
       lastWhisperRef.current = null;
     }
+
+    const turnConsequences = isReset
+      ? []
+      : diffTurnConsequences(
+          prevGameStateRef.current,
+          latest.gameState,
+          latest.blueprint
+        );
+    prevGameStateRef.current = latest.gameState;
 
     const foundNewClue =
       latest.gameState.cluesFound.length > prevClueCountRef.current;
@@ -285,7 +302,18 @@ export function MultiplayerStage({
         if (foundNewClue) {
           triggerClueFeedback(newestClue);
         }
+        if (turnConsequences.length > 0) {
+          setConsequences(turnConsequences);
+          if (consequenceTimerRef.current) {
+            clearTimeout(consequenceTimerRef.current);
+          }
+          consequenceTimerRef.current = setTimeout(
+            () => setConsequences([]),
+            4500
+          );
+        }
         if (latest.gameState.ended) {
+          setEndingRevealed(true);
           engineRef.current?.playSfx(
             resolveEndingSfx(
               latest.gameState.endingId,
@@ -601,6 +629,8 @@ export function MultiplayerStage({
       }
       prevClueCountRef.current = 0;
       lastWhisperRef.current = null;
+      setEndingRevealed(false);
+      setConsequences([]);
       setRoom(data.room);
       setIsRematching(false);
     } catch {
@@ -709,6 +739,9 @@ export function MultiplayerStage({
 
   const handleSkipAudio = () => {
     skipAudio(currentTurn.segments);
+    if (gameState.ended) {
+      setEndingRevealed(true);
+    }
   };
 
   const handleReplayTurn = async () => {
@@ -917,6 +950,24 @@ export function MultiplayerStage({
         ended={gameState.ended}
       />
 
+      {blueprint.goal && !gameState.ended && (
+        <button
+          type="button"
+          onClick={() => setShowNotes(true)}
+          aria-label="เปิดดูเป้าหมายและบันทึกเหตุการณ์"
+          className="relative z-20 mt-2 flex w-full cursor-pointer items-center justify-between gap-3 rounded border border-border/70 bg-card/70 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="truncate">
+            <span className="font-medium text-zinc-200">เป้าหมาย: </span>
+            {blueprint.goal}
+          </span>
+          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+            ช่วง {Math.min(gameState.currentBeat, blueprint.beats.length)}/
+            {blueprint.beats.length}
+          </span>
+        </button>
+      )}
+
       <StageNotesDrawer
         open={showNotes}
         onClose={() => setShowNotes(false)}
@@ -1070,6 +1121,28 @@ export function MultiplayerStage({
           </p>
         )}
 
+        {consequences.length > 0 && !gameState.ended && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-center gap-2"
+          >
+            {consequences.map((item) => (
+              <span
+                key={item.id}
+                className={`ivoice-popover-enter border-l-2 bg-card/90 px-2.5 py-1 text-xs ${
+                  item.tone === 'warning'
+                    ? 'border-red-700 text-red-300'
+                    : item.tone === 'positive'
+                      ? 'border-emerald-600 text-zinc-200'
+                      : 'border-zinc-600 text-muted-foreground'
+                }`}
+              >
+                {item.label}
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="min-h-[44px] flex items-center justify-center">
           {isPlayingQueue ? (
             <Button
@@ -1105,34 +1178,57 @@ export function MultiplayerStage({
       {/* Co-op Action Footer */}
       <footer className="relative z-20 border-t border-border pt-5">
         {gameState.ended ? (
-          <CaseTapeSummary
-            storyId={blueprint.id}
-            endingIds={blueprint.endings.map((e) => e.id)}
-            storyTitle={blueprint.title}
-            clockTime={gameState.clockTime}
-            endingTitle={gameState.endingTitle}
-            endingSummary={gameState.endingSummary}
-            cluesCount={gameState.cluesFound.length}
-            peakTension={room.peakTension}
-            players={room.players.map((p) => ({
-              name: p.name,
-              isHost: p.isHost,
-            }))}
-            shareCopied={shareCopied}
-            onCopyShare={() => void handleCopyShare()}
-            onOpenNotes={() => setShowNotes(true)}
-            primaryActionLabel={
-              room.isHost
-                ? isRematching
-                  ? 'กำลังเริ่มใหม่...'
-                  : 'เล่นใหม่อีกครั้งพร้อมกัน'
-                : undefined
-            }
-            primaryActionDisabled={isRematching}
-            onPrimaryAction={room.isHost ? () => void handleRematch() : undefined}
-            secondaryActionLabel="ออกจากห้อง"
-            onSecondaryAction={() => void handleLeaveRoom()}
-          />
+          !endingRevealed && (isPlayingQueue || isBuffering) ? (
+            <div
+              role="status"
+              className="flex flex-col items-center gap-1 rounded-md border border-border bg-card/90 px-4 py-4 text-center"
+            >
+              <p className="text-sm font-medium text-zinc-200">
+                กำลังเล่นบทสรุปสุดท้าย...
+              </p>
+              <p className="text-xs text-muted-foreground">
+                รอฟังจนจบ หรือกด “ข้ามเสียง” ด้านบนเพื่อดูผลสรุปทันที
+              </p>
+            </div>
+          ) : (
+            <CaseTapeSummary
+              storyId={blueprint.id}
+              endingIds={blueprint.endings.map((e) => e.id)}
+              endingId={gameState.endingId}
+              storyTitle={blueprint.title}
+              clockTime={gameState.clockTime}
+              endingTitle={gameState.endingTitle}
+              endingSummary={gameState.endingSummary}
+              cluesCount={gameState.cluesFound.length}
+              totalKeyClues={blueprint.keyClues?.length}
+              peakTension={room.peakTension}
+              castTrust={[
+                { name: blueprint.cast.mint.name, value: gameState.trust.mint },
+                {
+                  name: blueprint.cast.knight.name,
+                  value: gameState.trust.knight,
+                },
+              ]}
+              players={room.players.map((p) => ({
+                name: p.name,
+                isHost: p.isHost,
+              }))}
+              shareCopied={shareCopied}
+              onCopyShare={() => void handleCopyShare()}
+              onOpenNotes={() => setShowNotes(true)}
+              primaryActionLabel={
+                room.isHost
+                  ? isRematching
+                    ? 'กำลังเริ่มใหม่...'
+                    : 'เล่นใหม่อีกครั้งพร้อมกัน'
+                  : undefined
+              }
+              primaryActionDisabled={isRematching}
+              onPrimaryAction={room.isHost ? () => void handleRematch() : undefined}
+              secondaryActionLabel="ออกจากห้อง"
+              onSecondaryAction={() => void handleLeaveRoom()}
+            />
+          )
         ) : (
           <div className="flex flex-col gap-4">
             {actionError && (
@@ -1199,6 +1295,7 @@ export function MultiplayerStage({
                   }
                   voiceProvider={voiceProvider}
                   noThaiVoice={noThaiVoice}
+                  showFreeformTip={room.turnVersion <= 1}
                 />
 
                 {room.isHost && room.readyCount >= 1 && (

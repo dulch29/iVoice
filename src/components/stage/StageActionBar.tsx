@@ -25,6 +25,7 @@ export interface StageActionBarProps {
   voiceProvider?: VoiceProviderType | null;
   noThaiVoice?: boolean;
   showDevVoiceHint?: boolean;
+  showFreeformTip?: boolean;
 }
 
 export function StageActionBar({
@@ -47,6 +48,7 @@ export function StageActionBar({
   voiceProvider,
   noThaiVoice = false,
   showDevVoiceHint = false,
+  showFreeformTip = false,
 }: StageActionBarProps) {
   return (
     <div className="flex flex-col gap-4">
@@ -79,6 +81,11 @@ export function StageActionBar({
 
       {/* Primary Voice + Freeform Text Input (Bottom Thumb Zone) */}
       <div className="flex flex-col gap-2.5">
+        {showFreeformTip && !isDisabled && (
+          <p className="text-center text-xs text-muted-foreground">
+            เคล็ดลับ: กดตัวเลือกด้านบน หรือพูด/พิมพ์สั่งทำอะไรนอกกรอบก็ได้ — ระบบจะเล่นตามผลลัพธ์จริง
+          </p>
+        )}
         {micSupported ? (
           <Button
             type="button"

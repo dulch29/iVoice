@@ -31,6 +31,10 @@ import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
 import {
+  diffTurnConsequences,
+  type ConsequenceItem,
+} from '@/lib/story/consequence-feed';
+import {
   getGameOptions,
   updateGameOptions,
   useGameOptions,
@@ -97,6 +101,8 @@ export function GameStage() {
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [turnError, setTurnError] = useState('');
   const [peakTension, setPeakTension] = useState(25);
+  const [endingRevealed, setEndingRevealed] = useState(false);
+  const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
   const gameOptions = useGameOptions();
 
   const blueprint =
@@ -107,6 +113,7 @@ export function GameStage() {
   const sessionRef = useRef(0);
   const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clueToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const consequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoListenDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
@@ -433,6 +440,8 @@ export function GameStage() {
     setShowNotes(false);
     setTurnError('');
     setPeakTension(freshState.tension);
+    setEndingRevealed(false);
+    setConsequences([]);
     setSkippedCurrent(false);
     setDrivingMode(nextDriving);
     setDrivingPaused(false);
@@ -504,6 +513,8 @@ export function GameStage() {
     );
     setTurnError('');
     setPeakTension(run.gameState.tension);
+    setEndingRevealed(run.gameState.ended);
+    setConsequences([]);
     setSkippedCurrent(true);
     if (opts?.drivingMode !== undefined) {
       setDrivingMode(micSupported && opts.drivingMode);
@@ -524,6 +535,9 @@ export function GameStage() {
     clearAutoListenDelay();
     if (unheard.length > 0) {
       setTranscript((prev) => [...prev, ...unheard]);
+    }
+    if (gameState.ended) {
+      setEndingRevealed(true);
     }
   };
 
@@ -623,6 +637,11 @@ export function GameStage() {
         setCustomInput('');
         const turn = payload;
         const updatedState = applyTurnToGameState(gameState, turn, trimmed);
+        const turnConsequences = diffTurnConsequences(
+          gameState,
+          updatedState,
+          blueprint
+        );
         const foundNewClue =
           updatedState.cluesFound.length > gameState.cluesFound.length;
         const newestClue = foundNewClue
@@ -631,6 +650,9 @@ export function GameStage() {
           : undefined;
 
         gameEndedRef.current = updatedState.ended;
+        if (updatedState.ended) {
+          setEndingRevealed(false);
+        }
         setTranscript((prev) => [
           ...prev,
           {
@@ -651,13 +673,27 @@ export function GameStage() {
         isLoadingTurnRef.current = false;
         setIsLoadingTurn(false);
 
+        const surfaceConsequences = () => {
+          if (turnConsequences.length === 0) return;
+          setConsequences(turnConsequences);
+          if (consequenceTimerRef.current) {
+            clearTimeout(consequenceTimerRef.current);
+          }
+          consequenceTimerRef.current = setTimeout(
+            () => setConsequences([]),
+            4500
+          );
+        };
+
         const result = await playQueue(turn.segments, blueprint, {
           record: true,
           onComplete: () => {
             if (foundNewClue) {
               triggerClueFeedback(newestClue);
             }
+            surfaceConsequences();
             if (updatedState.ended) {
+              setEndingRevealed(true);
               engineRef.current?.playSfx(
                 resolveEndingSfx(updatedState.endingId, updatedState.tension)
               );
@@ -667,11 +703,15 @@ export function GameStage() {
           },
         });
 
-        // If playback was skipped on an ending turn, still play ending sting
-        if (!result.completed && updatedState.ended && session === sessionRef.current) {
-          engineRef.current?.playSfx(
-            resolveEndingSfx(updatedState.endingId, updatedState.tension)
-          );
+        // If playback was skipped on an ending turn, still reveal summary and play ending sting
+        if (!result.completed && session === sessionRef.current) {
+          surfaceConsequences();
+          if (updatedState.ended) {
+            setEndingRevealed(true);
+            engineRef.current?.playSfx(
+              resolveEndingSfx(updatedState.endingId, updatedState.tension)
+            );
+          }
         }
       } catch {
         if (session !== sessionRef.current) return;
@@ -1032,6 +1072,24 @@ export function GameStage() {
         onToggleDrivingMode={handleToggleDrivingMode}
       />
 
+      {blueprint.goal && !gameState.ended && (
+        <button
+          type="button"
+          onClick={() => setShowNotes(true)}
+          aria-label="เปิดดูเป้าหมายและบันทึกเหตุการณ์"
+          className="relative z-20 mt-2 flex w-full cursor-pointer items-center justify-between gap-3 rounded border border-border/70 bg-card/70 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="truncate">
+            <span className="font-medium text-zinc-200">เป้าหมาย: </span>
+            {blueprint.goal}
+          </span>
+          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+            ช่วง {Math.min(gameState.currentBeat, blueprint.beats.length)}/
+            {blueprint.beats.length}
+          </span>
+        </button>
+      )}
+
       <StageNotesDrawer
         open={showNotes}
         onClose={() => setShowNotes(false)}
@@ -1129,6 +1187,28 @@ export function GameStage() {
           </p>
         )}
 
+        {consequences.length > 0 && !gameState.ended && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-center gap-2"
+          >
+            {consequences.map((item) => (
+              <span
+                key={item.id}
+                className={`ivoice-popover-enter border-l-2 bg-card/90 px-2.5 py-1 text-xs ${
+                  item.tone === 'warning'
+                    ? 'border-red-700 text-red-300'
+                    : item.tone === 'positive'
+                      ? 'border-emerald-600 text-zinc-200'
+                      : 'border-zinc-600 text-muted-foreground'
+                }`}
+              >
+                {item.label}
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Dedicated non-nested Driving Mode tap target */}
         {effectiveDrivingMode && !gameState.ended && (
           <Button
@@ -1180,23 +1260,46 @@ export function GameStage() {
       {/* Voice-First Interaction Footer */}
       <footer className="relative z-20 border-t border-border pt-5">
         {gameState.ended ? (
-          <CaseTapeSummary
-            storyId={blueprint.id}
-            endingIds={blueprint.endings.map((e) => e.id)}
-            storyTitle={blueprint.title}
-            clockTime={gameState.clockTime}
-            endingTitle={gameState.endingTitle}
-            endingSummary={gameState.endingSummary}
-            cluesCount={gameState.cluesFound.length}
-            peakTension={peakTension}
-            shareCopied={shareCopied}
-            onCopyShare={() => void handleCopyShare()}
-            onOpenNotes={() => setShowNotes(true)}
-            primaryActionLabel="เล่นใหม่อีกครั้ง"
-            onPrimaryAction={() => void handleStartGame(blueprint)}
-            secondaryActionLabel="เลือกตลับเทปอื่น"
-            onSecondaryAction={handleBackToMenu}
-          />
+          !endingRevealed && (isPlayingQueue || isBuffering) ? (
+            <div
+              role="status"
+              className="flex flex-col items-center gap-1 rounded-md border border-border bg-card/90 px-4 py-4 text-center"
+            >
+              <p className="text-sm font-medium text-zinc-200">
+                กำลังเล่นบทสรุปสุดท้าย...
+              </p>
+              <p className="text-xs text-muted-foreground">
+                รอฟังจนจบ หรือกด “ข้ามเสียง” ด้านบนเพื่อดูผลสรุปทันที
+              </p>
+            </div>
+          ) : (
+            <CaseTapeSummary
+              storyId={blueprint.id}
+              endingIds={blueprint.endings.map((e) => e.id)}
+              endingId={gameState.endingId}
+              storyTitle={blueprint.title}
+              clockTime={gameState.clockTime}
+              endingTitle={gameState.endingTitle}
+              endingSummary={gameState.endingSummary}
+              cluesCount={gameState.cluesFound.length}
+              totalKeyClues={blueprint.keyClues?.length}
+              peakTension={peakTension}
+              castTrust={[
+                { name: blueprint.cast.mint.name, value: gameState.trust.mint },
+                {
+                  name: blueprint.cast.knight.name,
+                  value: gameState.trust.knight,
+                },
+              ]}
+              shareCopied={shareCopied}
+              onCopyShare={() => void handleCopyShare()}
+              onOpenNotes={() => setShowNotes(true)}
+              primaryActionLabel="เล่นใหม่อีกครั้ง"
+              onPrimaryAction={() => void handleStartGame(blueprint)}
+              secondaryActionLabel="เลือกตลับเทปอื่น"
+              onSecondaryAction={handleBackToMenu}
+            />
+          )
         ) : (
           <div className="flex flex-col gap-4">
             {turnError && (
@@ -1227,6 +1330,7 @@ export function GameStage() {
               voiceProvider={voiceProvider}
               noThaiVoice={noThaiVoice}
               showDevVoiceHint
+              showFreeformTip={gameState.turnCount === 0}
             />
           </div>
         )}

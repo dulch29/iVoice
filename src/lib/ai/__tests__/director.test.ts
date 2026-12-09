@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyWorldStateUpdate,
   buildDirectorSystemPrompt,
+  buildForcedTimeoutSegment,
+  buildSafeEndingSummary,
   computeBeatFromMinutesLeft,
   generateNextTurn,
   sanitizeDirectorRawOutput,
@@ -246,5 +248,72 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 5)).toBe(3);
     expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 2)).toBe(4);
     expect(computeBeatFromMinutesLeft(CLUBROOM_404_BLUEPRINT, 0)).toBe(5);
+  });
+
+  it('never leaks author conditionSummary in buildSafeEndingSummary and appends closing segment on forced timeout', async () => {
+    const ending = CLUBROOM_404_BLUEPRINT.endings[0];
+    const safeFromAuthorSpec = buildSafeEndingSummary(
+      CLUBROOM_404_BLUEPRINT,
+      ending,
+      'ผู้เล่นเก็บเบาะแสครบ 2 ชิ้นแล้วขอโทษพี่พราว'
+    );
+    expect(safeFromAuthorSpec).not.toMatch(/^ผู้เล่น/);
+    expect(safeFromAuthorSpec).toContain(CLUBROOM_404_BLUEPRINT.title);
+
+    const safeFromNarrative = buildSafeEndingSummary(
+      CLUBROOM_404_BLUEPRINT,
+      ending,
+      'เสียงเทปหยุดหมุนลงพร้อมแสงแรกที่ส่องลอดเข้ามาในห้องชมรม'
+    );
+    expect(safeFromNarrative).toBe(
+      'เสียงเทปหยุดหมุนลงพร้อมแสงแรกที่ส่องลอดเข้ามาในห้องชมรม'
+    );
+
+    const timeoutSeg = buildForcedTimeoutSegment(
+      CLUBROOM_404_BLUEPRINT,
+      '00:00',
+      ending.title
+    );
+    expect(timeoutSeg.text).toContain('00:00');
+    expect(timeoutSeg.sfx).toBe('ending_sting_dark');
+
+    // Simulate Gemini returning ended: false even when minutesLeft hits 0
+    process.env.GEMINI_API_KEY = 'test-key-timeout';
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 3, tensionDelta: 10 },
+        segments: [
+          {
+            speaker: 'mint',
+            mood: 'panic',
+            deliveryNote: 'ตื่นตระหนก',
+            text: 'เราจะเปิดประตูเลยไหม?!',
+            spokenText: '[nervous] เราจะเปิดประตูเลยไหม?!',
+            pauseMs: 400,
+            sfx: 'none',
+          },
+        ],
+        choices: [{ id: 'c1', label: 'เปิดประตู' }],
+        ended: false,
+      }),
+    });
+
+    const base = createGameState(CLUBROOM_404_BLUEPRINT);
+    const finalTurnState = {
+      ...base,
+      turnCount: 5,
+      worldState: { ...base.worldState, minutesLeft: 2 },
+    };
+
+    const res = await generateNextTurn(
+      CLUBROOM_404_BLUEPRINT,
+      finalTurnState,
+      'ลองเปิดประตู'
+    );
+    expect(res.ended).toBe(true);
+    expect(res.choices).toEqual([]);
+    expect(res.segments.length).toBeGreaterThanOrEqual(2);
+    expect(res.segments[res.segments.length - 1].sfx).toBe('ending_sting_dark');
+    expect(res.endingSummary).not.toMatch(/^ผู้เล่น/);
   });
 });

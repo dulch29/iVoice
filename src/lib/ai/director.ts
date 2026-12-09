@@ -531,6 +531,44 @@ function pickTimeoutEnding(blueprint: StoryBlueprint) {
   return candidate ?? blueprint.endings[blueprint.endings.length - 1];
 }
 
+export function buildForcedTimeoutSegment(
+  blueprint: StoryBlueprint,
+  endClockTime: string,
+  finalEndingTitle?: string
+): NarrationSegment {
+  const cleanTitle = (finalEndingTitle ?? 'บทสรุปของค่ำคืน')
+    .replace(/\s*\([^)]*\)\s*/g, '')
+    .trim();
+  const text = `เข็มนาฬิกาเคลื่อนแตะ ${endClockTime} น. พอดี เวลาคืนนี้หมดลงแล้ว ทุกอย่างใน${blueprint.title}ปิดฉากลงท่ามกลางความเงียบงัน (${cleanTitle})`;
+  const spokenText = `[pauses] เข็มนาฬิกาเคลื่อนแตะ ${endClockTime} นาฬิกาพอดี... เวลาคืนนี้หมดลงแล้ว ทุกอย่างใน${blueprint.title}ปิดฉากลงท่ามกลางความเงียบงัน`;
+  return {
+    speaker: 'narrator',
+    mood: 'panic',
+    deliveryNote: 'นิ่ง กดดัน จังหวะปิดฉากสุดท้าย',
+    text,
+    spokenText,
+    pauseMs: 650,
+    sfx: 'ending_sting_dark',
+  };
+}
+
+export function buildSafeEndingSummary(
+  blueprint: StoryBlueprint,
+  finalEnding: { title: string; conditionSummary: string } | undefined,
+  parsedSummary?: string
+): string {
+  const trimmed = parsedSummary?.trim() ?? '';
+  const looksLikeAuthorSpec =
+    /^(?:ผู้เล่น|เงื่อนไข|หากผู้เล่น|เมื่อผู้เล่น|ถ้าผู้เล่น)/.test(trimmed);
+  if (trimmed.length >= 12 && !looksLikeAuthorSpec) {
+    return trimmed;
+  }
+  const cleanTitle = (finalEnding?.title ?? 'บทสรุปของค่ำคืน')
+    .replace(/\s*\([^)]*\)\s*/g, '')
+    .trim();
+  return `ค่ำคืนใน “${blueprint.title}” ปิดฉากลงด้วยบทสรุป “${cleanTitle}” จากการตัดสินใจและเบาะแสที่คุณเลือกไว้`;
+}
+
 function buildPrematureEndingInterruption(
   blueprint: StoryBlueprint,
   nextWorld: WorldState
@@ -955,6 +993,12 @@ export async function generateNextTurn(
         }`
       : '';
 
+    const isFinalTurn =
+      currentWorld.minutesLeft <= 3 || activeBeatNum >= blueprint.beats.length;
+    const finalTurnLine = isFinalTurn
+      ? `\n\n⚠️ [FINAL TURN — บังคับปิดฉากในเทิร์นนี้]: เวลาจะหมดลงที่ ${endClockTime} น. ในเทิร์นนี้แล้ว ห้ามตัดจบค้างกลางคำถาม! จงปิดฉากอย่างสมบูรณ์ตามการกระทำและเบาะแสที่ผู้เล่นมี ตั้งค่า ended: true, เลือก endingId ที่ตรงที่สุด, และเขียน endingSummary 1–2 ประโยคสำหรับผู้เล่น (ใช้สรรพนาม "คุณ", ห้ามเขียนเป็นเงื่อนไขผู้แต่ง)`
+      : '';
+
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
@@ -970,7 +1014,7 @@ export async function generateNextTurn(
 ${recentHistory}
 
 ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ่งพูด/ทำในเทิร์นนี้:' : 'สิ่งที่ผู้เล่นเพิ่งพูด/ทำในเทิร์นนี้:'}
-"${playerInput}"
+"${playerInput}"${finalTurnLine}
 
 จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อน`;
 
@@ -1046,6 +1090,13 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     );
     const defaultEnding = pickTimeoutEnding(blueprint);
 
+    const matchedEnding = parsed.endingId
+      ? blueprint.endings.find((e) => e.id === parsed.endingId)
+      : undefined;
+    const finalEnding = matchedEnding ?? defaultEnding;
+    const forcedTimeoutEnd =
+      !prematureVictoryBlocked && !parsed.ended && nextWorld.minutesLeft <= 0;
+
     let sanitizedSegments: NarrationSegment[];
     let safeChoices: StoryChoice[];
 
@@ -1064,6 +1115,17 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
             ? 'none'
             : seg.sfx,
       }));
+      if (forcedTimeoutEnd) {
+        const closingSegment = buildForcedTimeoutSegment(
+          blueprint,
+          endClockTime,
+          finalEnding?.title
+        );
+        sanitizedSegments = [
+          ...sanitizedSegments.slice(0, 3),
+          closingSegment,
+        ];
+      }
       safeChoices = shouldEnd
         ? []
         : parsed.choices.length > 0
@@ -1099,12 +1161,6 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       (state.whisperCount ?? 0) < 2 &&
       Boolean(validWhisperTarget);
 
-    // Resolve final ending metadata cleanly against blueprint.endings
-    const matchedEnding = parsed.endingId
-      ? blueprint.endings.find((e) => e.id === parsed.endingId)
-      : undefined;
-    const finalEnding = matchedEnding ?? defaultEnding;
-
     logDirectorTelemetry({
       storyId: blueprint.id,
       model,
@@ -1130,9 +1186,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         ? parsed.endingTitle || finalEnding?.title || 'บทสรุปของค่ำคืน'
         : undefined,
       endingSummary: shouldEnd
-        ? parsed.endingSummary ||
-          finalEnding?.conditionSummary ||
-          'เรื่องราวในค่ำคืนนี้จบลงท่ามกลางความเงียบงัน'
+        ? buildSafeEndingSummary(blueprint, finalEnding, parsed.endingSummary)
         : undefined,
       mode: 'gemini',
     };

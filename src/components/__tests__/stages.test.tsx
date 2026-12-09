@@ -542,4 +542,76 @@ describe('Phase C Stage Regression Tests', () => {
     });
     expect(submittedActions).toEqual(['เดินไปดูที่ช่องตาแมว']);
   });
+
+  it('holds back CaseTapeSummary while ending audio is still playing and reveals it on skip', async () => {
+    let resolveAudio!: () => void;
+    const mockEngine = createMockEngine({
+      playBrowserTtsFallback: vi.fn().mockImplementation(
+        (_text, _speaker, _mood, opts) =>
+          new Promise<void>((resolve) => {
+            opts?.onPlaybackStart?.(5000);
+            resolveAudio = resolve;
+          })
+      ),
+    });
+    const engineRef = { current: mockEngine };
+    const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+
+    const endedRoom = makeRoom({
+      turnVersion: 5,
+      status: 'ended',
+      gameState: {
+        ...createInitialGameState(),
+        ended: true,
+        endingId: 'ending_release',
+        endingTitle: 'แสงแรกในห้องชมรม',
+        endingSummary: 'เสียงเทปหยุดลงพร้อมความจริงที่ถูกเปิดเผย',
+      },
+      currentTurn: makeTurn({
+        ended: true,
+        choices: [],
+        endingId: 'ending_release',
+        endingTitle: 'แสงแรกในห้องชมรม',
+        endingSummary: 'เสียงเทปหยุดลงพร้อมความจริงที่ถูกเปิดเผย',
+      }),
+    });
+
+    render(
+      <MultiplayerStage
+        initialRoom={endedRoom}
+        playerId="player-secret-12345678"
+        ensureEngine={ensureEngine}
+        engineRef={engineRef}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    // While final narration is still playing, summary must NOT spoil the ending
+    expect(
+      screen.queryByRole('region', { name: 'สรุปเหตุการณ์' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('กำลังเล่นบทสรุปสุดท้าย...')).toBeInTheDocument();
+
+    // Skipping audio reveals CaseTapeSummary immediately
+    fireEvent.click(screen.getByRole('button', { name: 'ข้ามเสียงพากย์ปัจจุบัน' }));
+    resolveAudio?.();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(
+      screen.getByRole('region', { name: 'สรุปเหตุการณ์' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('แสงแรกในห้องชมรม')).toBeInTheDocument();
+  });
 });

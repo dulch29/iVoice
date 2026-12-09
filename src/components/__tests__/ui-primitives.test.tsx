@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CaseTapeSummary, resolveEndingTier } from '@/components/CaseTapeSummary';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StageActionBar } from '@/components/stage/StageActionBar';
@@ -323,5 +324,53 @@ describe('Option 3 Stage UI Polish', () => {
     } finally {
       vi.stubEnv('NODE_ENV', prevEnv ?? 'test');
     }
+  });
+
+  it('renders CaseTapeSummary tier badge, keyClues ratio, cast trust, and How to Play panel on StartScreen', () => {
+    expect(resolveEndingTier('ending_release', 'ปลดปล่อย').label).toBe('True Ending');
+    expect(resolveEndingTier('ending_same_tape', 'เทปม้วนเดิม').label).toBe('Secret Ending');
+    expect(resolveEndingTier('ending_escape', 'หนีรอด').label).toBe('Survival Ending');
+
+    render(
+      <CaseTapeSummary
+        storyId="clubroom-404"
+        endingIds={['ending_release', 'ending_escape']}
+        endingId="ending_release"
+        storyTitle="ห้องชมรมชั้น 4"
+        clockTime="00:00"
+        endingTitle="ปลดปล่อย"
+        endingSummary="เสียงเทปหยุดหมุนลง"
+        cluesCount={3}
+        totalKeyClues={4}
+        peakTension={82}
+        castTrust={[
+          { name: 'มิ้นต์', value: 70 },
+          { name: 'ไนท์', value: 45 },
+        ]}
+        shareCopied={false}
+        onCopyShare={vi.fn()}
+        secondaryActionLabel="เลือกตลับเทปอื่น"
+        onSecondaryAction={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('True Ending')).toBeInTheDocument();
+    expect(screen.getByText('3 / 4 ชิ้น')).toBeInTheDocument();
+    expect(screen.getByText('ความไว้ใจท้ายเรื่อง')).toBeInTheDocument();
+    expect(screen.getByText(/ยังมีฉากจบอื่นซ่อนอยู่/)).toBeInTheDocument();
+
+    cleanup();
+
+    render(
+      <StartScreen
+        initialStoryId={Object.values(STORIES)[0].id}
+        onNewGame={vi.fn()}
+        onResume={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /How to Play/i }));
+    const howToRegion = screen.getByRole('region', { name: /How to Play/i });
+    expect(howToRegion).toBeInTheDocument();
+    expect(howToRegion).toHaveTextContent('ใส่หูฟังแล้วฟังเบาะแสจากเสียง');
   });
 });

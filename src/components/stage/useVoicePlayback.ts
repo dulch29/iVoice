@@ -1,0 +1,484 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
+import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
+import { getGameOptions } from '@/lib/storage/options';
+import type { TranscriptItem } from '@/lib/storage/progress';
+import type {
+  NarrationSegment,
+  SfxCue,
+  SpeakerId,
+  StoryBlueprint,
+  VoiceProviderType,
+} from '@/stories/types';
+
+// Sound effect leads the voice line slightly, but only starts once the voice is ready
+const SFX_LEAD_MS = 400;
+const IMPACT_SFX = new Set<SfxCue>([
+  'power_out',
+  'knock',
+  'heartbeat_spike',
+  'brakes_screech',
+  'whisper_sting',
+  'door_lock',
+]);
+
+type PrefetchedAudio = {
+  fallback?: boolean;
+  audioBase64?: string;
+  audioUrl?: string;
+  provider?: VoiceProviderType;
+};
+
+export function formatSpeakerLabel(
+  blueprint: StoryBlueprint,
+  speaker: SpeakerId
+): string {
+  return blueprint.cast[speaker].name.replace(/\s*\((.+)\)$/, ' · $1');
+}
+
+export function makeTranscriptItem(
+  blueprint: StoryBlueprint,
+  seg: NarrationSegment
+): TranscriptItem {
+  return {
+    id: `${Date.now()}-${Math.random()}`,
+    speakerLabel: formatSpeakerLabel(blueprint, seg.speaker),
+    text: seg.text,
+  };
+}
+
+export function resolveEndingSfx(
+  endingId?: string,
+  tension = 50
+): 'ending_sting_relief' | 'ending_sting_dark' {
+  if (
+    endingId &&
+    /(release|truth|dawn|escape|survive|safe|saved|relief|free|good)/i.test(
+      endingId
+    )
+  ) {
+    return 'ending_sting_relief';
+  }
+  return tension < 55 ? 'ending_sting_relief' : 'ending_sting_dark';
+}
+
+export interface UseVoicePlaybackOptions {
+  engineRef: React.RefObject<HorrorAudioEngine | null>;
+  ensureEngine: () => Promise<HorrorAudioEngine>;
+  onUnauthorized?: () => void;
+  onRecordTranscript?: (item: TranscriptItem) => void;
+}
+
+export interface PlayQueueOptions {
+  record?: boolean;
+  checkAudioResume?: boolean;
+  onSegmentStart?: (seg: NarrationSegment, durationMs: number) => void;
+  onComplete?: () => void;
+}
+
+export function useVoicePlayback({
+  engineRef,
+  ensureEngine,
+  onUnauthorized,
+  onRecordTranscript,
+}: UseVoicePlaybackOptions) {
+  const [activeSegment, setActiveSegment] = useState<NarrationSegment | null>(
+    null
+  );
+  const [activeDurationMs, setActiveDurationMs] = useState<number>(0);
+  const [isPlayingQueue, setIsPlayingQueue] = useState(false);
+  const [voiceProvider, setVoiceProvider] =
+    useState<VoiceProviderType>('browser');
+  const [noThaiVoice, setNoThaiVoice] = useState(false);
+  const [skippedCurrent, setSkippedCurrent] = useState(false);
+  const [needsAudioTap, setNeedsAudioTap] = useState(false);
+  const [impactFlash, setImpactFlash] = useState(false);
+
+  const queueRunRef = useRef(0);
+  const isPlayingQueueRef = useRef(false);
+  const activeSegmentRef = useRef<NarrationSegment | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const impactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingTranscriptRef = useRef<{
+    blueprint: StoryBlueprint | null;
+    segments: NarrationSegment[];
+  }>({ blueprint: null, segments: [] });
+  const ttsCacheRef = useRef<Map<string, PrefetchedAudio>>(new Map());
+
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  const onRecordTranscriptRef = useRef(onRecordTranscript);
+
+  useEffect(() => {
+    onUnauthorizedRef.current = onUnauthorized;
+  }, [onUnauthorized]);
+
+  useEffect(() => {
+    onRecordTranscriptRef.current = onRecordTranscript;
+  }, [onRecordTranscript]);
+
+  useEffect(() => {
+    activeSegmentRef.current = activeSegment;
+  }, [activeSegment]);
+
+  useEffect(() => {
+    isPlayingQueueRef.current = isPlayingQueue;
+  }, [isPlayingQueue]);
+
+  const abortAllFetches = useCallback(() => {
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      queueRunRef.current += 1;
+      abortAllFetches();
+      if (impactTimerRef.current) {
+        clearTimeout(impactTimerRef.current);
+      }
+    };
+  }, [abortAllFetches]);
+
+  const triggerHorrorImpact = useCallback(() => {
+    if (!getGameOptions().vhsEffects) return;
+    setImpactFlash(true);
+    if (impactTimerRef.current) clearTimeout(impactTimerRef.current);
+    impactTimerRef.current = setTimeout(() => setImpactFlash(false), 210);
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate([50, 35, 90]);
+      } catch {
+        // ignore vibration permission failures
+      }
+    }
+  }, []);
+
+  const takePendingTranscript = useCallback((): TranscriptItem[] => {
+    const { blueprint: pendingBlueprint, segments } =
+      pendingTranscriptRef.current;
+    pendingTranscriptRef.current = { blueprint: pendingBlueprint, segments: [] };
+    if (!pendingBlueprint || segments.length === 0) return [];
+    return segments.map((seg) => makeTranscriptItem(pendingBlueprint, seg));
+  }, []);
+
+  const clearPendingTranscript = useCallback(() => {
+    pendingTranscriptRef.current = { blueprint: null, segments: [] };
+  }, []);
+
+  const interruptQueue = useCallback((): TranscriptItem[] => {
+    const unheard = takePendingTranscript();
+    queueRunRef.current += 1;
+    abortAllFetches();
+    engineRef.current?.stopSpeech();
+    isPlayingQueueRef.current = false;
+    setIsPlayingQueue(false);
+    return unheard;
+  }, [takePendingTranscript, abortAllFetches, engineRef]);
+
+  const playQueue = useCallback(
+    async (
+      segments: NarrationSegment[],
+      storyBlueprint: StoryBlueprint,
+      options?: PlayQueueOptions
+    ): Promise<{ completed: boolean }> => {
+      const runId = ++queueRunRef.current;
+      const isStale = () => queueRunRef.current !== runId;
+      const record = options?.record ?? false;
+
+      abortAllFetches();
+      const queueAbort = new AbortController();
+      activeAbortRef.current = queueAbort;
+
+      engineRef.current?.stopSpeech();
+
+      if (options?.checkAudioResume && engineRef.current) {
+        const resumed = await engineRef.current.resumeWithTimeout(1200);
+        if (isStale()) return { completed: false };
+        if (!resumed) {
+          setNeedsAudioTap(true);
+          return { completed: false };
+        }
+      }
+
+      let engine: HorrorAudioEngine;
+      try {
+        engine = await ensureEngine();
+      } catch {
+        if (options?.checkAudioResume) {
+          setNeedsAudioTap(true);
+        }
+        return { completed: false };
+      }
+      if (isStale()) return { completed: false };
+
+      if (options?.checkAudioResume) {
+        const resumed = await engine.resumeWithTimeout(1200);
+        if (isStale()) return { completed: false };
+        if (!resumed) {
+          setNeedsAudioTap(true);
+          return { completed: false };
+        }
+      }
+
+      engine.stopSpeech();
+      setNeedsAudioTap(false);
+      isPlayingQueueRef.current = true;
+      setIsPlayingQueue(true);
+
+      if (record) {
+        pendingTranscriptRef.current = {
+          blueprint: storyBlueprint,
+          segments: [...segments],
+        };
+      }
+
+      const getCacheKey = (seg: NarrationSegment) =>
+        `${storyBlueprint.id}|${seg.speaker}|${seg.mood}|${(seg.spokenText || seg.text).trim()}`;
+
+      const fetchSegmentTts = (
+        seg: NarrationSegment,
+        prevSeg?: NarrationSegment,
+        nextSeg?: NarrationSegment
+      ): Promise<PrefetchedAudio> => {
+        if (seg.audioUrl) {
+          return Promise.resolve({
+            fallback: false,
+            audioUrl: seg.audioUrl,
+            provider: 'edge',
+          });
+        }
+        const key = getCacheKey(seg);
+        const cached = ttsCacheRef.current.get(key);
+        if (cached) {
+          return Promise.resolve(cached);
+        }
+        if (queueAbort.signal.aborted) {
+          return Promise.resolve({ fallback: true, provider: 'browser' });
+        }
+
+        const castMember = storyBlueprint.cast[seg.speaker];
+        const reqController = new AbortController();
+        const onQueueAbort = () => reqController.abort();
+        queueAbort.signal.addEventListener('abort', onQueueAbort, {
+          once: true,
+        });
+        const timeoutId = setTimeout(() => reqController.abort(), 22000);
+
+        const previousText = prevSeg?.text?.trim().slice(0, 250) || undefined;
+        const nextText = nextSeg?.text?.trim().slice(0, 250) || undefined;
+
+        return fetch('/api/voice/tts', {
+          method: 'POST',
+          headers: getApiHeaders(),
+          signal: reqController.signal,
+          body: JSON.stringify({
+            storyId: storyBlueprint.id,
+            text: seg.text,
+            spokenText: seg.spokenText,
+            speaker: seg.speaker,
+            mood: seg.mood,
+            deliveryNote: seg.deliveryNote,
+            voiceName: castMember?.voiceName,
+            gender: castMember?.gender,
+            ...(previousText ? { previousText } : {}),
+            ...(nextText ? { nextText } : {}),
+          }),
+        })
+          .then(async (res) => {
+            if (res.status === 401) {
+              clearStoredPasscode();
+              onUnauthorizedRef.current?.();
+              return { fallback: true, provider: 'browser' as const };
+            }
+            if (!res.ok) {
+              return { fallback: true, provider: 'browser' as const };
+            }
+            return (await res.json()) as PrefetchedAudio;
+          })
+          .catch(() => ({ fallback: true, provider: 'browser' as const }))
+          .finally(() => {
+            clearTimeout(timeoutId);
+            queueAbort.signal.removeEventListener('abort', onQueueAbort);
+          });
+      };
+
+      let nextAudioPromise: Promise<PrefetchedAudio> | null =
+        segments.length > 0
+          ? fetchSegmentTts(segments[0], undefined, segments[1])
+          : null;
+
+      for (let i = 0; i < segments.length; i++) {
+        if (isStale()) break;
+        const seg = segments[i];
+        const currentAudioPromise = nextAudioPromise;
+        nextAudioPromise =
+          i + 1 < segments.length
+            ? fetchSegmentTts(segments[i + 1], seg, segments[i + 2])
+            : null;
+
+        const data = currentAudioPromise
+          ? await currentAudioPromise
+          : { fallback: true, provider: 'browser' as const };
+        if (isStale()) break;
+
+        if (data.provider) {
+          setVoiceProvider(data.provider);
+        }
+
+        // Play SFX cue only now that the voice is ready
+        if (seg.sfx && seg.sfx !== 'none') {
+          engine.playSfx(seg.sfx);
+          if (IMPACT_SFX.has(seg.sfx)) {
+            triggerHorrorImpact();
+          }
+          await new Promise((r) => setTimeout(r, SFX_LEAD_MS));
+          if (isStale()) break;
+        } else if (seg.mood === 'panic') {
+          triggerHorrorImpact();
+        }
+
+        let revealed = false;
+        const handlePlaybackStart = (durationMs: number) => {
+          if (isStale() || revealed) return;
+          revealed = true;
+          setSkippedCurrent(false);
+          setActiveSegment(seg);
+          setActiveDurationMs(durationMs);
+          if (record) {
+            pendingTranscriptRef.current.segments.shift();
+            onRecordTranscriptRef.current?.(
+              makeTranscriptItem(storyBlueprint, seg)
+            );
+          }
+          options?.onSegmentStart?.(seg, durationMs);
+        };
+
+        const dspProfile = storyBlueprint.cast[seg.speaker]?.dspProfile;
+        const playbackOpts = {
+          mood: seg.mood,
+          dspProfile,
+          onPlaybackStart: handlePlaybackStart,
+        };
+
+        let needsBrowserVoice = true;
+        if (!data.fallback && data.audioUrl) {
+          try {
+            const played = await engine.playAudioUrl(
+              data.audioUrl,
+              seg.speaker === 'tape',
+              seg.speaker,
+              playbackOpts
+            );
+            if (played) needsBrowserVoice = false;
+          } catch {
+            // fall through to browser voice
+          }
+        } else if (!data.fallback && data.audioBase64) {
+          try {
+            await engine.playAudioBase64(
+              data.audioBase64,
+              seg.speaker === 'tape',
+              seg.speaker,
+              playbackOpts
+            );
+            needsBrowserVoice = false;
+            // Cache TTS response ONLY after decode & playback succeed
+            if (!isStale()) {
+              ttsCacheRef.current.set(getCacheKey(seg), data);
+            }
+          } catch {
+            // Undecodable audio: fall through to browser voice
+          }
+        }
+
+        if (needsBrowserVoice && !isStale()) {
+          setVoiceProvider('browser');
+          setNoThaiVoice(!engine.canSpeakThaiInBrowser());
+          await engine.playBrowserTtsFallback(
+            seg.text,
+            seg.speaker,
+            seg.mood,
+            { onPlaybackStart: handlePlaybackStart }
+          );
+        }
+
+        if (!revealed && !isStale()) {
+          handlePlaybackStart(Math.max(1500, seg.text.length * 80));
+        }
+
+        if (isStale()) break;
+        if (seg.pauseMs > 0) {
+          await new Promise((r) => setTimeout(r, seg.pauseMs));
+        }
+      }
+
+      const completedNaturally = !isStale();
+      if (completedNaturally) {
+        if (activeAbortRef.current === queueAbort) {
+          activeAbortRef.current = null;
+        }
+        isPlayingQueueRef.current = false;
+        setIsPlayingQueue(false);
+        options?.onComplete?.();
+      }
+      return { completed: completedNaturally };
+    },
+    [abortAllFetches, engineRef, ensureEngine, triggerHorrorImpact]
+  );
+
+  const skipAudio = useCallback(
+    (segments: NarrationSegment[]): TranscriptItem[] => {
+      const unheard = interruptQueue();
+      setSkippedCurrent(true);
+      const lastSeg = segments[segments.length - 1] ?? null;
+      if (lastSeg) {
+        setActiveSegment(lastSeg);
+      }
+      return unheard;
+    },
+    [interruptQueue]
+  );
+
+  const replayTurn = useCallback(
+    async (
+      segments: NarrationSegment[],
+      storyBlueprint: StoryBlueprint,
+      opts?: { checkAudioResume?: boolean; onComplete?: () => void }
+    ) => {
+      if (segments.length === 0) return;
+      await playQueue(segments, storyBlueprint, {
+        record: false,
+        checkAudioResume: opts?.checkAudioResume,
+        onComplete: opts?.onComplete,
+      });
+    },
+    [playQueue]
+  );
+
+  return {
+    activeSegment,
+    setActiveSegment,
+    activeSegmentRef,
+    activeDurationMs,
+    isPlayingQueue,
+    isPlayingQueueRef,
+    voiceProvider,
+    noThaiVoice,
+    skippedCurrent,
+    setSkippedCurrent,
+    needsAudioTap,
+    setNeedsAudioTap,
+    impactFlash,
+    playQueue,
+    interruptQueue,
+    skipAudio,
+    replayTurn,
+    takePendingTranscript,
+    clearPendingTranscript,
+    abortAllFetches,
+  };
+}

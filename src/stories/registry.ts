@@ -44,6 +44,7 @@ export function getStoryBackgroundImage(
 ): string {
   if (story?.backgroundImage) return story.backgroundImage;
   if (story?.ambience === 'car') return '/images/bg-highway-2am.jpg';
+  if (story?.ambience === 'condo') return '/images/bg-apartment-904.jpg';
   return DEFAULT_MENU_BACKGROUND;
 }
 

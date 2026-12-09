@@ -6,7 +6,7 @@ import type {
   SpeakerId,
 } from '@/stories/types';
 
-const SFX_URLS: Record<Exclude<SfxCue, 'none'>, string> = {
+const SFX_URLS: Partial<Record<Exclude<SfxCue, 'none'>, string>> = {
   door_lock: '/audio/sfx/door_lock.mp3',
   tape_click: '/audio/sfx/tape_click.mp3',
   footsteps: '/audio/sfx/footsteps.mp3',
@@ -20,7 +20,7 @@ const SFX_URLS: Record<Exclude<SfxCue, 'none'>, string> = {
   brakes_screech: '/audio/sfx/brakes_screech.mp3',
 };
 
-const SFX_GAIN_SCALE: Record<Exclude<SfxCue, 'none'>, number> = {
+const SFX_GAIN_SCALE: Partial<Record<Exclude<SfxCue, 'none'>, number>> = {
   door_lock: 0.72,
   tape_click: 0.65,
   footsteps: 0.68,

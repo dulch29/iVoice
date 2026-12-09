@@ -20,7 +20,32 @@ export type SfxCue =
   | 'whisper_sting'
   | 'radio_static'
   | 'car_horn_distant'
-  | 'brakes_screech';
+  | 'brakes_screech'
+  | 'intercom_buzz'
+  | 'smart_lock_beep'
+  | 'door_creak'
+  | 'gps_chime'
+  | 'flashlight_click'
+  | 'teacup_clink'
+  | 'elevator_ding'
+  | 'ending_sting_dark'
+  | 'ending_sting_relief'
+  | 'crisis_alarm';
+
+export type VoiceDspProfile =
+  | 'room_human'
+  | 'haunted_tape'
+  | 'digital_recorder'
+  | 'car_radio'
+  | 'intercom'
+  | 'phone_call';
+
+export type CastRegister =
+  | 'peer'
+  | 'senior_polite'
+  | 'formal_guard'
+  | 'mysterious'
+  | 'narrator';
 
 export type VoiceProviderType =
   | 'elevenlabs'
@@ -31,7 +56,7 @@ export type VoiceProviderType =
   | 'gtts'
   | 'browser';
 
-export type AmbientProfile = 'room' | 'car';
+export type AmbientProfile = 'room' | 'car' | 'condo';
 
 export type StoryTheme =
   | 'classic-horror'
@@ -45,6 +70,7 @@ export interface NarrationSegment {
   text: string;
   spokenText?: string;
   audioUrl?: string;
+  prePauseMs?: number;
   pauseMs: number;
   sfx?: SfxCue;
 }
@@ -87,6 +113,8 @@ export interface GameState {
   history: HistoryEntry[];
   worldState: WorldState;
   inkStateJson?: string;
+  crisisCount?: number;
+  whisperCount?: number;
   ended: boolean;
   endingId?: string;
   endingTitle?: string;
@@ -119,6 +147,8 @@ export interface DirectorTurnResponse {
   secretWhisper?: SecretWhisper;
   worldState?: WorldState;
   inkStateJson?: string;
+  crisisCount?: number;
+  whisperCount?: number;
   ended: boolean;
   endingId?: string;
   endingTitle?: string;
@@ -133,6 +163,8 @@ export interface CastMember {
   role: string;
   voiceName: string;
   voiceDescription: string;
+  register?: CastRegister;
+  dspProfile?: VoiceDspProfile;
 }
 
 export interface StoryBeat {

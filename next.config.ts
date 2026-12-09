@@ -5,7 +5,19 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   outputFileTracingIncludes: {
-    "/api/**": ["./docs/STORY_DESIGN_RULES.md"],
+    "/api/story/**": ["./docs/STORY_DESIGN_RULES.md"],
+    "/api/rooms/**": ["./docs/STORY_DESIGN_RULES.md"],
+  },
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+    ];
   },
   turbopack: {
     rules: {

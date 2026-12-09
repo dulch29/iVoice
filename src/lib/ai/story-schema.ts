@@ -24,15 +24,48 @@ export const SfxCueSchema = z.enum([
   'radio_static',
   'car_horn_distant',
   'brakes_screech',
+  'intercom_buzz',
+  'smart_lock_beep',
+  'door_creak',
+  'gps_chime',
+  'flashlight_click',
+  'teacup_clink',
+  'elevator_ding',
+  'ending_sting_dark',
+  'ending_sting_relief',
+  'crisis_alarm',
 ]);
+
+export const VoiceDspProfileSchema = z.enum([
+  'room_human',
+  'haunted_tape',
+  'digital_recorder',
+  'car_radio',
+  'intercom',
+  'phone_call',
+]);
+
+export const CastRegisterSchema = z.enum([
+  'peer',
+  'senior_polite',
+  'formal_guard',
+  'mysterious',
+  'narrator',
+]);
+
+export const AmbientProfileSchema = z.enum(['room', 'car', 'condo']);
+
+const SAFE_AUDIO_URL_REGEX = /^\/audio\/[a-zA-Z0-9/_-]+\.(mp3|wav|ogg|opus)$/;
+const SAFE_IMAGE_URL_REGEX = /^\/images\/[a-zA-Z0-9/_-]+\.(jpg|jpeg|png|webp)$/;
 
 export const SegmentSchema = z.object({
   speaker: SpeakerIdSchema,
   mood: MoodTypeSchema,
-  deliveryNote: z.string().min(1),
-  text: z.string().min(1),
-  spokenText: z.string().min(1),
-  audioUrl: z.string().optional(),
+  deliveryNote: z.string().min(1).max(250),
+  text: z.string().min(1).max(600),
+  spokenText: z.string().min(1).max(800),
+  audioUrl: z.string().regex(SAFE_AUDIO_URL_REGEX).optional(),
+  prePauseMs: z.number().int().min(0).max(2000).optional(),
   pauseMs: z.number().int().min(150).max(2000),
   sfx: SfxCueSchema.optional(),
 });
@@ -52,24 +85,26 @@ export const WorldStateSchema = z.object({
 
 export const CastMemberSchema = z.object({
   id: SpeakerIdSchema,
-  name: z.string().min(1),
+  name: z.string().min(1).max(80),
   gender: z.enum(['male', 'female']),
-  role: z.string().min(1),
-  voiceName: z.string().min(1),
-  voiceDescription: z.string().min(1),
+  role: z.string().min(1).max(200),
+  voiceName: z.string().min(1).max(60),
+  voiceDescription: z.string().min(1).max(300),
+  register: CastRegisterSchema.optional(),
+  dspProfile: VoiceDspProfileSchema.optional(),
 });
 
 export const StoryBeatSchema = z.object({
   beat: z.number().int().min(1),
-  clockTime: z.string().min(1),
-  title: z.string().min(1),
-  goal: z.string().min(1),
+  clockTime: z.string().min(1).max(20),
+  title: z.string().min(1).max(120),
+  goal: z.string().min(1).max(300),
 });
 
 export const StoryEndingSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  conditionSummary: z.string().min(1),
+  id: z.string().min(1).max(80),
+  title: z.string().min(1).max(160),
+  conditionSummary: z.string().min(1).max(400),
 });
 
 export const CrisisEventSchema = z.object({
@@ -126,8 +161,8 @@ export const StoryBlueprintSchema = z.object({
   setting: z.string().min(1).max(1000),
   premise: z.string().min(1).max(1000),
   openingSummary: z.string().max(500).optional(),
-  ambience: z.enum(['room', 'car']).optional(),
-  backgroundImage: z.string().max(300).optional(),
+  ambience: AmbientProfileSchema.optional(),
+  backgroundImage: z.string().max(300).regex(SAFE_IMAGE_URL_REGEX).optional(),
   truthSheet: z.string().min(1).max(4000),
   initialWorldState: WorldStateSchema,
   cast: z.object({
@@ -136,7 +171,7 @@ export const StoryBlueprintSchema = z.object({
     knight: CastMemberSchema,
     tape: CastMemberSchema,
   }),
-  beats: z.array(StoryBeatSchema).min(1),
-  endings: z.array(StoryEndingSchema).min(1),
+  beats: z.array(StoryBeatSchema).min(1).max(8),
+  endings: z.array(StoryEndingSchema).min(1).max(6),
   openingTurn: DirectorTurnResponseSchema,
 });

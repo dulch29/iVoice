@@ -89,6 +89,7 @@ export function useVoicePlayback({
   );
   const [activeDurationMs, setActiveDurationMs] = useState<number>(0);
   const [isPlayingQueue, setIsPlayingQueue] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [voiceProvider, setVoiceProvider] =
     useState<VoiceProviderType>('browser');
   const [noThaiVoice, setNoThaiVoice] = useState(false);
@@ -176,6 +177,7 @@ export function useVoicePlayback({
     engineRef.current?.stopSpeech();
     isPlayingQueueRef.current = false;
     setIsPlayingQueue(false);
+    setIsBuffering(false);
     return unheard;
   }, [takePendingTranscript, abortAllFetches, engineRef]);
 
@@ -228,6 +230,7 @@ export function useVoicePlayback({
       setNeedsAudioTap(false);
       isPlayingQueueRef.current = true;
       setIsPlayingQueue(true);
+      setIsBuffering(segments.length > 0);
 
       if (record) {
         pendingTranscriptRef.current = {
@@ -314,6 +317,7 @@ export function useVoicePlayback({
       for (let i = 0; i < segments.length; i++) {
         if (isStale()) break;
         const seg = segments[i];
+        setIsBuffering(true);
         const currentAudioPromise = nextAudioPromise;
         nextAudioPromise =
           i + 1 < segments.length
@@ -345,6 +349,7 @@ export function useVoicePlayback({
         const handlePlaybackStart = (durationMs: number) => {
           if (isStale() || revealed) return;
           revealed = true;
+          setIsBuffering(false);
           setSkippedCurrent(false);
           setActiveSegment(seg);
           setActiveDurationMs(durationMs);
@@ -423,6 +428,7 @@ export function useVoicePlayback({
         }
         isPlayingQueueRef.current = false;
         setIsPlayingQueue(false);
+        setIsBuffering(false);
         options?.onComplete?.();
       }
       return { completed: completedNaturally };
@@ -466,6 +472,7 @@ export function useVoicePlayback({
     activeDurationMs,
     isPlayingQueue,
     isPlayingQueueRef,
+    isBuffering,
     voiceProvider,
     noThaiVoice,
     skippedCurrent,

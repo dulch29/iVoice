@@ -198,8 +198,10 @@ export function GameStage() {
   const {
     activeSegment,
     setActiveSegment,
+    activeDurationMs,
     isPlayingQueue,
     isPlayingQueueRef,
+    isBuffering,
     voiceProvider,
     noThaiVoice,
     skippedCurrent,
@@ -946,9 +948,10 @@ export function GameStage() {
 
         <WaveformVisualizer
           getWaveformData={getWaveformData}
-          isSpeaking={isPlayingQueue}
+          isSpeaking={isPlayingQueue && !isBuffering}
           isListening={isListening}
           isProcessing={isLoadingTurn}
+          isBuffering={isBuffering}
           isTape={isTapeSpeaking}
           tension={gameState.tension}
         />
@@ -962,6 +965,14 @@ export function GameStage() {
               isPlaying={isPlayingQueue}
               mood={activeSegment.mood}
               instant={skippedCurrent}
+              durationMs={activeDurationMs}
+              isAudioActive={!isBuffering}
+            />
+          ) : isBuffering ? (
+            <TypewriterSubtitle
+              text=""
+              isPlaying={isPlayingQueue}
+              isAudioActive={false}
             />
           ) : null}
         </div>

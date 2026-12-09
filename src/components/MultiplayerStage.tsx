@@ -178,7 +178,9 @@ export function MultiplayerStage({
 
   const {
     activeSegment,
+    activeDurationMs,
     isPlayingQueue,
+    isBuffering,
     voiceProvider,
     noThaiVoice,
     skippedCurrent,
@@ -850,9 +852,10 @@ export function MultiplayerStage({
 
         <WaveformVisualizer
           getWaveformData={getWaveformData}
-          isSpeaking={isPlayingQueue}
+          isSpeaking={isPlayingQueue && !isBuffering}
           isListening={isListening}
           isProcessing={isResolving}
+          isBuffering={isBuffering}
           isTape={isTapeSpeaking}
           tension={gameState.tension}
         />
@@ -872,6 +875,14 @@ export function MultiplayerStage({
               isPlaying={isPlayingQueue}
               mood={activeSegment.mood}
               instant={skippedCurrent}
+              durationMs={activeDurationMs}
+              isAudioActive={!isBuffering}
+            />
+          ) : isBuffering ? (
+            <TypewriterSubtitle
+              text=""
+              isPlaying={isPlayingQueue}
+              isAudioActive={false}
             />
           ) : null}
         </div>

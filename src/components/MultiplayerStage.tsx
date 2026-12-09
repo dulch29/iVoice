@@ -247,7 +247,7 @@ export function MultiplayerStage({
 
         const castMember = storyBlueprint.cast[seg.speaker];
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const timeoutId = setTimeout(() => controller.abort(), 22000);
         return fetch('/api/voice/tts', {
           method: 'POST',
           headers: getApiHeaders(),

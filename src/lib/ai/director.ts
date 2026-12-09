@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { z } from 'zod';
 import { advanceInkStory } from '@/lib/narrative/ink-engine';
 import { getDemoNextTurn } from '@/stories/clubroom-404';
@@ -65,6 +65,16 @@ const GameMasterOutputSchema = z.object({
 const GAME_MASTER_RESPONSE_JSON_SCHEMA = z.toJSONSchema(
   GameMasterOutputSchema
 );
+
+function buildThinkingConfig(modelName: string) {
+  if (/gemini-3/i.test(modelName)) {
+    return { thinkingLevel: ThinkingLevel.MINIMAL };
+  }
+  if (/gemini-2\.5/i.test(modelName)) {
+    return { thinkingBudget: 0 };
+  }
+  return undefined;
+}
 
 function parseClockMinutes(clockTime: string): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(clockTime.trim());
@@ -531,6 +541,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         const ai = new GoogleGenAI({ apiKey });
         const geminiModel =
           process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
+        const thinkingConfig = buildThinkingConfig(geminiModel);
         const response = await ai.models.generateContent({
           model: geminiModel,
           contents: userPrompt,
@@ -539,6 +550,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
             responseMimeType: 'application/json',
             responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
             temperature: 0.85,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
           },
         });
 

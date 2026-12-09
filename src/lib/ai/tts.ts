@@ -11,7 +11,9 @@ import {
 } from './elevenlabs-keys';
 import {
   getGeminiKeyCount,
-  runWithGeminiKeyFailover,
+  getOrderedGeminiKeys,
+  isRateLimitError,
+  markGeminiKeyRateLimited,
 } from './gemini-keys';
 import { normalizeThaiForTts, splitThaiForGtts } from './thai-tts-normalize';
 import {
@@ -25,6 +27,11 @@ import { pcm16ToWavBase64 } from './wav';
 const GEMINI_TTS_COOLDOWN_MS = 10 * 60_000;
 const OPENAI_TTS_COOLDOWN_MS = 5 * 60_000;
 const AZURE_TTS_COOLDOWN_MS = 5 * 60_000;
+
+const ELEVENLABS_TIMEOUT_MS = 8_000;
+const GEMINI_TTS_TIMEOUT_MS = 12_000;
+const OPENAI_TTS_TIMEOUT_MS = 8_000;
+const AZURE_TTS_TIMEOUT_MS = 6_000;
 
 let geminiTtsCooldownUntil = 0;
 let openaiTtsCooldownUntil = 0;
@@ -161,6 +168,7 @@ async function callElevenLabsTts(
         'xi-api-key': apiKey,
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(ELEVENLABS_TIMEOUT_MS),
       body: JSON.stringify({
         text,
         model_id: modelId,
@@ -277,68 +285,99 @@ async function synthesizeWithGemini(
     return { result: null, reason: 'gemini_tts_cooldown' };
   }
 
-  try {
-    const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-    const cleanText = normalizeThaiForTts(req.text);
-
-    const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
+  const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
+  const cleanText = normalizeThaiForTts(req.text);
+  const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
 [อารมณ์: ${req.mood} | วิธีพากย์: ${req.deliveryNote}]
 "${cleanText}"`;
 
-    const response = await runWithGeminiKeyFailover(async (apiKey) => {
+  const keys = getOrderedGeminiKeys().slice(0, 3);
+  let rateLimitedCount = 0;
+
+  for (let i = 0; i < keys.length; i++) {
+    const apiKey = keys[i];
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: { apiVersion: 'v1beta' },
       });
-      return ai.models.generateContent({
-        model,
-        contents: directedPrompt,
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName,
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model,
+          contents: directedPrompt,
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName,
+                },
               },
             },
           },
-        },
-      });
-    });
+        }),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error('gemini_tts_timeout')),
+            GEMINI_TTS_TIMEOUT_MS
+          );
+        }),
+      ]);
 
-    const parts = response.candidates?.[0]?.content?.parts ?? [];
-    for (const part of parts) {
-      const inlineData = part.inlineData;
-      if (inlineData?.data) {
-        const mime = inlineData.mimeType || 'audio/pcm;rate=24000';
-        if (mime.includes('wav')) {
+      const parts = response.candidates?.[0]?.content?.parts ?? [];
+      for (const part of parts) {
+        const inlineData = part.inlineData;
+        if (inlineData?.data) {
+          const mime = inlineData.mimeType || 'audio/pcm;rate=24000';
+          if (mime.includes('wav')) {
+            return {
+              result: {
+                audioBase64: inlineData.data,
+                mimeType: 'audio/wav',
+                provider: 'gemini',
+              },
+            };
+          }
           return {
             result: {
-              audioBase64: inlineData.data,
+              audioBase64: pcm16ToWavBase64(inlineData.data, 24000, 1),
               mimeType: 'audio/wav',
               provider: 'gemini',
             },
           };
         }
-        return {
-          result: {
-            audioBase64: pcm16ToWavBase64(inlineData.data, 24000, 1),
-            mimeType: 'audio/wav',
-            provider: 'gemini',
-          },
-        };
       }
-    }
 
-    return { result: null, reason: 'gemini_empty_audio' };
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error ?? '');
-    if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
-      geminiTtsCooldownUntil = Date.now() + GEMINI_TTS_COOLDOWN_MS;
+      return { result: null, reason: 'gemini_empty_audio' };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error ?? '');
+      if (msg === 'gemini_tts_timeout') {
+        console.warn(
+          `[iVoice TTS] Gemini TTS timed out after ${GEMINI_TTS_TIMEOUT_MS}ms, falling back`
+        );
+        return { result: null, reason: 'gemini_tts_timeout' };
+      }
+      if (isRateLimitError(error)) {
+        rateLimitedCount += 1;
+        markGeminiKeyRateLimited(apiKey, GEMINI_TTS_COOLDOWN_MS);
+        console.warn(`[iVoice TTS] Gemini TTS key#${i + 1} rate-limited`);
+        continue;
+      }
+      console.warn(`[iVoice TTS] Gemini TTS key#${i + 1} error:`, error);
+      if (i < keys.length - 1) continue;
+      return { result: null, reason: 'gemini_exception' };
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
     }
-    console.warn('[iVoice TTS] Gemini TTS error:', error);
-    return { result: null, reason: 'gemini_exception' };
   }
+
+  if (rateLimitedCount >= keys.length) {
+    geminiTtsCooldownUntil = Date.now() + GEMINI_TTS_COOLDOWN_MS;
+    return { result: null, reason: 'gemini_rate_limited' };
+  }
+
+  return { result: null, reason: 'gemini_exception' };
 }
 
 function getOpenAiVoice(
@@ -387,6 +426,7 @@ async function synthesizeWithOpenAi(
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(OPENAI_TTS_TIMEOUT_MS),
       body: JSON.stringify({
         model,
         voice,
@@ -506,6 +546,7 @@ async function synthesizeWithAzure(
           'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
           'User-Agent': 'iVoice/1.0',
         },
+        signal: AbortSignal.timeout(AZURE_TTS_TIMEOUT_MS),
         body: ssml,
       }
     );
@@ -554,7 +595,7 @@ async function synthesizeEdgeChunk(
       const timeout = setTimeout(() => {
         audioStream.destroy();
         reject(new Error('edge_tts_timeout'));
-      }, 6000);
+      }, 5000);
       audioStream.on('data', (chunk: Buffer) => {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       });

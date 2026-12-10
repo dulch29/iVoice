@@ -37,7 +37,7 @@ export function resolveEndingTier(
     return { label: 'True Ending', variant: 'crimson' };
   }
   if (
-    /dark|no_shadow|empty_seat|ไม่มีเงา|ว่างเปล่า|กินรวบ|ที่นั่งข้างคนขับ|เพื่อนที่หวังดีที่สุด/i.test(
+    /dark|no_shadow|empty_seat|accomplice|ไม่มีเงา|ว่างเปล่า|กินรวบ|ที่นั่งข้างคนขับ|ผู้สมรู้ร่วมคิด|เพื่อนที่หวังดีที่สุด/i.test(
       combined
     )
   ) {

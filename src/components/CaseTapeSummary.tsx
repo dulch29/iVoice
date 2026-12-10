@@ -26,7 +26,8 @@ export function countKeyCluesFound(
   cluesFound: string[],
   keyClues?: string[]
 ): number | undefined {
-  if (!keyClues || keyClues.length === 0) return undefined;
+  // Co-op rooms blank out key clue text mid-game; without text there is nothing to match
+  if (!keyClues || !keyClues.some((k) => normalizeClue(k))) return undefined;
   const found = cluesFound.map(normalizeClue).filter(Boolean);
   return keyClues.filter((key) => {
     const k = normalizeClue(key);

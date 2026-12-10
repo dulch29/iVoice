@@ -461,7 +461,21 @@ export function StartScreen({
 
   const handleExportCartridge = () => {
     onUiClick?.('select');
-    const json = serializeCartridgeJson(blueprint);
+    // Built-in episodes ship without their twists; player-made tapes export in full
+    const isBuiltIn = Boolean(getStoryById(blueprint.id));
+    const exportable: StoryBlueprint = isBuiltIn
+      ? {
+          ...blueprint,
+          truthSheet: '(ซ่อนเฉลยของตอนในเกม — Spoiler-free export)',
+          specialRules: [],
+          keyClues: [],
+          endings: blueprint.endings.map((ending) => ({
+            ...ending,
+            conditionSummary: '(ซ่อนเงื่อนไขฉากจบ)',
+          })),
+        }
+      : blueprint;
+    const json = serializeCartridgeJson(exportable);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -473,7 +487,9 @@ export function StartScreen({
     URL.revokeObjectURL(url);
     setCartridgeNotice({
       tone: 'ok',
-      text: `ส่งออกตลับ “${blueprint.title}” (.json) แล้ว`,
+      text: isBuiltIn
+        ? `ส่งออกตลับ “${blueprint.title}” (.json) แล้ว · ตอนในเกมจะซ่อนเฉลยไว้`
+        : `ส่งออกตลับ “${blueprint.title}” (.json) แล้ว`,
     });
   };
 

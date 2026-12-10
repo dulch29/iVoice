@@ -409,8 +409,10 @@ export function SdkPlayground() {
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <Badge variant="crimson">Headless API v1</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="crimson" className="shrink-0 whitespace-nowrap">
+              Headless API v1
+            </Badge>
             <span className="font-mono text-xs text-muted-foreground">
               Zero iframe · Unity / Roblox / Web / Bot
             </span>
@@ -456,7 +458,7 @@ export function SdkPlayground() {
                 id="sdk-story"
                 value={selectedStoryId}
                 onChange={(e) => setSelectedStoryId(e.target.value)}
-                className="min-h-[44px] rounded-md border border-border bg-zinc-950 px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-11 w-full truncate rounded-md border border-border bg-zinc-950 px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {stories.length > 0 ? (
                   stories.map((s) => (
@@ -479,7 +481,7 @@ export function SdkPlayground() {
                 value={playerName}
                 onChange={(e) => setPlayerName(e.target.value)}
                 placeholder="Alex"
-                className="min-h-[44px] text-xs"
+                className="h-11 text-xs text-foreground"
               />
             </div>
 
@@ -493,7 +495,7 @@ export function SdkPlayground() {
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="404TEST"
-                className="min-h-[44px] text-xs"
+                className="h-11 text-xs text-foreground"
               />
             </div>
           </div>
@@ -725,7 +727,7 @@ export function SdkPlayground() {
               <summary className="cursor-pointer font-mono text-muted-foreground hover:text-foreground">
                 ดู Raw JSON Response ล่าสุด
               </summary>
-              <pre className="mt-2 max-h-56 overflow-auto font-mono text-xs text-zinc-300">
+              <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-zinc-300">
                 {lastPayload}
               </pre>
             </details>

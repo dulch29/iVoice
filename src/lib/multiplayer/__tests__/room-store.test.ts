@@ -338,6 +338,12 @@ describe('multiplayer/room-store', () => {
       expect(hostPlaying.voteVerdict).toBeNull();
       expect(hostPlaying.actionTimeline).toBeNull();
 
+      // Spoiler hygiene: public blueprint must strip truthSheet, keyClues text, ending conditions, and beat goals
+      expect(hostPlaying.blueprint.truthSheet).toBe('');
+      expect(hostPlaying.blueprint.keyClues?.every((c) => c === '')).toBe(true);
+      expect(hostPlaying.blueprint.endings.every((e) => e.conditionSummary === '')).toBe(true);
+      expect(hostPlaying.blueprint.beats.every((b) => b.goal === '')).toBe(true);
+
       // Identify the saboteur's publicId from the test views so both survivors can vote for them
       const seats = [
         { playerId: created.playerId, view: hostPlaying },

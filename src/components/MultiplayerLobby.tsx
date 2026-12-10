@@ -140,6 +140,7 @@ export function MultiplayerLobby({
     }
 
     let cancelled = false;
+    const pollAbort = new AbortController();
     missCountRef.current = 0;
 
     const poll = async () => {
@@ -150,6 +151,7 @@ export function MultiplayerLobby({
             'x-ivoice-player': playerId,
           },
           cache: 'no-store',
+          signal: pollAbort.signal,
         });
         if (cancelled) return;
         if (res.status === 404) {
@@ -181,6 +183,7 @@ export function MultiplayerLobby({
 
     return () => {
       cancelled = true;
+      pollAbort.abort();
       clearInterval(interval);
     };
   }, [roomCode, roomStatus, playerId, onEnterStage]);
@@ -345,13 +348,20 @@ export function MultiplayerLobby({
   };
 
   const handleLeaveLobby = async () => {
-    if (room && playerId) {
+    const leavingCode = room?.code;
+    const leavingPlayerId = playerId;
+    // Clear local room state first so polling aborts immediately before leave/delete
+    setRoom(null);
+    setPlayerId('');
+    setError('');
+    setNotice('');
+    if (leavingCode && leavingPlayerId) {
       try {
-        await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, {
+        await fetch(`/api/rooms/${encodeURIComponent(leavingCode)}`, {
           method: 'POST',
           headers: {
             ...getApiHeaders(),
-            'x-ivoice-player': playerId,
+            'x-ivoice-player': leavingPlayerId,
           },
           body: JSON.stringify({ action: 'leave' }),
         });
@@ -359,10 +369,6 @@ export function MultiplayerLobby({
         // ignore leave failure
       }
     }
-    setRoom(null);
-    setPlayerId('');
-    setError('');
-    setNotice('');
   };
 
   const handleCopyCode = async () => {
@@ -736,7 +742,11 @@ export function MultiplayerLobby({
                     placeholder="เช่น K7M2"
                     disabled={isSubmitting}
                     required
-                    className="min-h-[44px] font-mono text-base tracking-[0.25em] uppercase placeholder:tracking-normal placeholder:normal-case"
+                    className={`min-h-[44px] text-base placeholder:font-sans placeholder:tracking-normal placeholder:normal-case ${
+                      joinCode.length > 0
+                        ? 'font-mono tracking-[0.25em] uppercase'
+                        : 'font-sans tracking-normal'
+                    }`}
                   />
                 </div>
 

@@ -148,7 +148,17 @@ export function StartScreen({
 }: StartScreenProps) {
   const customStories = useCustomStories();
   const options = useGameOptions();
-  const [selectedId, setSelectedId] = useState(initialStoryId);
+  const [selectedId, setSelectedId] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = window.sessionStorage.getItem('ivoice_selected_story_id');
+        if (saved && getStoryById(saved)) return saved;
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return initialStoryId;
+  });
   const [activePanel, setActivePanel] = useState<MenuPanel>(null);
   const [showGenerator, setShowGenerator] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
@@ -313,6 +323,13 @@ export function StartScreen({
     (storyId: string) => {
       onUiClick?.('select');
       setSelectedId(storyId);
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem('ivoice_selected_story_id', storyId);
+        } catch {
+          // ignore storage errors
+        }
+      }
       const story =
         getStoryById(storyId) ?? customStories.find((s) => s.id === storyId);
       if (story) {
@@ -823,9 +840,9 @@ export function StartScreen({
                     onDeleteCustomStory={handleDeleteCustomStory}
                   />
 
-                  {/* Compact Mobile Synopsis Preview (visible only when left column is hidden on mobile) */}
+                  {/* Mobile Synopsis Preview (visible only when left column is hidden on mobile) */}
                   <div className="rounded-md border border-border bg-zinc-950/80 p-3 md:hidden">
-                    <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                    <p className="text-xs leading-relaxed text-zinc-300">
                       {blueprint.premise}
                     </p>
                     {blueprint.goal && (

@@ -318,7 +318,12 @@ function createBlobAdapter(): RoomStorageAdapter {
           void this.delete(code).catch(() => {});
           return null;
         }
-        return { room, etag: result.blob.etag };
+        const rawEtag = result.blob.etag?.trim();
+        // HTTP GET through Vercel Edge/gzip can return a weak ETag (W/"...")
+        // that fails S3 x-if-match precondition checks on put().
+        const strongEtag =
+          rawEtag && !/^W\//i.test(rawEtag) ? rawEtag : undefined;
+        return { room, etag: strongEtag };
       } catch (error) {
         if (error instanceof BlobNotFoundError) {
           return null;
@@ -363,12 +368,14 @@ function createBlobAdapter(): RoomStorageAdapter {
     },
     async updateCas(
       room: MultiplayerRoom,
-      _expectedVersion: number,
+      expectedVersion: number,
       _ttlMs: number,
       expectedEtag?: string
     ): Promise<boolean> {
+      const path = blobPathForRoom(room.code);
+      const body = JSON.stringify(room);
       try {
-        await blobPut(blobPathForRoom(room.code), JSON.stringify(room), {
+        await blobPut(path, body, {
           access: 'private',
           addRandomSuffix: false,
           allowOverwrite: true,
@@ -377,10 +384,22 @@ function createBlobAdapter(): RoomStorageAdapter {
         });
         return true;
       } catch (error) {
-        if (error instanceof BlobPreconditionFailedError) {
+        if (!(error instanceof BlobPreconditionFailedError)) {
+          throw error;
+        }
+        // Re-check stored roomVersion to distinguish a real concurrent write
+        // from a Vercel Blob ETag format/weak-ETag mismatch on private blobs.
+        const latest = await this.get(room.code);
+        if (!latest || (latest.room.roomVersion ?? 0) !== expectedVersion) {
           return false;
         }
-        throw error;
+        await blobPut(path, body, {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: true,
+          contentType: 'application/json',
+        });
+        return true;
       }
     },
     async delete(code: string): Promise<void> {
@@ -748,6 +767,18 @@ function toPublicView(
   const publicBlueprint: StoryBlueprint = {
     ...room.blueprint,
     truthSheet: '',
+    keyClues: room.blueprint.keyClues?.map(() => ''),
+    endings: room.blueprint.endings.map((e) => ({
+      id: e.id,
+      title: '',
+      conditionSummary: '',
+    })),
+    beats: room.blueprint.beats.map((b) => ({
+      beat: b.beat,
+      clockTime: b.clockTime,
+      title: '',
+      goal: '',
+    })),
   };
 
   return {
@@ -873,7 +904,9 @@ export async function getRoom(
   if (playerId) {
     const self = room.players.find((p) => p.id === playerId);
     if (self) {
-      const needsHeartbeat = now - self.lastSeenAt > HEARTBEAT_THROTTLE_MS;
+      const needsHeartbeat =
+        room.status === 'playing' &&
+        now - self.lastSeenAt > HEARTBEAT_THROTTLE_MS;
       const shouldClaimStaleHost =
         room.status === 'playing' &&
         room.hostId !== self.id &&

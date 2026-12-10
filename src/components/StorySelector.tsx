@@ -62,19 +62,21 @@ export function StorySelector({
                   </Badge>
                 )}
               </span>
-              {themeLabel && (
-                <span className="mt-0.5 block font-mono text-xs text-muted-foreground">
-                  {themeLabel}
-                </span>
-              )}
-              <span className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="min-w-0 truncate font-mono">
-                  {story.subtitle}
-                </span>
+              <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                {themeLabel ? (
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {themeLabel}
+                  </span>
+                ) : (
+                  <span />
+                )}
                 <EndingsProgress
                   storyId={story.id}
                   endingIds={story.endingIds}
                 />
+              </span>
+              <span className="mt-0.5 block font-mono text-xs leading-snug text-muted-foreground/90">
+                {story.subtitle}
               </span>
             </button>
             {isCustom && onDeleteCustomStory && (

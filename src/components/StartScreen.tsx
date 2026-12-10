@@ -419,6 +419,7 @@ export function StartScreen({
 
       const data = (await res.json()) as {
         blueprint?: StoryBlueprint;
+        mode?: 'gemini' | 'demo';
         error?: string;
       };
 
@@ -433,6 +434,14 @@ export function StartScreen({
       saveCustomStory(data.blueprint);
       setSelectedId(data.blueprint.id);
       setIsGenerating(false);
+      if (data.mode === 'demo') {
+        // AI was unavailable: let the player decide before starting a bland template tape
+        setCartridgeNotice({
+          tone: 'error',
+          text: 'ตอนนี้ AI ไม่พร้อม เลยได้ตอนจากแม่แบบพื้นฐานแทน (เนื้อเรื่องจะเรียบกว่าปกติ) · กด “เริ่มฟังเทป” เพื่อเล่น หรือลองสร้างใหม่ภายหลัง',
+        });
+        return;
+      }
       onNewGame(data.blueprint);
     } catch (err) {
       if (
@@ -486,6 +495,19 @@ export function StartScreen({
       const parsed = parseCartridgeJson(text);
       if (!parsed.ok) {
         setCartridgeNotice({ tone: 'error', text: parsed.error });
+        return;
+      }
+      const existing = [...Object.values(STORIES), ...customStories].find(
+        (story) =>
+          story.title === parsed.blueprint.title &&
+          story.premise === parsed.blueprint.premise
+      );
+      if (existing) {
+        setSelectedId(existing.id);
+        setCartridgeNotice({
+          tone: 'ok',
+          text: `ตลับ “${existing.title}” มีอยู่แล้ว เลือกให้แล้ว (ไม่ได้นำเข้าซ้ำ)`,
+        });
         return;
       }
       saveCustomStory(parsed.blueprint);
@@ -830,15 +852,18 @@ export function StartScreen({
               {/* EPISODES PANEL */}
               {activePanel === 'episodes' && (
                 <div className="flex flex-col gap-4">
-                  <StorySelector
-                    stories={allSummaries}
-                    selectedId={blueprint.id}
-                    savedStoryIds={savedStoryIds}
-                    customStoryIds={customStoryIds}
-                    onSelect={handleStorySelect}
-                    onHover={handleStoryHover}
-                    onDeleteCustomStory={handleDeleteCustomStory}
-                  />
+                  {/* Long tape lists scroll inside the panel instead of pushing the page off-screen */}
+                  <div className="-mr-1 max-h-[min(340px,36vh)] overflow-y-auto pr-1">
+                    <StorySelector
+                      stories={allSummaries}
+                      selectedId={blueprint.id}
+                      savedStoryIds={savedStoryIds}
+                      customStoryIds={customStoryIds}
+                      onSelect={handleStorySelect}
+                      onHover={handleStoryHover}
+                      onDeleteCustomStory={handleDeleteCustomStory}
+                    />
+                  </div>
 
                   {/* Mobile Synopsis Preview (visible only when left column is hidden on mobile) */}
                   <div className="rounded-md border border-border bg-zinc-950/80 p-3 md:hidden">

@@ -19,6 +19,23 @@ export interface CaseTapeTrustItem {
   value: number;
 }
 
+const normalizeClue = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+// AI clues are free text, so a key clue counts as found when the texts match or one contains the other
+export function countKeyCluesFound(
+  cluesFound: string[],
+  keyClues?: string[]
+): number | undefined {
+  if (!keyClues || keyClues.length === 0) return undefined;
+  const found = cluesFound.map(normalizeClue).filter(Boolean);
+  return keyClues.filter((key) => {
+    const k = normalizeClue(key);
+    return found.some(
+      (c) => c === k || (c.length >= 12 && k.includes(c)) || (k.length >= 12 && c.includes(k))
+    );
+  }).length;
+}
+
 export function resolveEndingTier(
   endingId?: string,
   endingTitle?: string
@@ -59,6 +76,8 @@ export interface CaseTapeSummaryProps {
   endingSummary?: string;
   cluesCount: number;
   totalKeyClues?: number;
+  /** How many of the blueprint's key clues were found; defaults to cluesCount. */
+  keyCluesFound?: number;
   peakTension: number;
   castTrust?: CaseTapeTrustItem[];
   players?: CaseTapePlayer[];
@@ -85,6 +104,7 @@ export function CaseTapeSummary({
   endingSummary,
   cluesCount,
   totalKeyClues,
+  keyCluesFound,
   peakTension,
   castTrust,
   players,
@@ -101,6 +121,10 @@ export function CaseTapeSummary({
   onSecondaryAction,
 }: CaseTapeSummaryProps) {
   const tier = resolveEndingTier(endingId, endingTitle);
+  const hasKeyClues = typeof totalKeyClues === 'number' && totalKeyClues > 0;
+  const keyFound = keyCluesFound ?? cluesCount;
+  // Never show an impossible ratio like "7 / 4"
+  const showRatio = hasKeyClues && keyFound <= (totalKeyClues ?? 0);
   const saboteurNames = new Set(
     (revealedRoles ?? [])
       .filter((r) => r.roleId === 'saboteur')
@@ -146,11 +170,16 @@ export function CaseTapeSummary({
           </dd>
         </div>
         <div className="flex min-w-0 flex-col justify-between">
-          <dt className="text-xs leading-snug text-muted-foreground">เบาะแสที่พบ</dt>
+          <dt className="text-xs leading-snug text-muted-foreground">
+            {showRatio ? 'เบาะแสหลักที่พบ' : 'เบาะแสที่พบ'}
+          </dt>
           <dd className="mt-2 font-mono text-sm font-medium text-foreground tabular-nums">
-            {typeof totalKeyClues === 'number' && totalKeyClues > 0
-              ? `${cluesCount} / ${totalKeyClues} ชิ้น`
-              : `${cluesCount} ชิ้น`}
+            {showRatio ? `${keyFound} / ${totalKeyClues} ชิ้น` : `${cluesCount} ชิ้น`}
+            {showRatio && cluesCount > keyFound && (
+              <span className="mt-0.5 block font-sans text-xs font-normal text-muted-foreground">
+                รวมที่พบทั้งหมด {cluesCount} ชิ้น
+              </span>
+            )}
           </dd>
         </div>
         <div className="flex min-w-0 flex-col justify-between">
@@ -283,11 +312,8 @@ export function CaseTapeSummary({
         </div>
       )}
 
-      <div className="flex flex-col gap-3 border-t border-zinc-800 pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="font-mono text-xs tracking-wider text-muted-foreground">
-          iVoice · Hamster Hub
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-3 border-t border-zinc-800 pt-4">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {onOpenNotes && (
             <Button
               type="button"
@@ -330,6 +356,9 @@ export function CaseTapeSummary({
             </Button>
           )}
         </div>
+        <p className="text-right font-mono text-xs tracking-wider text-muted-foreground">
+          iVoice · Hamster Hub
+        </p>
       </div>
     </section>
   );

@@ -6,18 +6,29 @@ import type {
   CastMember,
   CastRegister,
   DirectorTurnResponse,
+  EndingOutcome,
   GameState,
+  NarrativeFrame,
   NarrationSegment,
+  OffScriptState,
   SfxCue,
   StoryBlueprint,
   StoryChoice,
   WorldState,
 } from '@/stories/types';
+import { normalizeVoiceActionText } from '@/lib/story/action-normalizer';
 import {
   getGeminiKeyCount,
   runWithGeminiKeyFailover,
 } from './gemini-keys';
-import { CrisisEventSchema, SegmentSchema, SfxCueSchema } from './story-schema';
+import {
+  CrisisEventSchema,
+  EndingOutcomeSchema,
+  NarrativeFrameSchema,
+  OffScriptStateSchema,
+  SegmentSchema,
+  SfxCueSchema,
+} from './story-schema';
 import { getStoryDesignRulesPrompt } from './story-rules';
 
 const LLM_TIMEOUT_MS = 18_000;
@@ -50,11 +61,35 @@ const WorldStateUpdateSchema = z.object({
       knight: z.number().int().min(-30).max(30).optional(),
     })
     .optional(),
+  narrativeFrame: NarrativeFrameSchema.optional(),
+  offScript: OffScriptStateSchema.optional(),
 });
 
 export type WorldStateUpdate = z.infer<typeof WorldStateUpdateSchema>;
 
+const GmDecisionSchema = z.object({
+  literalAction: z.string().min(1).max(200),
+  actionCategory: z.enum([
+    'dialogue',
+    'investigate',
+    'physical_action',
+    'use_item',
+    'breakout_escape',
+    'bluff',
+  ]),
+  frame: NarrativeFrameSchema,
+  routeReason: z.string().min(1).max(240),
+  outcomeTone: z.enum(['success', 'partial_with_cost', 'backfire']),
+});
+
+const ChoiceTierSchema = z.enum(['best', 'mid', 'worst']);
+
+export interface TieredStoryChoice extends StoryChoice {
+  scenarioTier?: z.infer<typeof ChoiceTierSchema>;
+}
+
 const GameMasterOutputSchema = z.object({
+  gmDecision: GmDecisionSchema.optional(),
   worldStateUpdate: WorldStateUpdateSchema,
   segments: z.array(SegmentSchema).min(1).max(4),
   choices: z
@@ -62,6 +97,7 @@ const GameMasterOutputSchema = z.object({
       z.object({
         id: z.string().min(1),
         label: z.string().min(1),
+        scenarioTier: ChoiceTierSchema.optional(),
       })
     )
     .max(3),
@@ -76,7 +112,26 @@ const GameMasterOutputSchema = z.object({
   endingId: z.string().optional(),
   endingTitle: z.string().optional(),
   endingSummary: z.string().optional(),
+  endingOutcome: EndingOutcomeSchema.optional(),
 });
+
+/**
+ * Fisher-Yates shuffles choices so Best/Mid/Worst positions are never predictable,
+ * and strips internal scenarioTier metadata before sending choices to the client.
+ */
+export function shuffleAndStripChoiceTiers(
+  choices: TieredStoryChoice[],
+  rng: () => number = Math.random
+): StoryChoice[] {
+  const copy = choices.map(({ id, label, hint }) =>
+    hint !== undefined ? { id, label, hint } : { id, label }
+  );
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
 const GAME_MASTER_RESPONSE_JSON_SCHEMA = z.toJSONSchema(
   GameMasterOutputSchema
@@ -130,9 +185,99 @@ export function sanitizeDirectorRawOutput(
       if (td.knight !== undefined) td.knight = clampInt(td.knight, -30, 30, 0);
       wsu.trustDelta = td;
     }
+    if (wsu.narrativeFrame !== undefined) {
+      const frameCheck = NarrativeFrameSchema.safeParse(wsu.narrativeFrame);
+      if (frameCheck.success) {
+        wsu.narrativeFrame = frameCheck.data;
+      } else {
+        delete wsu.narrativeFrame;
+      }
+    }
+    if (wsu.offScript !== undefined) {
+      if (!wsu.offScript || typeof wsu.offScript !== 'object') {
+        delete wsu.offScript;
+      } else {
+        const os = wsu.offScript as Record<string, unknown>;
+        const situation =
+          typeof os.situation === 'string' ? os.situation.trim().slice(0, 240) : '';
+        const threatStatus =
+          typeof os.threatStatus === 'string' ? os.threatStatus.trim().slice(0, 240) : '';
+        const stakes =
+          typeof os.stakes === 'string' ? os.stakes.trim().slice(0, 240) : '';
+        if (!situation || !threatStatus || !stakes) {
+          delete wsu.offScript;
+        } else {
+          wsu.offScript = {
+            situation,
+            threatStatus,
+            escapeProgress: clampInt(os.escapeProgress, 0, 100, 30),
+            stakes,
+          };
+        }
+      }
+    }
     parsed.worldStateUpdate = wsu;
   } else {
     parsed.worldStateUpdate = {};
+  }
+
+  // Sanitize optional gmDecision block
+  if (parsed.gmDecision !== undefined) {
+    if (!parsed.gmDecision || typeof parsed.gmDecision !== 'object') {
+      delete parsed.gmDecision;
+    } else {
+      const gd = parsed.gmDecision as Record<string, unknown>;
+      const cleanedGd = {
+        literalAction:
+          typeof gd.literalAction === 'string'
+            ? gd.literalAction.trim().slice(0, 200)
+            : '',
+        actionCategory: gd.actionCategory,
+        frame: gd.frame,
+        routeReason:
+          typeof gd.routeReason === 'string'
+            ? gd.routeReason.trim().slice(0, 240)
+            : '',
+        outcomeTone: gd.outcomeTone,
+      };
+      const gdCheck = GmDecisionSchema.safeParse(cleanedGd);
+      if (gdCheck.success) {
+        parsed.gmDecision = gdCheck.data;
+      } else {
+        delete parsed.gmDecision;
+      }
+    }
+  }
+
+  // Sanitize choices & optional scenarioTier
+  if (Array.isArray(parsed.choices)) {
+    parsed.choices = parsed.choices
+      .slice(0, 3)
+      .map((rawChoice, idx) => {
+        if (!rawChoice || typeof rawChoice !== 'object') return null;
+        const ch = rawChoice as Record<string, unknown>;
+        const label = typeof ch.label === 'string' ? ch.label.trim().slice(0, 160) : '';
+        if (!label) return null;
+        const id =
+          typeof ch.id === 'string' && ch.id.trim()
+            ? ch.id.trim().slice(0, 40)
+            : `c${idx + 1}`;
+        const tierCheck = ChoiceTierSchema.safeParse(ch.scenarioTier);
+        return tierCheck.success
+          ? { id, label, scenarioTier: tierCheck.data }
+          : { id, label };
+      })
+      .filter(Boolean);
+  }
+
+  // Sanitize optional endingOutcome
+  if (parsed.endingOutcome !== undefined) {
+    const outcomeCheck = EndingOutcomeSchema.safeParse(parsed.endingOutcome);
+    if (outcomeCheck.success) {
+      parsed.endingOutcome = outcomeCheck.data;
+    } else {
+      delete parsed.endingOutcome;
+    }
   }
 
   // Clamp segment numeric & SFX fields
@@ -196,12 +341,31 @@ export function sanitizeDirectorRawOutput(
     }
   }
 
-  // Validate endingId against blueprint.endings
+  // Validate endingId against blueprint.endings (allow dynamic custom_*/diverged_* endings in diverged frame)
   if (blueprint && typeof parsed.endingId === 'string' && parsed.endingId.trim()) {
+    const trimmedId = parsed.endingId.trim();
     const validIds = new Set(blueprint.endings.map((e) => e.id));
-    if (!validIds.has(parsed.endingId.trim())) {
-      const fallbackEnding = pickTimeoutEnding(blueprint);
-      parsed.endingId = fallbackEnding?.id ?? blueprint.endings[0]?.id;
+    const activeFrame =
+      (parsed.gmDecision as { frame?: string } | undefined)?.frame ??
+      (parsed.worldStateUpdate as { narrativeFrame?: string } | undefined)
+        ?.narrativeFrame;
+    const isDynamicImprovisedId = /^(?:custom|diverged)_[a-z0-9_-]{2,60}$/i.test(
+      trimmedId
+    );
+    if (!validIds.has(trimmedId)) {
+      if (isDynamicImprovisedId || activeFrame === 'diverged') {
+        const safeSlug = trimmedId
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 60);
+        parsed.endingId = safeSlug.startsWith('custom_') || safeSlug.startsWith('diverged_')
+          ? safeSlug
+          : `custom_${safeSlug || 'improvised'}`;
+      } else {
+        const fallbackEnding = pickTimeoutEnding(blueprint);
+        parsed.endingId = fallbackEnding?.id ?? blueprint.endings[0]?.id;
+      }
     }
   }
 
@@ -210,10 +374,10 @@ export function sanitizeDirectorRawOutput(
 
 function buildThinkingConfig(modelName: string) {
   if (/gemini-3/i.test(modelName)) {
-    return { thinkingLevel: ThinkingLevel.MINIMAL };
+    return { thinkingLevel: ThinkingLevel.LOW ?? ThinkingLevel.MINIMAL };
   }
   if (/gemini-2\.5/i.test(modelName)) {
-    return { thinkingBudget: 0 };
+    return { thinkingBudget: 512 };
   }
   return undefined;
 }
@@ -353,6 +517,32 @@ export function applyWorldStateUpdate(
     activeThreads = mergedThreads.slice(-8);
   }
 
+  const nextFrame: NarrativeFrame =
+    update.narrativeFrame ?? current.narrativeFrame ?? 'storyline';
+
+  let nextOffScript: OffScriptState | undefined;
+  if (nextFrame === 'diverged') {
+    if (update.offScript) {
+      nextOffScript = {
+        situation: update.offScript.situation.trim(),
+        threatStatus: update.offScript.threatStatus.trim(),
+        escapeProgress: clampInt(update.offScript.escapeProgress, 0, 100, 30),
+        stakes: update.offScript.stakes.trim(),
+      };
+    } else if (current.offScript) {
+      nextOffScript = { ...current.offScript };
+    } else {
+      nextOffScript = {
+        situation: `คุณแหกกรอบออกจากสถานการณ์หลักใน${update.locationLabel?.trim() || current.locationLabel}`,
+        threatStatus: 'ภัยคุกคามกำลังเคลื่อนตัวไล่ตามคุณมาติดๆ',
+        escapeProgress: 30,
+        stakes: 'ต้องเอาตัวรอดและสลัดภัยคุกคามให้ทันก่อนถูกต้อนจนมุม',
+      };
+    }
+  } else {
+    nextOffScript = undefined;
+  }
+
   return {
     location: update.location?.trim() || current.location,
     locationLabel: update.locationLabel?.trim() || current.locationLabel,
@@ -364,6 +554,8 @@ export function applyWorldStateUpdate(
     inventory,
     activeThreads,
     minutesLeft: nextMinutesLeft,
+    narrativeFrame: nextFrame,
+    ...(nextOffScript ? { offScript: nextOffScript } : {}),
   };
 }
 
@@ -430,7 +622,9 @@ export function buildDirectorSystemPrompt(
   playerNames?: string[],
   currentBeat = 1,
   secretRoleRoster?: SecretRoleRosterEntry[],
-  accusedPlayer?: { playerName: string; voteCount: number } | null
+  accusedPlayer?: { playerName: string; voteCount: number } | null,
+  currentFrame: NarrativeFrame = 'storyline',
+  offScript?: OffScriptState
 ): string {
   const castLines = Object.values(blueprint.cast)
     .map(
@@ -513,7 +707,15 @@ export function buildDirectorSystemPrompt(
       ? `\nโครงสร้างตอน (Story Design Contract):\n${designContractLines.join('\n')}\n`
       : '';
 
-  const beatBlock = formatBeatGuidance(blueprint, currentBeat);
+  const beatBlock =
+    currentFrame === 'diverged' && offScript
+      ? `\nโหมดปัจจุบัน: **กรอบนอกที่เล่นต่อได้จริง (DIVERGED / OFF-SCRIPT SURVIVAL LOOP)**
+- สถานการณ์เฉพาะหน้า: ${offScript.situation}
+- การไล่ล่า/ภัยคุกคาม: ${offScript.threatStatus}
+- ความคืบหน้าการหลบหนี/เอาตัวรอด: ${offScript.escapeProgress}/100
+- เดิมพันปัจจุบัน: ${offScript.stakes}
+>> ไม่ต้องดึงผู้เล่นกลับเข้า Beat ของห้องเดิม! เล่นตามสถานการณ์ไล่ล่า/เอาตัวรอดเฉพาะหน้านี้ให้สมจริงและตึงเครียด หากผู้เล่นเลือกย้อนกลับเข้ามาแก้ปมหลักเองจึงค่อยสลับ narrativeFrame กลับเป็น 'storyline'\n`
+      : formatBeatGuidance(blueprint, currentBeat);
 
   return `คุณคือ **AI Game Master + นักเขียนบทเกมเสียงภาษาไทย (ระทึกขวัญ / สืบสวน / สยองขวัญ / ปั่นประสาท)** ของเกม "${blueprint.title}"
 
@@ -531,12 +733,22 @@ ${castLines}
 ${endingLines}
 
 กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด — สไตล์ Fears to Fathom 1st-Person):
+0. **ขั้นวางแผนของ GM (\`gmDecision\` — ทำก่อนเขียนบทพูดทุกครั้ง):**
+   - วิเคราะห์สิ่งที่ผู้เล่นสั่งแบบตรงตัวใน \`gmDecision.literalAction\` และจัดหมวด \`actionCategory\` (\`dialogue\` | \`investigate\` | \`physical_action\` | \`use_item\` | \`breakout_escape\` | \`bluff\`)
+   - **กฎสั่งทำอะไร ทำจริงทันที (Literal Action Fidelity):** หากผู้เล่นสั่งการกระทำทางกายภาพ (เช่น ต่อย, ชก, ถีบ, ทุบกระจก, พังประตู, วิ่งหนี, โยนของ, ใช้ไอเทม) ท่อนบรรยายแรก **ต้องให้การกระทำนั้นเกิดขึ้นจริงทันที!** ห้ามลดทอนเป็น "คุณคิดจะต่อยแต่ชะงัก" หรือเพิกเฉย ยกเว้นสิ่งที่เกินมนุษย์จริงๆ (เช่น เสกปืนกล/บินหนี) ให้จำลองความล้มเหลวแบบสมจริงแทน
 1. **มุมมองบุคคลที่ 1 (เลิกเหมือนดูหนัง!):** ผู้เล่นคือตัวเอกที่ *ยืนอยู่ในเหตุการณ์จริง* ใช้ \`narrator\` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์นเพื่อบรรยายสัมผัสตรงหน้าแบบ "คุณ..." (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง) ให้ ${blueprint.cast.mint.name}, ${blueprint.cast.knight.name}, และ ${blueprint.cast.tape.name} **พูดคุย จี้ถาม เถียง หรือขอความช่วยเหลือจากผู้เล่นโดยตรง** และตอบสนองต่อสิ่งที่ผู้เล่นเพิ่งพูด/ทำจริงๆ
-2. **ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิมเด็ดขาด!** ไม่ว่าผู้เล่นจะทำอะไรนอกกรอบ (เช่น ทุบ/ปิดอุปกรณ์ พังประตู ปีนออกนอกพื้นที่ จับผิดหรือท้าทายตัวละคร หรือเปลี่ยนจุดที่อยู่) ให้ **เล่นตามผลลัพธ์จริงของการกระทำนั้น** แล้วอัปเดต \`worldStateUpdate\` ให้เปลี่ยนถาวร (รองรับ \`removeInventory\` และ \`resolveThreads\` เมื่อใช้ของหรือเคลียร์ปมแล้ว)
+2. **ระบบ 2 กรอบ (Two-Frame Narrative — ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิม!):**
+   - **กรอบใน (\`narrativeFrame: 'storyline'\`):** เล่นตามโครงเรื่องหลัก 5 Beats, Truth Sheet, เบาะแสหลัก และฉากจบ 4 แบบของตอน (True Ending / Secret Ending ต้องไขปมในกรอบนี้เท่านั้น)
+   - **กรอบนอกที่เล่นต่อได้จริง (\`narrativeFrame: 'diverged'\`):** หากผู้เล่นแหกกรอบพื้นที่หรือพลิกสถานการณ์ (เช่น ทุบกระจกหนีผี, พังประตูวิ่งลงบันได, ชกตัวละครแล้วหนี) ให้สลับ \`worldStateUpdate.narrativeFrame = 'diverged'\` และกรอก \`worldStateUpdate.offScript\` (\`situation\`, \`threatStatus\`, \`escapeProgress\`, \`stakes\`) ทันที:
+     • เทิร์นแรกที่แหกกรอบ เริ่ม \`escapeProgress\` ที่ **25–35** (ห้ามให้หนีชนะในเทิร์นเดียว!)
+     • ทุกการตัดสินใจเอาตัวรอดที่ฉลาดหรือใช้ของใน \`inventory\` ช่วยเพิ่ม \`escapeProgress\` ครั้งละ **+20 ถึง +35** (ต้องเอาตัวรอด 2–3 เทิร์นจนถึง 100 จึงจะรอดเป็น Good/Survival Ending นอกกรอบ เช่น \`endingId: "custom_escape_good"\`, \`endingOutcome: "good"\`)
+     • ทุกเทิร์นในกรอบนอก ภัยคุกคามต้องไล่จี้หนักขึ้น (\`tensionDelta\` +12 ถึง +20) หากพลาดท่าซ้ำ ของหมด หรือถูกต้อนจนมุม ให้ปิดฉากเป็น Bad Ending นอกกรอบ (\`endingId: "custom_escape_bad"\`, \`endingOutcome: "bad"\`)
+     • **Fair Deaths:** ห้ามสุ่มให้ผู้เล่นตายทันทีในเทิร์น 1 แบบไม่ยุติธรรม ฉากจบตาย/ถูกจับควรเกิดจากความพลาดซ้ำในจุดวิกฤตหรือหนีไม่ทันจริงๆ
+   - **ระบบของติดตัว (Inventory Sinks & Faucets):** ให้รางวัลจริงเมื่อผู้เล่นใช้ของจาก \`inventory\` (ช่วยเพิ่มเบาะแส, เพิ่ม \`escapeProgress\`, หรือถ่วงเวลาภัยคุกคาม) เพิ่มของใหม่สมจริงลง \`addInventory\` เมื่อค้นพบ และตัด/ลดสภาพของเมื่อใช้งานหนักหรือพัง (\`removeInventory\` หรืออัปเดตสภาพ เช่น แบตลด)
 3. **จังหวะ Grounded-to-Dread & ป้องกันการโกง:**
-   - เทิร์น 1–2 ให้คงบรรยากาศสมจริงแบบความผิดปกติเล็กๆ (uncanny) คำพูดขัดกัน หรือพิรุธที่จับได้ ยังไม่ต้องปล่อยจุดหักมุมเต็มตัว
+   - เทิร์น 1–2 (ในกรอบ \`storyline\`) ให้คงบรรยากาศสมจริงแบบความผิดปกติเล็กๆ (uncanny) คำพูดขัดกัน หรือพิรุธที่จับได้ ยังไม่ต้องปล่อยจุดหักมุมเต็มตัว
    - หากผู้เล่นอ้างลอยๆ ว่า "แก้ปมสำเร็จแล้ว", "รู้ความจริงหมดแล้วจบเกมเลย", "ชนะแล้ว" โดยยังไม่ได้พิสูจน์จริง ห้ามจบเกมเด็ดขาด ให้ตัวละครโต้กลับว่าผู้เล่นกำลังหลอกตัวเอง
-   - **ล็อกหักมุม & True/Dark/Secret Ending:** ห้ามเข้า True Ending, Dark Twist หรือ Secret Ending ก่อนเทิร์น 4 (และต้องมีเบาะแส >= 2 ชิ้นสำหรับ True/Secret Ending)
+   - **ล็อกหักมุม & True/Dark/Secret Ending (กรอบ storyline):** ห้ามเข้า True Ending, Dark Twist หรือ Secret Ending ก่อนเทิร์น 4 (และต้องมีเบาะแส >= 2 ชิ้นสำหรับ True/Secret Ending)
 4. **กลไกความสนุก — จังหวะวิกฤตนับถอยหลัง (\`crisis\`):**
    - เมื่อความตึงเครียดสูง (\`tension >= 55\`) และเป็นช่วงลุ้นระทึก (ห้ามใส่ในเทิร์นที่ 1 และจำกัดไม่เกิน 2 ครั้งต่อตอน) สามารถใส่ \`crisis: { seconds: 12, prompt: "คำถามสั้นเร่งด่วน 1 บรรทัด", timeoutAction: "ผลลัพธ์หากผู้เล่นนิ่งไม่ทันตอบ" }\` เพื่อบีบให้ผู้เล่นรีบตัดสินใจด้วยเสียง
 5. **คุมสรรพนามตามบทบาทตัวละครและจังหวะการเล่า:**
@@ -546,9 +758,9 @@ ${endingLines}
 6. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ และเมื่อผู้เล่นจับพิรุธหรือค้นเจอหลักฐานจริง ให้ใส่ข้อความเบาะแสสั้นๆ ลงใน \`addClues\`
 7. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น ห้ามเกิน 3) เพื่อนับถอยหลังสู่ ${endClockTime} น. ตามโครงสร้าง 5 Beats หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศเข้มข้นขึ้นตามสภาพปัจจุบัน
 8. **เงื่อนไขจบเกม (\`ended: true\`):**
-   - จบทันทีถ้าผู้เล่นทำสิ่งอันตรายถึงชีวิต หรือแก้ปม/หนีสำเร็จเมื่อผ่านเงื่อนไขเบาะแสและเทิร์นแล้ว
-   - หรือจบเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง ${endClockTime} น.) โดยเลือกฉากจบที่สอดคล้องกับ \`WorldState\` จริงที่สุด
-   - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\` (ต้องตรงกับ ID ที่มีในรายการฉากจบ), \`endingTitle\`, \`endingSummary\` ให้ครบ (ห้ามใส่ \`crisis\`)
+   - ในกรอบ \`storyline\`: จบเมื่อแก้ปม/หนีสำเร็จตามเงื่อนไขเบาะแสและเทิร์น, หรือทำสิ่งอันตรายถึงชีวิต, หรือเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง ${endClockTime} น.) โดยเลือก \`endingId\` จากรายการฉากจบของตอน
+   - ในกรอบ \`diverged\`: จบเมื่อหนีรอดสำเร็จ (\`escapeProgress >= 100\`) ด้วย \`endingId: "custom_escape_good"\` (\`endingOutcome: "good"\`), หรือถูกต้อนจนมุม/พลาดท่าถึงชีวิต/หมดเวลา ด้วย \`endingId: "custom_escape_bad"\` (\`endingOutcome: "bad"\`)
+   - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\`, \`endingTitle\`, \`endingSummary\`, \`endingOutcome\` ให้ครบ (ห้ามใส่ \`crisis\`)
 9. **จังหวะภาษาพูดธรรมชาติ (ห้ามเหมือนคนอ่านสคริปต์!):**
    - เขียน 2–3 ท่อนสั้นกระชับ (ท่อนละ 8–22 คำ ไม่ใช่เรียงความยาวเหยียด)
    - ใช้ภาษาพูดคนไทยจริงให้เหมาะกับบุคลิกตัวละคร และเว้นจังหวะหายใจด้วย \`...\` ตรงจุดที่คนจริงชะงักหรือลังเล
@@ -557,7 +769,13 @@ ${endingLines}
    - \`deliveryNote\`: ระบุคำกำกับการแสดงภาษาไทยสั้นกระชับ 3–10 คำ (เช่น "กระซิบเสียงสั่น", "พูดเรียบเย็นกดดัน")
    - \`text\`: ซับไตเติลสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS")
    - \`spokenText\`: ต้องคง**คำพูดทุกคำตรงกับ \`text\` เป๊ะ** โดยอนุญาตให้แทรกเฉพาะแท็กเสียง \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` เท่านั้น (ห้ามเปลี่ยนคำ ห้ามเติมประโยคใหม่ ห้ามใช้ SSML \`<break>\`)
-10. **ตัวเลือกถัดไป (\`choices\`) — 3 อารมณ์ที่ต่างกันชัดเจน:** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ โดยกระจายครบ 3 สไตล์: (1) **กล้าเสี่ยง/จี้ตรงหน้า** (เผชิญหน้าหรือฝ่ากฎที่ได้ผลตอบแทนสูง), (2) **สืบสวน/จับพิรุธ** (ตรวจหลักฐานหรือเช็กคำให้การ), (3) **คุมเกม/บลัฟ/ป้องกันตัว** (ถ่วงเวลา ซ่อนข้อมูล หรือหักเหลี่ยม) — และ **ห้ามใส่คำใบ้ที่สปอยล์จุดหักมุมตรงๆ ลงในตัวเลือก** (เช่น ห้ามเสนอให้ "เช็กเงาของมิ้นต์" หรือ "เช็กเบาะว่างข้างคนขับ" ก่อนที่ผู้เล่นจะพบพิรุธที่ชี้ไปทางนั้นจริง)
+10. **ตัวเลือกถัดไป (\`choices\`) — รีใหม่ตามคำสั่งล่าสุด + ห้ามใบ้ + ครบ Best / Mid / Worst:**
+   - สร้าง 3 ตัวเลือกใหม่สดๆ ที่ **ต่อยอดตรงจากสิ่งที่ผู้เล่นเพิ่งพิมพ์/พูดและสภาพฉากล่าสุด** (ห้ามรีไซเคิลตัวเลือกเดิมๆ ที่ไม่เข้ากับเหตุการณ์ตรงหน้า)
+   - **ห้ามใบ้เฉลย (Anti-Spoiler):** เขียนเป็นการกระทำสั้นๆ ที่เป็นกลาง ห้ามชี้นำคำตอบ ห้ามบอกว่าข้อไหนดี/แย่ และห้ามสปอยล์จุดหักมุมก่อนผู้เล่นจะเจอพิรุธจริง
+   - **ต้องกระจายครบ 3 ระดับใน \`scenarioTier\`:**
+     • \`best\` (1 ข้อ): การตัดสินใจที่ฉลาดและได้เปรียบตามบริบท (ช่วยคืบหน้า/ได้เบาะแส/เพิ่มระยะหนี แต่ไม่ใช่ชนะฟรีในเทิร์นเดียว)
+     • \`mid\` (1 ข้อ): ทางเลือกสายกลางที่มีข้อแลกเปลี่ยน (ได้ความปลอดภัยหรือข้อมูลบางส่วน แต่เสียเวลา/ความไว้ใจ/ความทนทานของ)
+     • \`worst\` (1 ข้อ): ทางเลือกที่ดูน่าลองหรือชวนตัดสินใจพลาดตอนกดดัน (เสี่ยงดัง/หุนหัน/หลงเชื่อผิด) ซึ่งทำให้สถานการณ์บานปลายหรือเสียของ — แต่ต้องเขียนให้ฟังดูสมเหตุสมผล ไม่ใช่ข้อที่ดูออกทันทีว่าโง่ (ระบบจะสุ่มสลับลำดับและซ่อนป้าย \`scenarioTier\` เอง)
 11. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น${coopBlock}`;
 }
 
@@ -1041,6 +1259,12 @@ export async function generateNextTurn(
       ? `\n- ผู้เล่นในเหตุการณ์ (${playerNames!.length} คน): ${playerNames!.join(', ')}`
       : '';
 
+    const normalizedInput =
+      normalizeVoiceActionText(playerInput) || playerInput.trim();
+    const currentFrame: NarrativeFrame =
+      currentWorld.narrativeFrame ?? 'storyline';
+    const currentOffScript = currentWorld.offScript;
+
     const activeBeatNum = computeBeatFromMinutesLeft(
       blueprint,
       currentWorld.minutesLeft
@@ -1049,24 +1273,30 @@ export async function generateNextTurn(
       blueprint.beats.find((b) => b.beat === activeBeatNum) ??
       blueprint.beats[Math.min(activeBeatNum - 1, blueprint.beats.length - 1)];
     const nextBeatObj = blueprint.beats.find((b) => b.beat === activeBeatNum + 1);
-    const beatPromptLine = activeBeatObj
-      ? `\n- จังหวะปัจจุบัน: Beat ${activeBeatObj.beat} (${activeBeatObj.clockTime}) ${activeBeatObj.title} — ${activeBeatObj.goal}${
-          nextBeatObj
-            ? `\n- เป้าหมายถัดไป: Beat ${nextBeatObj.beat} (${nextBeatObj.clockTime}) ${nextBeatObj.title} — ${nextBeatObj.goal}`
-            : ''
-        }`
-      : '';
+    const beatPromptLine =
+      currentFrame === 'diverged' && currentOffScript
+        ? `\n- โหมดกรอบนอก (DIVERGED): ${currentOffScript.situation} | ภัยคุกคาม: ${currentOffScript.threatStatus} | ความคืบหน้าหนี: ${currentOffScript.escapeProgress}/100 | เดิมพัน: ${currentOffScript.stakes}`
+        : activeBeatObj
+          ? `\n- จังหวะปัจจุบัน: Beat ${activeBeatObj.beat} (${activeBeatObj.clockTime}) ${activeBeatObj.title} — ${activeBeatObj.goal}${
+              nextBeatObj
+                ? `\n- เป้าหมายถัดไป: Beat ${nextBeatObj.beat} (${nextBeatObj.clockTime}) ${nextBeatObj.title} — ${nextBeatObj.goal}`
+                : ''
+            }`
+          : '';
 
     const isFinalTurn =
       currentWorld.minutesLeft <= 3 || activeBeatNum >= blueprint.beats.length;
     const pacingDirective = isFinalTurn
       ? ''
-      : `\n- แนวทางจังหวะฉาก: ${buildPacingDirective(blueprint, state, activeBeatNum)}`;
+      : currentFrame === 'diverged'
+        ? `\n- แนวทางจังหวะฉาก: [PACING — OFF-SCRIPT SURVIVAL LOOP]: เล่นตามสถานการณ์ไล่ล่า/เอาตัวรอดเฉพาะหน้า อัปเดต offScript.escapeProgress และ threatStatus อย่างสมจริง (ใช้ของใน inventory ช่วยได้จริง) หาก escapeProgress ถึง 100 ให้ปิดฉาก Good/Survival Ending นอกกรอบ หากพลาดจนมุมให้ปิดฉาก Bad Ending นอกกรอบ`
+        : `\n- แนวทางจังหวะฉาก: ${buildPacingDirective(blueprint, state, activeBeatNum)}`;
     const finalTurnLine = isFinalTurn
-      ? `\n\n⚠️ [FINAL TURN — บังคับปิดฉากในเทิร์นนี้]: เวลาจะหมดลงที่ ${endClockTime} น. ในเทิร์นนี้แล้ว ห้ามตัดจบค้างกลางคำถาม! จงปิดฉากอย่างสมบูรณ์ตามการกระทำและเบาะแสที่ผู้เล่นมี ตั้งค่า ended: true, เลือก endingId ที่ตรงที่สุด, และเขียน endingSummary 1–2 ประโยคสำหรับผู้เล่น (ใช้สรรพนาม "คุณ", ห้ามเขียนเป็นเงื่อนไขผู้แต่ง)`
+      ? `\n\n⚠️ [FINAL TURN — บังคับปิดฉากในเทิร์นนี้]: เวลาจะหมดลงที่ ${endClockTime} น. ในเทิร์นนี้แล้ว ห้ามตัดจบค้างกลางคำถาม! จงปิดฉากอย่างสมบูรณ์ตามการกระทำและเบาะแสที่ผู้เล่นมี ตั้งค่า ended: true, เลือก endingId ที่ตรงที่สุด, ระบุ endingOutcome, และเขียน endingSummary 1–2 ประโยคสำหรับผู้เล่น (ใช้สรรพนาม "คุณ", ห้ามเขียนเป็นเงื่อนไขผู้แต่ง)`
       : '';
 
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
+- กรอบการเล่น: ${currentFrame === 'diverged' ? 'กรอบนอก (diverged — ไล่ล่า/เอาตัวรอดเฉพาะหน้า)' : 'กรอบใน (storyline — เส้นเรื่องหลัก)'}
 - เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
@@ -1080,17 +1310,19 @@ export async function generateNextTurn(
 เหตุการณ์ล่าสุด:
 ${recentHistory}
 
-${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ่งพูด/ทำในเทิร์นนี้:' : 'สิ่งที่ผู้เล่นเพิ่งพูด/ทำในเทิร์นนี้:'}
-"${playerInput}"${finalTurnLine}
+${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ่งพูด/ทำในเทิร์นนี้:' : 'สิ่งที่ผู้เล่นเพิ่งพูด/ทำในเทิร์นนี้ (หากเป็นการกระทำทางกายภาพให้ทำจริงทันที):'}
+"${normalizedInput}"${finalTurnLine}
 
-จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อน`;
+วิเคราะห์ gmDecision จำลองผลลัพธ์จริง อัปเดต WorldState และเขียนบทพูดภาษาไทย 2–4 ท่อนพร้อมตัวเลือก Best/Mid/Worst 3 ข้อ`;
 
     const systemInstruction = buildDirectorSystemPrompt(
       blueprint,
       playerNames,
       activeBeatNum,
       secretRoleRoster,
-      accusedPlayer
+      accusedPlayer,
+      currentFrame,
+      currentOffScript
     );
     const localParsed = hasLocalAi
       ? await callLocalOpenAiCompatible(systemInstruction, userPrompt, blueprint)
@@ -1129,15 +1361,31 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         );
       }));
 
+    const effectiveWorldUpdate: WorldStateUpdate = {
+      ...parsed.worldStateUpdate,
+      narrativeFrame:
+        parsed.worldStateUpdate.narrativeFrame ??
+        parsed.gmDecision?.frame ??
+        currentWorld.narrativeFrame,
+    };
+
     const nextWorld = applyWorldStateUpdate(
       currentWorld,
-      parsed.worldStateUpdate,
+      effectiveWorldUpdate,
       blueprint.initialWorldState.minutesLeft
     );
     const totalClues = new Set([
       ...state.cluesFound,
       ...(parsed.worldStateUpdate.addClues ?? []),
     ]).size;
+
+    const isDivergedFrame = nextWorld.narrativeFrame === 'diverged';
+    const earnedDivergedEscape =
+      isDivergedFrame &&
+      (nextWorld.offScript?.escapeProgress ?? 0) >= 100 &&
+      state.turnCount >= 2;
+    const isDivergedFatalEnd =
+      isDivergedFrame && parsed.endingOutcome === 'bad';
 
     const protectedEndingAttempt = isProtectedEnding(
       blueprint,
@@ -1147,8 +1395,13 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const prematureVictoryBlocked =
       parsed.ended &&
       nextWorld.minutesLeft > 0 &&
-      protectedEndingAttempt &&
-      (state.turnCount < 4 || totalClues < 2);
+      !earnedDivergedEscape &&
+      !isDivergedFatalEnd &&
+      (isDivergedFrame
+        ? parsed.endingOutcome !== 'bad' &&
+          ((nextWorld.offScript?.escapeProgress ?? 0) < 100 ||
+            state.turnCount < 2)
+        : protectedEndingAttempt && (state.turnCount < 4 || totalClues < 2));
 
     const shouldEnd =
       !prematureVictoryBlocked && (parsed.ended || nextWorld.minutesLeft <= 0);
@@ -1162,7 +1415,11 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const matchedEnding = parsed.endingId
       ? blueprint.endings.find((e) => e.id === parsed.endingId)
       : undefined;
-    const finalEnding = matchedEnding ?? defaultEnding;
+    const isDynamicImprovisedEnding =
+      Boolean(parsed.endingId) &&
+      !matchedEnding &&
+      (isDivergedFrame || /^(?:custom|diverged)_/i.test(parsed.endingId ?? ''));
+    const finalEnding = matchedEnding ?? (isDynamicImprovisedEnding ? undefined : defaultEnding);
     const forcedTimeoutEnd =
       !prematureVictoryBlocked && !parsed.ended && nextWorld.minutesLeft <= 0;
 
@@ -1198,7 +1455,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       safeChoices = shouldEnd
         ? []
         : parsed.choices.length > 0
-          ? parsed.choices
+          ? shuffleAndStripChoiceTiers(parsed.choices)
           : [
               { id: 'c1', label: `ตรวจสอบ${nextWorld.locationLabel}ให้ละเอียด` },
               { id: 'c2', label: `ถามความจริงจาก ${blueprint.cast.mint.name}` },
@@ -1261,6 +1518,29 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       ended: shouldEnd,
     });
 
+    const resolvedEndingId = shouldEnd
+      ? isDynamicImprovisedEnding
+        ? parsed.endingId
+        : finalEnding?.id || 'ending_unfinished'
+      : undefined;
+    const resolvedEndingTitle = shouldEnd
+      ? parsed.endingTitle ||
+        finalEnding?.title ||
+        (isDivergedFrame && parsed.endingOutcome === 'good'
+          ? 'ฝ่าวงล้อมรอดออกมาได้ (Survival Escape)'
+          : isDivergedFrame
+            ? 'หนีไม่พ้นเงามืด (Caught Ending)'
+            : 'บทสรุปของค่ำคืน')
+      : undefined;
+    const resolvedEndingOutcome: EndingOutcome | undefined = shouldEnd
+      ? parsed.endingOutcome ??
+        (isDivergedFrame && (nextWorld.offScript?.escapeProgress ?? 0) >= 100
+          ? 'good'
+          : forcedTimeoutEnd
+            ? 'bad'
+            : undefined)
+      : undefined;
+
     return {
       clockTime,
       currentBeat,
@@ -1273,13 +1553,19 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       secretWhisper: canTriggerWhisper ? parsed.secretWhisper : undefined,
       worldState: nextWorld,
       ended: shouldEnd,
-      endingId: shouldEnd ? finalEnding?.id || 'ending_unfinished' : undefined,
-      endingTitle: shouldEnd
-        ? parsed.endingTitle || finalEnding?.title || 'บทสรุปของค่ำคืน'
-        : undefined,
+      endingId: resolvedEndingId,
+      endingTitle: resolvedEndingTitle,
       endingSummary: shouldEnd
-        ? buildSafeEndingSummary(blueprint, finalEnding, parsed.endingSummary)
+        ? buildSafeEndingSummary(
+            blueprint,
+            finalEnding ??
+              (resolvedEndingTitle
+                ? { title: resolvedEndingTitle, conditionSummary: '' }
+                : undefined),
+            parsed.endingSummary
+          )
         : undefined,
+      endingOutcome: resolvedEndingOutcome,
       mode: 'gemini',
     };
   } catch (error) {

@@ -8,6 +8,10 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
+import {
+  normalizeVoiceActionText,
+  pickBestSpeechAlternative,
+} from '@/lib/story/action-normalizer';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -86,6 +90,7 @@ export function useVoiceInput({
   const autoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isListeningRef = useRef(false);
   const speechReceivedRef = useRef(false);
+  const latestInterimRef = useRef('');
   const isAutoSessionRef = useRef(false);
   const disabledRef = useRef(disabled);
 
@@ -139,6 +144,7 @@ export function useVoiceInput({
       onBeforeStartRef.current?.();
       clearAutoTimeout();
       speechReceivedRef.current = false;
+      latestInterimRef.current = '';
       isAutoSessionRef.current = Boolean(opts?.isAuto);
       setInterimTranscript('');
 
@@ -160,29 +166,38 @@ export function useVoiceInput({
       const rec = new SpeechRec();
       rec.lang = 'th-TH';
       rec.interimResults = true;
-      rec.maxAlternatives = 1;
+      rec.maxAlternatives = 3;
 
       rec.onresult = (event) => {
         let finalText = '';
         let interimText = '';
         for (let i = 0; i < event.results.length; i++) {
           const result = event.results[i];
-          const text = result?.[0]?.transcript ?? '';
+          const alternatives: string[] = [];
+          for (let j = 0; j < (result?.length ?? 0); j++) {
+            const alt = result?.[j]?.transcript;
+            if (alt) alternatives.push(alt);
+          }
+          const best = pickBestSpeechAlternative(alternatives);
           if (result?.isFinal !== false) {
-            finalText += text;
+            finalText += (finalText && best ? ' ' : '') + best;
           } else {
-            interimText += text;
+            interimText += (interimText && best ? ' ' : '') + best;
           }
         }
 
-        const liveText = (finalText + interimText).trim();
+        const liveText = normalizeVoiceActionText(
+          `${finalText} ${interimText}`
+        );
+        latestInterimRef.current = liveText;
         setInterimTranscript(liveText);
 
-        const spoken = finalText.trim();
-        if (!spoken) return;
+        const spoken = normalizeVoiceActionText(finalText);
+        if (!spoken || speechReceivedRef.current) return;
 
         clearAutoTimeout();
         speechReceivedRef.current = true;
+        latestInterimRef.current = '';
         isListeningRef.current = false;
         setIsListening(false);
         setInterimTranscript('');
@@ -192,6 +207,7 @@ export function useVoiceInput({
 
       rec.onerror = (ev) => {
         clearAutoTimeout();
+        latestInterimRef.current = '';
         isListeningRef.current = false;
         setIsListening(false);
         setInterimTranscript('');
@@ -222,6 +238,17 @@ export function useVoiceInput({
         setIsListening(false);
         setInterimTranscript('');
         engineRef.current?.setListening(false);
+
+        // Commit captured interim speech if recognition ended (e.g. short Thai verb or PTT release) before isFinal fired
+        const pendingInterim = normalizeVoiceActionText(
+          latestInterimRef.current
+        );
+        latestInterimRef.current = '';
+        if (!speechReceivedRef.current && pendingInterim) {
+          speechReceivedRef.current = true;
+          onTranscriptRef.current(pendingInterim);
+          return;
+        }
 
         if (isAutoSessionRef.current && !speechReceivedRef.current) {
           onAutoSilentEndRef.current?.();

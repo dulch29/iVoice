@@ -40,6 +40,7 @@ const RequestSchema = z.object({
     endingId: z.string().optional(),
     endingTitle: z.string().optional(),
     endingSummary: z.string().optional(),
+    endingOutcome: z.enum(['good', 'neutral', 'bad']).optional(),
   }),
 });
 

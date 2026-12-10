@@ -980,6 +980,9 @@ export function MultiplayerStage({
         onToggleMute={handleToggleMute}
         minutesLeft={gameState.worldState.minutesLeft}
         tension={gameState.tension}
+        narrativeFrame={gameState.worldState.narrativeFrame}
+        escapeProgress={gameState.worldState.offScript?.escapeProgress}
+        threatStatus={gameState.worldState.offScript?.threatStatus}
         masterVolume={gameOptions.masterVolume}
         onVolumeChange={handleVolumeChange}
         roomCode={room.code}
@@ -1435,6 +1438,9 @@ export function MultiplayerStage({
                   onSelectChoice={(choice: StoryChoice) =>
                     void submitAction(choice.label)
                   }
+                  inventory={gameState.worldState.inventory}
+                  onUseItem={(item) => setCustomInput(`ใช้${item} `)}
+                  onOpenInventoryDrawer={() => setShowNotes(true)}
                   voiceProvider={voiceProvider}
                   noThaiVoice={noThaiVoice}
                   showFreeformTip={room.turnVersion <= 1}

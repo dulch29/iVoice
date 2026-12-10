@@ -3,6 +3,8 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiplayerStage } from '@/components/MultiplayerStage';
+import { StageActionBar } from '@/components/stage/StageActionBar';
+import { StageHeader } from '@/components/stage/StageHeader';
 import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { CLUBROOM_404_BLUEPRINT, createInitialGameState } from '@/stories/clubroom-404';
@@ -613,5 +615,62 @@ describe('Phase C Stage Regression Tests', () => {
       screen.getByRole('region', { name: 'สรุปเหตุการณ์' })
     ).toBeInTheDocument();
     expect(screen.getByText('แสงแรกในห้องชมรม')).toBeInTheDocument();
+  });
+
+  it('renders interactive Quick Inventory strip in StageActionBar and Diverged badge in StageHeader', () => {
+    const onUseItem = vi.fn();
+    render(
+      <>
+        <StageHeader
+          episodeTitle="ห้องชมรมชั้น 4"
+          clockTime="23:50"
+          locationLabel="บันไดหนีไฟ"
+          isLiveIndicatorActive={false}
+          cluesCount={1}
+          clueFlash={false}
+          showNotes={false}
+          isMuted={false}
+          onBack={vi.fn()}
+          backLabel="เมนู"
+          backAriaLabel="กลับเมนู"
+          onToggleNotes={vi.fn()}
+          onToggleMute={vi.fn()}
+          narrativeFrame="diverged"
+          escapeProgress={45}
+          threatStatus="เงาพี่พราวไล่ตามมาติดๆ"
+        />
+        <StageActionBar
+          micSupported={false}
+          isListening={false}
+          interimTranscript=""
+          micError=""
+          onToggleMic={vi.fn()}
+          micIdleLabel="กดเพื่อพูด"
+          customInput=""
+          onCustomInputChange={vi.fn()}
+          maxInputLength={500}
+          inputPlaceholder="พิมพ์คำสั่ง"
+          inputAriaLabel="พิมพ์คำสั่ง"
+          submitAriaLabel="ส่ง"
+          isDisabled={false}
+          onSubmitText={vi.fn()}
+          choices={[{ id: 'c1', label: 'วิ่งลงชั้น 3' }]}
+          onSelectChoice={vi.fn()}
+          inventory={['ไฟฉายพวงกุญแจ', 'กุญแจห้องชมรม']}
+          onUseItem={onUseItem}
+        />
+      </>
+    );
+
+    expect(screen.getByText('นอกกรอบ · หนี 45%')).toBeInTheDocument();
+    expect(
+      screen.getByRole('progressbar', { name: 'ความคืบหน้าการหลบหนีนอกกรอบ' })
+    ).toHaveAttribute('aria-valuenow', '45');
+
+    const flashlightBtn = screen.getByRole('button', {
+      name: 'ใช้ไฟฉายพวงกุญแจ',
+    });
+    fireEvent.click(flashlightBtn);
+    expect(onUseItem).toHaveBeenCalledWith('ไฟฉายพวงกุญแจ');
   });
 });

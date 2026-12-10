@@ -36,6 +36,10 @@ export function createGameState(blueprint: StoryBlueprint): GameState {
       ...blueprint.initialWorldState,
       inventory: [...blueprint.initialWorldState.inventory],
       activeThreads: [...blueprint.initialWorldState.activeThreads],
+      narrativeFrame: blueprint.initialWorldState.narrativeFrame ?? 'storyline',
+      ...(blueprint.initialWorldState.offScript
+        ? { offScript: { ...blueprint.initialWorldState.offScript } }
+        : {}),
     },
     crisisCount: 0,
     whisperCount: 0,
@@ -87,6 +91,9 @@ export function applyTurnToGameState(
         ...turn.worldState,
         inventory: [...turn.worldState.inventory],
         activeThreads: [...turn.worldState.activeThreads],
+        ...(turn.worldState.offScript
+          ? { offScript: { ...turn.worldState.offScript } }
+          : {}),
       }
     : prev.worldState;
 
@@ -107,5 +114,6 @@ export function applyTurnToGameState(
     endingId: turn.endingId ?? prev.endingId,
     endingTitle: turn.endingTitle ?? prev.endingTitle,
     endingSummary: turn.endingSummary ?? prev.endingSummary,
+    endingOutcome: turn.endingOutcome ?? prev.endingOutcome,
   };
 }

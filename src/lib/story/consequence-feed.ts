@@ -7,6 +7,7 @@ export interface ConsequenceItem {
 }
 
 const TRUST_DELTA_THRESHOLD = 8;
+const ESCAPE_PROGRESS_MILESTONE = 20;
 const MAX_CONSEQUENCES_PER_TURN = 2;
 
 /**
@@ -19,6 +20,34 @@ export function diffTurnConsequences(
   blueprint: StoryBlueprint
 ): ConsequenceItem[] {
   const items: ConsequenceItem[] = [];
+
+  // 0. Narrative frame transitions & off-script escape milestones
+  const prevFrame = prevState.worldState.narrativeFrame ?? 'storyline';
+  const nextFrame = nextState.worldState.narrativeFrame ?? 'storyline';
+
+  if (prevFrame !== 'diverged' && nextFrame === 'diverged') {
+    items.push({
+      id: 'frame-diverged',
+      label: 'ออกนอกเส้นเรื่องหลัก — เข้าสู่สถานการณ์เฉพาะหน้า!',
+      tone: 'warning',
+    });
+  } else if (prevFrame === 'diverged' && nextFrame === 'storyline') {
+    items.push({
+      id: 'frame-returned',
+      label: 'กลับเข้าสู่เส้นเรื่องหลัก',
+      tone: 'neutral',
+    });
+  } else if (nextFrame === 'diverged') {
+    const prevEscape = prevState.worldState.offScript?.escapeProgress ?? 0;
+    const nextEscape = nextState.worldState.offScript?.escapeProgress ?? 0;
+    if (nextEscape - prevEscape >= ESCAPE_PROGRESS_MILESTONE) {
+      items.push({
+        id: 'escape-progress',
+        label: `ระยะหนีคืบหน้า ${nextEscape}%`,
+        tone: 'positive',
+      });
+    }
+  }
 
   // 1. Significant trust shifts
   const mintDelta = nextState.trust.mint - prevState.trust.mint;

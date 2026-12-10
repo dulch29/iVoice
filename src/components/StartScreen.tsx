@@ -15,8 +15,6 @@ import {
   Code2,
   Download,
   Headphones,
-  Mic,
-  MicOff,
   Minus,
   Play,
   Plus,
@@ -25,16 +23,15 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { CustomEpisodeStudio } from '@/components/CustomEpisodeStudio';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StorySelector } from '@/components/StorySelector';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   parseCartridgeJson,
   serializeCartridgeJson,
 } from '@/lib/sdk/protocol';
-import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { updateGameOptions, useGameOptions } from '@/lib/storage/options';
 import {
   deleteCustomStory,
@@ -110,17 +107,6 @@ function OptionSwitch({
   );
 }
 
-interface SpeechRecLike {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  start: () => void;
-  stop: () => void;
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
-
 export interface StartScreenProps {
   initialStoryId: string;
   onNewGame: (blueprint: StoryBlueprint, opts?: { drivingMode?: boolean }) => void;
@@ -161,10 +147,6 @@ export function StartScreen({
   });
   const [activePanel, setActivePanel] = useState<MenuPanel>(null);
   const [showGenerator, setShowGenerator] = useState(false);
-  const [customPrompt, setCustomPrompt] = useState('');
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [isListeningPrompt, setIsListeningPrompt] = useState(false);
-  const [genError, setGenError] = useState('');
   const [cartridgeNotice, setCartridgeNotice] = useState<{
     tone: 'ok' | 'error';
     text: string;
@@ -173,9 +155,7 @@ export function StartScreen({
   const [loadedBackgrounds, setLoadedBackgrounds] = useState<string[]>([
     DEFAULT_MENU_BACKGROUND,
   ]);
-  const recognitionRef = useRef<SpeechRecLike | null>(null);
-  const generateAbortRef = useRef<AbortController | null>(null);
-  const generatorFormRef = useRef<HTMLFormElement | null>(null);
+  const generatorContainerRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const ambienceStartedRef = useRef(false);
 
@@ -187,7 +167,7 @@ export function StartScreen({
 
   useEffect(() => {
     if (showGenerator) {
-      generatorFormRef.current?.scrollIntoView({
+      generatorContainerRef.current?.scrollIntoView({
         behavior: 'smooth',
         block: 'nearest',
       });
@@ -201,14 +181,6 @@ export function StartScreen({
     },
     [onOpenMultiplayer, onMultiplayer, onUiClick]
   );
-
-  const cancelInFlightGeneration = useCallback(() => {
-    if (generateAbortRef.current) {
-      generateAbortRef.current.abort();
-      generateAbortRef.current = null;
-    }
-    setIsGenerating(false);
-  }, []);
 
   // Unlock subtle menu ambience on first user interaction when enabled
   useEffect(() => {
@@ -230,26 +202,18 @@ export function StartScreen({
     };
   }, [options.menuAmbience, onMenuAmbienceToggle]);
 
-  useEffect(() => {
-    return () => {
-      recognitionRef.current?.stop();
-      generateAbortRef.current?.abort();
-    };
-  }, []);
-
   // Press Escape to return to main menu
   useEffect(() => {
     if (!activePanel) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !needsPasscode) {
         onUiClick?.('back');
-        cancelInFlightGeneration();
         setActivePanel(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePanel, needsPasscode, onUiClick, cancelInFlightGeneration]);
+  }, [activePanel, needsPasscode, onUiClick]);
 
   const micSupported = useSyncExternalStore(
     () => () => {},
@@ -349,115 +313,6 @@ export function StartScreen({
     },
     [selectedId, onUiClick]
   );
-
-  const handleToggleVoicePrompt = () => {
-    onUiClick?.('select');
-    if (isListeningPrompt) {
-      recognitionRef.current?.stop();
-      setIsListeningPrompt(false);
-      return;
-    }
-
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecLike })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecLike })
-        .webkitSpeechRecognition;
-    if (!SpeechRec) return;
-
-    const rec = new SpeechRec();
-    rec.lang = 'th-TH';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (event) => {
-      const spoken = event.results?.[0]?.[0]?.transcript;
-      if (spoken) {
-        setCustomPrompt(spoken);
-      }
-      setIsListeningPrompt(false);
-    };
-    rec.onerror = () => setIsListeningPrompt(false);
-    rec.onend = () => setIsListeningPrompt(false);
-
-    recognitionRef.current = rec;
-    setIsListeningPrompt(true);
-    try {
-      rec.start();
-    } catch {
-      setIsListeningPrompt(false);
-    }
-  };
-
-  const handleGenerateEpisode = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const trimmed = customPrompt.trim();
-    if (trimmed.length < 2 || isGenerating) return;
-
-    generateAbortRef.current?.abort();
-    const controller = new AbortController();
-    generateAbortRef.current = controller;
-
-    setGenError('');
-    setIsGenerating(true);
-
-    try {
-      const res = await fetch('/api/story/generate', {
-        method: 'POST',
-        headers: getApiHeaders(),
-        body: JSON.stringify({ prompt: trimmed }),
-        signal: controller.signal,
-      });
-
-      if (controller.signal.aborted) return;
-
-      if (res.status === 401) {
-        clearStoredPasscode();
-        setNeedsPasscode(true);
-        setIsGenerating(false);
-        return;
-      }
-
-      const data = (await res.json()) as {
-        blueprint?: StoryBlueprint;
-        mode?: 'gemini' | 'demo';
-        error?: string;
-      };
-
-      if (controller.signal.aborted) return;
-
-      if (!res.ok || !data.blueprint) {
-        setGenError(data.error || 'ไม่สามารถสร้างเรื่องใหม่ได้');
-        setIsGenerating(false);
-        return;
-      }
-
-      saveCustomStory(data.blueprint);
-      setSelectedId(data.blueprint.id);
-      setIsGenerating(false);
-      if (data.mode === 'demo') {
-        // AI was unavailable: let the player decide before starting a bland template tape
-        setCartridgeNotice({
-          tone: 'error',
-          text: 'ตอนนี้ AI ไม่พร้อม เลยได้ตอนจากแม่แบบพื้นฐานแทน (เนื้อเรื่องจะเรียบกว่าปกติ) · กด “เริ่มฟังเทป” เพื่อเล่น หรือลองสร้างใหม่ภายหลัง',
-        });
-        return;
-      }
-      onNewGame(data.blueprint);
-    } catch (err) {
-      if (
-        controller.signal.aborted ||
-        (err instanceof Error && err.name === 'AbortError')
-      ) {
-        return;
-      }
-      setGenError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
-      setIsGenerating(false);
-    } finally {
-      if (generateAbortRef.current === controller) {
-        generateAbortRef.current = null;
-      }
-    }
-  };
 
   const handleExportCartridge = () => {
     onUiClick?.('select');
@@ -591,7 +446,6 @@ export function StartScreen({
 
   const handleClosePanel = () => {
     onUiClick?.('back');
-    cancelInFlightGeneration();
     setActivePanel(null);
   };
 
@@ -639,9 +493,6 @@ export function StartScreen({
         <PasscodePrompt
           onSubmit={() => {
             setNeedsPasscode(false);
-            if (customPrompt.trim().length >= 2) {
-              void handleGenerateEpisode();
-            }
           }}
           onCancel={() => setNeedsPasscode(false)}
         />
@@ -963,62 +814,28 @@ export function StartScreen({
                     </button>
 
                     {showGenerator && (
-                      <form
-                        ref={generatorFormRef}
-                        onSubmit={(e) => void handleGenerateEpisode(e)}
-                        className="ivoice-popover-enter flex flex-col gap-2 rounded border border-border bg-zinc-950 p-3"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Input
-                            value={customPrompt}
-                            onChange={(e) => {
-                              setCustomPrompt(e.target.value);
-                              if (genError) setGenError('');
-                            }}
-                            placeholder="เช่น คดีฆาตกรรมในบ้านพัก, ปล้นแผนพังผ่านวิทยุ, แก๊งล่าท้าผี..."
-                            disabled={isGenerating}
-                            aria-label="ธีมเรื่องใหม่"
-                            className="min-h-[44px] border-zinc-800 bg-transparent text-xs"
-                          />
-                          {micSupported && (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="icon"
-                              disabled={isGenerating}
-                              onClick={handleToggleVoicePrompt}
-                              aria-label="พูดธีมเรื่องใหม่"
-                              aria-pressed={isListeningPrompt}
-                              className="min-h-[44px] min-w-[44px] shrink-0"
-                            >
-                              {isListeningPrompt ? (
-                                <MicOff
-                                  className="h-4 w-4 text-red-400"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <Mic className="h-4 w-4" aria-hidden="true" />
-                              )}
-                            </Button>
-                          )}
-                        </div>
-                        {genError && (
-                          <p className="text-xs text-red-400">{genError}</p>
-                        )}
-                        <Button
-                          type="submit"
-                          variant="secondary"
-                          size="sm"
-                          className="min-h-[44px]"
-                          disabled={
-                            isGenerating || customPrompt.trim().length < 2
+                      <div ref={generatorContainerRef}>
+                        <CustomEpisodeStudio
+                          onGenerated={(bp) => {
+                            setSelectedId(bp.id);
+                            ensureBackgroundLoaded(getStoryBackgroundImage(bp));
+                          }}
+                          onPlaySolo={(bp) => {
+                            setSelectedId(bp.id);
+                            onNewGame(bp);
+                          }}
+                          onPlayCoop={
+                            onOpenMultiplayer || onMultiplayer
+                              ? (bp) => {
+                                  setSelectedId(bp.id);
+                                  openMultiplayer(bp.id);
+                                }
+                              : undefined
                           }
-                        >
-                          {isGenerating
-                            ? 'กำลังอัดเทปเรื่องใหม่...'
-                            : 'สร้างและเริ่มฟังเทป'}
-                        </Button>
-                      </form>
+                          onUnauthorized={() => setNeedsPasscode(true)}
+                          onUiClick={onUiClick}
+                        />
+                      </div>
                     )}
 
                     {/* Story Cartridge JSON Export / Import */}

@@ -107,6 +107,9 @@ export function GameStage() {
   const [drivingPaused, setDrivingPaused] = useState(false);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [turnError, setTurnError] = useState('');
+  const [pendingActionText, setPendingActionText] = useState<string | null>(
+    null
+  );
   const [peakTension, setPeakTension] = useState(25);
   const [endingRevealed, setEndingRevealed] = useState(false);
   const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
@@ -591,6 +594,7 @@ export function GameStage() {
       engineRef.current?.startThinkingLoop();
       setCrisisSecondsLeft(null);
       setTurnError('');
+      setPendingActionText(trimmed);
       isLoadingTurnRef.current = true;
       setIsLoadingTurn(true);
 
@@ -614,6 +618,7 @@ export function GameStage() {
           clearStoredPasscode();
           engineRef.current?.stopThinkingLoop();
           setNeedsPasscode(true);
+          setPendingActionText(null);
           isLoadingTurnRef.current = false;
           setIsLoadingTurn(false);
           return;
@@ -636,6 +641,7 @@ export function GameStage() {
           if (drivingModeRef.current) {
             engineRef.current?.playMicClick('close');
           }
+          setPendingActionText(null);
           isLoadingTurnRef.current = false;
           setIsLoadingTurn(false);
           return;
@@ -677,6 +683,7 @@ export function GameStage() {
           lightsOn: updatedState.worldState.lightsOn,
           tension: updatedState.tension,
         });
+        setPendingActionText(null);
         isLoadingTurnRef.current = false;
         setIsLoadingTurn(false);
 
@@ -727,6 +734,7 @@ export function GameStage() {
         if (drivingModeRef.current) {
           engineRef.current?.playMicClick('close');
         }
+        setPendingActionText(null);
         isLoadingTurnRef.current = false;
         setIsLoadingTurn(false);
       }
@@ -1101,6 +1109,9 @@ export function GameStage() {
         onToggleMute={handleToggleMute}
         minutesLeft={gameState.worldState.minutesLeft}
         tension={gameState.tension}
+        narrativeFrame={gameState.worldState.narrativeFrame}
+        escapeProgress={gameState.worldState.offScript?.escapeProgress}
+        threatStatus={gameState.worldState.offScript?.threatStatus}
         masterVolume={gameOptions.masterVolume}
         onVolumeChange={handleVolumeChange}
         showDrivingMode={micSupported}
@@ -1179,7 +1190,13 @@ export function GameStage() {
 
         <div className="min-h-20 w-full max-w-lg">
           {isLoadingTurn ? (
-            <TurnProcessingBeat />
+            <TurnProcessingBeat
+              actions={
+                pendingActionText
+                  ? [{ playerName: 'คุณ', text: pendingActionText }]
+                  : undefined
+              }
+            />
           ) : activeSegment ? (
             <TypewriterSubtitle
               text={activeSegment.text}
@@ -1367,6 +1384,9 @@ export function GameStage() {
               onSelectChoice={(choice: StoryChoice, index: number) =>
                 void submitDecision(choice.label, index)
               }
+              inventory={gameState.worldState.inventory}
+              onUseItem={(item) => setCustomInput(`ใช้${item} `)}
+              onOpenInventoryDrawer={() => setShowNotes(true)}
               voiceProvider={voiceProvider}
               noThaiVoice={noThaiVoice}
               showDevVoiceHint

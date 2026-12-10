@@ -43,4 +43,47 @@ describe('diffTurnConsequences', () => {
     expect(items[0].label).toContain('ได้ของ: ป้ายชื่อพี่พราว');
     expect(items[1].label).toContain('ใช้ของ:');
   });
+
+  it('detects storyline -> diverged frame transition and escapeProgress milestones', () => {
+    const prev = createInitialGameState();
+    const diverged = {
+      ...prev,
+      worldState: {
+        ...prev.worldState,
+        narrativeFrame: 'diverged' as const,
+        offScript: {
+          situation: 'ทุบกระจกหนีออกมา',
+          threatStatus: 'เงาไล่ตามมา',
+          escapeProgress: 30,
+          stakes: 'ต้องหนีให้ทัน',
+        },
+      },
+    };
+    const enterItems = diffTurnConsequences(prev, diverged, CLUBROOM_404_BLUEPRINT);
+    expect(enterItems[0]).toMatchObject({
+      id: 'frame-diverged',
+      tone: 'warning',
+    });
+
+    const progressed = {
+      ...diverged,
+      worldState: {
+        ...diverged.worldState,
+        offScript: {
+          ...diverged.worldState.offScript,
+          escapeProgress: 65,
+        },
+      },
+    };
+    const progItems = diffTurnConsequences(
+      diverged,
+      progressed,
+      CLUBROOM_404_BLUEPRINT
+    );
+    expect(progItems[0]).toMatchObject({
+      id: 'escape-progress',
+      label: 'ระยะหนีคืบหน้า 65%',
+      tone: 'positive',
+    });
+  });
 });

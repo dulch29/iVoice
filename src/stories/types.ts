@@ -66,6 +66,17 @@ export type StoryTheme =
   | 'social-thriller'
   | 'panic-comedy';
 
+export type NarrativeFrame = 'storyline' | 'diverged';
+
+export type EndingOutcome = 'good' | 'neutral' | 'bad';
+
+export interface OffScriptState {
+  situation: string;
+  threatStatus: string;
+  escapeProgress: number;
+  stakes: string;
+}
+
 export interface NarrationSegment {
   speaker: SpeakerId;
   mood: MoodType;
@@ -100,6 +111,8 @@ export interface WorldState {
   inventory: string[];
   activeThreads: string[];
   minutesLeft: number;
+  narrativeFrame?: NarrativeFrame;
+  offScript?: OffScriptState;
 }
 
 export interface GameState {
@@ -122,6 +135,7 @@ export interface GameState {
   endingId?: string;
   endingTitle?: string;
   endingSummary?: string;
+  endingOutcome?: EndingOutcome;
 }
 
 export interface CrisisEvent {
@@ -156,6 +170,7 @@ export interface DirectorTurnResponse {
   endingId?: string;
   endingTitle?: string;
   endingSummary?: string;
+  endingOutcome?: EndingOutcome;
   mode: 'gemini' | 'demo';
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRef } from 'react';
 import { Mic, MicOff, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,6 +23,9 @@ export interface StageActionBarProps {
   onSubmitText: (text: string) => void;
   choices: StoryChoice[];
   onSelectChoice: (choice: StoryChoice, index: number) => void;
+  inventory?: string[];
+  onUseItem?: (item: string) => void;
+  onOpenInventoryDrawer?: () => void;
   voiceProvider?: VoiceProviderType | null;
   noThaiVoice?: boolean;
   showDevVoiceHint?: boolean;
@@ -45,18 +49,36 @@ export function StageActionBar({
   onSubmitText,
   choices,
   onSelectChoice,
+  inventory,
+  onUseItem,
+  onOpenInventoryDrawer,
   voiceProvider,
   noThaiVoice = false,
   showDevVoiceHint = false,
   showFreeformTip = false,
 }: StageActionBarProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const visibleInventory = inventory ? inventory.slice(0, 6) : [];
+  const hiddenInventoryCount =
+    inventory && inventory.length > 6 ? inventory.length - 6 : 0;
+
+  const handleInventoryClick = (item: string) => {
+    if (isDisabled) return;
+    if (onUseItem) {
+      onUseItem(item);
+    } else {
+      onCustomInputChange(`ใช้${item} `);
+    }
+    inputRef.current?.focus();
+  };
+
   return (
     <div className="flex flex-col gap-4">
       {/* Suggested Choices (Above Mic/Input so Primary Voice CTA sits in mobile thumb zone) */}
       {choices.length > 0 && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>เลือกแนวทาง หรือพูด/พิมพ์ทำอะไรก็ได้</span>
+            <span>ตัวเลือกเฉพาะหน้า หรือพูด/พิมพ์สั่งทำอะไรก็ได้</span>
             <span className="hidden font-mono sm:inline">กด 1–3</span>
           </div>
           <div className="flex flex-col gap-2">
@@ -75,6 +97,48 @@ export function StageActionBar({
                 <span className="min-w-0 flex-1">{choice.label}</span>
               </Button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Quick Interactive Inventory Strip */}
+      {visibleInventory.length > 0 && (
+        <div
+          role="region"
+          aria-label="ของติดตัว"
+          className="flex flex-col gap-2 rounded-md border border-border bg-card/80 p-2"
+        >
+          <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+            <span className="font-medium text-zinc-300">
+              ของติดตัว ({inventory?.length ?? 0})
+            </span>
+            <span>แตะเพื่อใช้</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {visibleInventory.map((item, idx) => (
+              <button
+                key={`${item}-${idx}`}
+                type="button"
+                disabled={isDisabled}
+                title={item}
+                onClick={() => handleInventoryClick(item)}
+                aria-label={`ใช้${item}`}
+                className="min-h-[36px] max-w-[200px] cursor-pointer truncate rounded border border-border bg-zinc-950 px-2.5 py-1 text-xs text-zinc-200 transition-all duration-150 ease-out hover:border-zinc-500 hover:bg-zinc-900 hover:text-white active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+              >
+                {item}
+              </button>
+            ))}
+            {hiddenInventoryCount > 0 && onOpenInventoryDrawer && (
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={onOpenInventoryDrawer}
+                aria-label={`ดูของติดตัวอีก ${hiddenInventoryCount} ชิ้น`}
+                className="min-h-[36px] cursor-pointer rounded border border-border bg-zinc-900/60 px-2.5 py-1 font-mono text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-600 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+              >
+                +{hiddenInventoryCount}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -149,6 +213,7 @@ export function StageActionBar({
           className="flex items-center gap-2"
         >
           <Input
+            ref={inputRef}
             value={customInput}
             onChange={(e) => onCustomInputChange(e.target.value)}
             maxLength={maxInputLength}

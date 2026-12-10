@@ -70,6 +70,17 @@ export const SegmentSchema = z.object({
   sfx: SfxCueSchema.optional(),
 });
 
+export const NarrativeFrameSchema = z.enum(['storyline', 'diverged']);
+
+export const EndingOutcomeSchema = z.enum(['good', 'neutral', 'bad']);
+
+export const OffScriptStateSchema = z.object({
+  situation: z.string().min(1).max(240),
+  threatStatus: z.string().min(1).max(240),
+  escapeProgress: z.number().int().min(0).max(100),
+  stakes: z.string().min(1).max(240),
+});
+
 export const WorldStateSchema = z.object({
   location: z.string().max(120),
   locationLabel: z.string().max(120),
@@ -81,6 +92,8 @@ export const WorldStateSchema = z.object({
   inventory: z.array(z.string().max(200)).max(20),
   activeThreads: z.array(z.string().max(200)).max(20),
   minutesLeft: z.number(),
+  narrativeFrame: NarrativeFrameSchema.optional(),
+  offScript: OffScriptStateSchema.optional(),
 });
 
 export const CastMemberSchema = z.object({
@@ -139,6 +152,7 @@ export const DirectorTurnResponseSchema = z.object({
   endingId: z.string().optional(),
   endingTitle: z.string().optional(),
   endingSummary: z.string().optional(),
+  endingOutcome: EndingOutcomeSchema.optional(),
   mode: z.enum(['gemini', 'demo']),
 });
 

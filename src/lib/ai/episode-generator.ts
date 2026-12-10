@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { z } from 'zod';
-import type { SfxCue, StoryBlueprint } from '@/stories/types';
+import type { SfxCue, StoryBlueprint, StoryTheme } from '@/stories/types';
 import {
   getGeminiKeyCount,
   runWithGeminiKeyFailover,
@@ -8,20 +8,35 @@ import {
 import {
   AmbientProfileSchema,
   CastMemberSchema,
+  CastRegisterSchema,
+  MoodTypeSchema,
   SegmentSchema,
+  SfxCueSchema,
+  SpeakerIdSchema,
   StoryBeatSchema,
   StoryEndingSchema,
   StoryThemeSchema,
+  VoiceDspProfileSchema,
   WorldStateSchema,
 } from './story-schema';
 import { getStoryDesignRulesPrompt } from './story-rules';
 
-const GENERATOR_TIMEOUT_MS = 18_000;
+const GENERATOR_TIMEOUT_MS = 35_000;
 const CAR_ONLY_SFX = new Set<SfxCue>([
   'car_horn_distant',
   'brakes_screech',
   'gps_chime',
 ]);
+
+export interface CustomEpisodeOptions {
+  prompt: string;
+  theme?: StoryTheme;
+  durationMinutes?: 10 | 15 | 20;
+  mintName?: string;
+  knightName?: string;
+  startingInventory?: string[];
+  specialRule?: string;
+}
 
 const GeneratedBlueprintSchema = z.object({
   title: z.string().min(2).max(200),
@@ -62,12 +77,53 @@ const GENERATED_BLUEPRINT_JSON_SCHEMA = z.toJSONSchema(GeneratedBlueprintSchema)
 
 function buildThinkingConfig(modelName: string) {
   if (/gemini-3/i.test(modelName)) {
-    return { thinkingLevel: ThinkingLevel.MINIMAL };
+    return { thinkingLevel: ThinkingLevel.LOW ?? ThinkingLevel.MINIMAL };
   }
   if (/gemini-2\.5/i.test(modelName)) {
-    return { thinkingBudget: 0 };
+    return { thinkingBudget: 512 };
   }
   return undefined;
+}
+
+function clampInt(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number
+): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function ensureStringLength(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: string
+): string {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (trimmed.length >= min) return trimmed.slice(0, max);
+  return fallback.slice(0, max);
+}
+
+function normalizeOptions(
+  input: string | CustomEpisodeOptions
+): CustomEpisodeOptions {
+  if (typeof input === 'string') {
+    return { prompt: input.trim() };
+  }
+  return {
+    ...input,
+    prompt: input.prompt.trim(),
+    mintName: input.mintName?.trim() || undefined,
+    knightName: input.knightName?.trim() || undefined,
+    specialRule: input.specialRule?.trim() || undefined,
+    startingInventory: input.startingInventory
+      ?.map((item) => item.trim())
+      .filter(Boolean)
+      .slice(0, 6),
+  };
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -100,16 +156,37 @@ function stripMarkdownFences(rawText: string): string {
   return trimmed;
 }
 
-function buildGeneratorPrompt(userPrompt: string): string {
+function buildGeneratorPrompt(options: CustomEpisodeOptions): string {
   const storyDesignRules = getStoryDesignRulesPrompt();
-  return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบได้ (Project iVoice — รองรับทั้งระทึกขวัญ สืบสวน จับผิดคนในกลุ่ม สยองขวัญ และปั่นประสาทชุลมุน)
-จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${userPrompt}"
+  const durationMinutes = options.durationMinutes ?? 15;
+  const endMinuteStr = String(durationMinutes).padStart(2, '0');
+  const customConstraints: string[] = [];
+  if (options.theme) {
+    customConstraints.push(`- ธีมที่ผู้เล่นเลือก (ต้องใช้ค่านี้): '${options.theme}'`);
+  }
+  customConstraints.push(`- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, เส้นตาย 01:00 -> 01:${endMinuteStr} น.)`);
+  if (options.mintName) {
+    customConstraints.push(`- ชื่อตัวละครคู่หู (cast.mint.name): "${options.mintName}"`);
+  }
+  if (options.knightName) {
+    customConstraints.push(`- ชื่อบุคคลที่สาม (cast.knight.name): "${options.knightName}"`);
+  }
+  if (options.startingInventory && options.startingInventory.length > 0) {
+    customConstraints.push(`- ของติดตัวเริ่มต้น (ต้องมีใน initialWorldState.inventory): ${options.startingInventory.join(', ')}`);
+  }
+  if (options.specialRule) {
+    customConstraints.push(`- กฎพิเศษที่ผู้เล่นต้องการ (ต้องใส่ใน specialRules): "${options.specialRule}"`);
+  }
+  const constraintsBlock = `\nเงื่อนไขเพิ่มเติมจากผู้เล่น:\n${customConstraints.join('\n')}\n`;
 
+  return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบได้ (Project iVoice — รองรับทั้งระทึกขวัญ สืบสวน จับผิดคนในกลุ่ม สยองขวัญ และปั่นประสาทชุลมุน)
+จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${options.prompt}"
+${constraintsBlock}
 ${storyDesignRules}
 
 ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
-1. theme: เลือก 1 ธีมหลักให้ชัด ('classic-horror' | 'psychological-horror' | 'mystery' | 'social-thriller' | 'panic-comedy') — หากไอเดียเกี่ยวกับฆาตกรรมในกลุ่ม ปล้นแผนพัง หรือจับผิดคนโกหกให้เลือก 'social-thriller' (ห้ามใส่ผี), หากเกี่ยวกับแก๊งล่าท้าผี/ความโลภ/หักหลังชุลมุนให้เลือก 'panic-comedy'
-2. goal & deadline: กำหนดเป้าหมายหลักที่ผู้เล่นเข้าใจตั้งแต่เทิร์น 1 และเส้นตาย 15 นาทีให้ชัด
+1. theme: เลือก 1 ธีมหลักให้ชัด ('classic-horror' | 'psychological-horror' | 'mystery' | 'social-thriller' | 'panic-comedy') — หากผู้เล่นระบุธีมไว้ด้านบนให้ใช้ธีมนั้นตรงๆ; หากไอเดียเกี่ยวกับฆาตกรรมในกลุ่ม ปล้นแผนพัง หรือจับผิดคนโกหกให้เลือก 'social-thriller' (ห้ามใส่ผี), หากเกี่ยวกับแก๊งล่าท้าผี/ความโลภ/หักหลังชุลมุนให้เลือก 'panic-comedy'
+2. goal & deadline: กำหนดเป้าหมายหลักที่ผู้เล่นเข้าใจตั้งแต่เทิร์น 1 และเส้นตาย ${durationMinutes} นาทีให้ชัด
 3. containment & specialRules: ระบุเหตุผลที่ยังหนีออกไปง่ายๆ ไม่ได้ และกฎพิเศษ/ราคาของการกระทำเสี่ยง 2-3 ข้อ
 4. keyClues: เบาะแสหลัก 3-4 ชิ้นที่หาได้จากการซักถามหรือสำรวจจริง (ห้ามเฉลยตรงๆ ตั้งแต่ต้น)
 5. cast ต้องมีครบ 4 คีย์คือ narrator, mint, knight, tape (แต่ละตัวมี id ตรงกับคีย์, gender เป็น 'male' หรือ 'female', voiceName เป็น 'Charon' | 'Aoede' | 'Fenrir' | 'Kore', พร้อม register และ dspProfile ที่เข้ากับบทบาท):
@@ -119,13 +196,13 @@ ${storyDesignRules}
    - tape: แหล่งเสียง/หลักฐานเสียงในเรื่อง — ปรับให้ตรงบริบท เช่น เครื่องบันทึกเสียง วิทยุ อินเตอร์คอม ระบบประกาศ ลำโพงกล้องวงจรปิด หรือข้อความฝากเสียง (female, Kore)
 6. ambience: เลือก 'car' (ในรถ/บนถนน), 'condo' (คอนโด/อพาร์ตเมนต์/อาคารพักอาศัย), หรือ 'room' (ห้องเรียน/โรงพยาบาล/ลิฟต์/อาคารปิด)
 7. initialWorldState:
-   - minutesLeft: 15
+   - minutesLeft: ${durationMinutes}
    - tapeState: 'playing' | 'stopped'
    - doorState: 'locked' | 'forced_open' | 'barricaded'
    - lightsOn: true หรือ false ตามฉาก
-   - inventory: ของติดตัวสมจริง 2-3 ชิ้น
+   - inventory: ของติดตัวสมจริง 2-4 ชิ้นที่นำไปใช้แก้ปัญหาหรือเอาตัวรอดได้จริง
    - activeThreads: ปมเริ่มต้น 2-3 ข้อ (ข้อแรกต้องขึ้นต้นด้วย "เป้าหมาย: ..." ให้ชัดเจน)
-8. beats: 5 ช่วงเวลา (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า (เช่น 01:00 -> 01:15)
+8. beats: 5 ช่วงเวลา (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า (เช่น 01:00 -> 01:${endMinuteStr})
 9. endings: 4 ฉากจบครบ 4 แบบ (True Ending, Survival Ending, Dark Twist, Bad Ending) ที่มี id, title, conditionSummary ชัดเจน
 10. truthSheet: ความจริง 5-8 ข้อที่ห้ามขัดแย้ง (ระบุต้นตอเหตุการณ์ ผู้ก่อเหตุ/ความลับของแต่ละตัวละคร วัตถุสำคัญ และวิธีคลี่คลายชัดเจน)
 11. openingSegments: 3 ท่อนสั้นๆ สไตล์ Fears to Fathom (1st-person Grounded Intro) เพื่อไม่ให้ผู้เล่นงง:
@@ -133,7 +210,7 @@ ${storyDesignRules}
    - ท่อน 2 (mint, mood: 'tense'): ตัวละครคุยกับ "คุณ" ตรงๆ จากเรื่องปกติแล้วเริ่มสะดุดกับความผิดปกติแรกเล็กๆ พร้อมถามความเห็นคุณ
    - ท่อน 3 (tape หรือ knight, mood: 'eerie'): สัญญาณหรือเสียงปริศนาแรกสั้นๆ (ยังไม่เฉลยจุดหักมุมเต็มตัว)
    แยก text (ซับไตเติลสะอาด ห้ามมีแท็ก [...]) และ spokenText (คงคำพูดเดียวกับ text แต่ใส่แท็ก ElevenLabs เช่น [whispers], [nervous], [pauses], ... ห้ามใช้ <break>)
-12. openingChoices: 3 ตัวเลือกสั้นๆ ที่เป็นธรรมชาติและสมจริงสำหรับเริ่มโต้ตอบ
+12. openingChoices: 3 ตัวเลือกสั้นๆ ที่เป็นธรรมชาติ ไม่ใบ้เฉลย และสมจริงสำหรับเริ่มโต้ตอบ
 
 ตอบเป็น JSON เท่านั้น`;
 }
@@ -148,8 +225,14 @@ function cleanShortTitle(userPrompt: string): string {
 
 export function buildFallbackCustomBlueprint(
   id: string,
-  userPrompt: string
+  input: string | CustomEpisodeOptions
 ): StoryBlueprint {
+  const options = normalizeOptions(input);
+  const userPrompt = options.prompt;
+  const durationMinutes = options.durationMinutes ?? 15;
+  const endMinuteStr = String(durationMinutes).padStart(2, '0');
+  const mintName = options.mintName || 'มิน';
+  const knightName = options.knightName || 'ก้อง';
   const isCar = /รถ|ทางด่วน|ขับ|ถนน/.test(userPrompt);
   const isCondo = /คอนโด|หอพัก|ห้องพัก|อพาร์ตเมนต์|โรงแรม/.test(userPrompt);
   const ambience: StoryBlueprint['ambience'] = isCar
@@ -164,37 +247,43 @@ export function buildFallbackCustomBlueprint(
       ? 'ห้องพักชั้นบน · กลางดึก'
       : 'จุดเกิดเหตุหลัก · อาคารปิดตาย';
 
-  const goalText = `เปิดโปงความจริงเบื้องหลังเหตุการณ์คืนนี้และหาทางออกจาก${locationLabel}ให้ปลอดภัยก่อน 01:15 น.`;
+  const goalText = `เปิดโปงความจริงเบื้องหลังเหตุการณ์คืนนี้และหาทางออกจาก${locationLabel}ให้ปลอดภัยก่อน 01:${endMinuteStr} น.`;
+  const startingInventory =
+    options.startingInventory && options.startingInventory.length > 0
+      ? options.startingInventory
+      : ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'];
+  const specialRules = [
+    ...(options.specialRule ? [options.specialRule] : []),
+    'การทำลายอุปกรณ์สื่อสารไม่ได้ทำให้ปัญหาหายไป แต่จะตัดช่องทางขอความช่วยเหลือและเพิ่มความเสี่ยงทันที',
+    'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้คนรอบข้างเริ่มระวังตัวมากขึ้น',
+  ].slice(0, 6);
 
   return {
     id,
     title: safeTitle,
     subtitle: 'Custom Episode',
-    theme: 'mystery',
+    theme: options.theme ?? 'mystery',
     goal: goalText,
-    deadline: '15 นาที (01:00 → 01:15 น.) ก่อนที่ทางออกและสัญญาณช่วยเหลือจะถูกตัดขาด',
+    deadline: `${durationMinutes} นาที (01:00 → 01:${endMinuteStr} น.) ก่อนที่ทางออกและสัญญาณช่วยเหลือจะถูกตัดขาด`,
     containment: isCar
       ? 'รถวิ่งอยู่บนถนนเปลี่ยวตอนดึกท่ามกลางฝนตกหนัก ไม่มีรถคันอื่นและสัญญาณขาดๆ หายๆ หากหักหลบหรือฝ่าออกไปแบบไม่ระวังอาจเกิดอุบัติเหตุร้ายแรง'
       : 'ทางออกหลักถูกล็อกระบบจากด้านในและสัญญาณมือถืออ่อนมาก หากฝ่าออกไปโดยไม่เก็บหลักฐานสำคัญ ผู้ก่อเหตุจะยังลอยนวลและตามคุกคามต่อได้',
-    specialRules: [
-      'การทำลายอุปกรณ์สื่อสารไม่ได้ทำให้ปัญหาหายไป แต่จะตัดช่องทางขอความช่วยเหลือและเพิ่มความเสี่ยงทันที',
-      'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้คนรอบข้างเริ่มระวังตัวมากขึ้น',
-    ],
+    specialRules,
     keyClues: [
-      'คำให้การของมินเรื่องเวลาที่มาถึงขัดแย้งกับบันทึกการใช้งานประตูเมื่อ 20 นาทีก่อน',
-      'ข้อความเสียงที่ก้องส่งมาจากภายนอกระบุว่ามีคนจงใจตัดระบบแจ้งเตือนเพื่อปกปิดหลักฐานเมื่อหนึ่งปีก่อน',
+      `คำให้การของ${mintName}เรื่องเวลาที่มาถึงขัดแย้งกับบันทึกการใช้งานประตูเมื่อ 20 นาทีก่อน`,
+      `ข้อความเสียงที่${knightName}ส่งมาจากภายนอกระบุว่ามีคนจงใจตัดระบบแจ้งเตือนเพื่อปกปิดหลักฐานเมื่อหนึ่งปีก่อน`,
       'เครื่องบันทึกเสียงที่ซ่อนอยู่ในพื้นที่เก็บคำสารภาพของตัวการที่แท้จริงไว้อย่างชัดเจน',
     ],
     setting: `01:00 น. บรรยากาศเงียบผิดปกติภายใน${locationLabel} ท่ามกลางสถานการณ์ "${safeTitle}" ที่ทุกอย่างดูเหมือนถูกจัดฉากไว้ล่วงหน้า`,
-    premise: `คุณติดอยู่ในเหตุการณ์ "${safeTitle}" โดยมีมินอยู่ด้วยและมีข้อความเตือนจากก้องที่ขัดแย้งกับคำพูดของคนตรงหน้าอย่างน่าสงสัย`,
+    premise: `คุณติดอยู่ในเหตุการณ์ "${safeTitle}" โดยมี${mintName}อยู่ด้วยและมีข้อความเตือนจาก${knightName}ที่ขัดแย้งกับคำพูดของคนตรงหน้าอย่างน่าสงสัย`,
     ambience,
     openingSummary: `01:00 เริ่มต้นเหตุการณ์ "${safeTitle}" ภายใน${locationLabel} พร้อมสัญญาณเตือนที่ขัดแย้งกับคำพูดของคนใกล้ตัว`,
     truthSheet: `ความจริงที่ห้ามขัดแย้ง (Truth Sheet):
-1. ต้นตอและผู้ก่อเหตุ: เมื่อหนึ่งปีก่อนเกิดเหตุปกปิดหลักฐานสำคัญในพื้นที่นี้ โดย "มิน" เป็นหนึ่งในผู้ร่วมรู้เห็นที่แอบย้อนกลับมาคืนนี้เพื่อทำลายเครื่องบันทึกเสียงหลักฐานก่อนจะถูกเปิดเผย
-2. ความลับของมิน: มินแกล้งทำเป็นติดอยู่ในสถานการณ์เดียวกันกับคุณเพื่อถ่วงเวลาและเบี่ยงเบนความสนใจไม่ให้คุณค้นพบเครื่องบันทึกเสียง
-3. ความจริงของก้อง: "ก้อง" เป็นพยานจากภายนอกที่พยายามติดต่อเข้ามาเตือนผ่านสายสัญญาณที่ขาดๆ หายๆ เขาไม่ได้หลอกคุณ แต่ไม่รู้ว่ามินยืนฟังอยู่ข้างคุณ
+1. ต้นตอและผู้ก่อเหตุ: เมื่อหนึ่งปีก่อนเกิดเหตุปกปิดหลักฐานสำคัญในพื้นที่นี้ โดย "${mintName}" เป็นหนึ่งในผู้ร่วมรู้เห็นที่แอบย้อนกลับมาคืนนี้เพื่อทำลายเครื่องบันทึกเสียงหลักฐานก่อนจะถูกเปิดเผย
+2. ความลับของ${mintName}: ${mintName}แกล้งทำเป็นติดอยู่ในสถานการณ์เดียวกันกับคุณเพื่อถ่วงเวลาและเบี่ยงเบนความสนใจไม่ให้คุณค้นพบเครื่องบันทึกเสียง
+3. ความจริงของ${knightName}: "${knightName}" เป็นพยานจากภายนอกที่พยายามติดต่อเข้ามาเตือนผ่านสายสัญญาณที่ขาดๆ หายๆ เขาไม่ได้หลอกคุณ แต่ไม่รู้ว่า${mintName}ยืนฟังอยู่ข้างคุณ
 4. บทบาทของเสียงบันทึก: เครื่องบันทึกเสียงที่ถูกเปิดทิ้งไว้เก็บหลักฐานเสียงสนทนาในคืนเกิดเหตุเมื่อหนึ่งปีก่อนซึ่งระบุชื่อผู้ก่อเหตุชัดเจน
-5. วิธีคลี่คลายก่อน 01:15 น.: หากผู้เล่นจับพิรุธคำให้การของมิน เก็บหลักฐานจากเครื่องบันทึกเสียง และประสานกับก้องได้ทันก่อน 01:15 น. จะเปิดโปงความจริงและรอดออกมาได้อย่างปลอดภัย`,
+5. วิธีคลี่คลายก่อน 01:${endMinuteStr} น.: หากผู้เล่นจับพิรุธคำให้การของ${mintName} เก็บหลักฐานจากเครื่องบันทึกเสียง และประสานกับ${knightName}ได้ทันก่อน 01:${endMinuteStr} น. จะเปิดโปงความจริงและรอดออกมาได้อย่างปลอดภัย`,
     initialWorldState: {
       location: isCar ? 'car_cabin' : 'main_room',
       locationLabel,
@@ -203,12 +292,13 @@ export function buildFallbackCustomBlueprint(
       lightsOn: false,
       mintStatus: 'ยืนนิ่ง มองรอบตัวอย่างระแวงและพยายามคุมสถานการณ์',
       knightStatus: 'รอการตอบกลับผ่านสายสัญญาณที่ขาดๆ หายๆ',
-      inventory: ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'],
+      inventory: startingInventory,
       activeThreads: [
         `เป้าหมาย: ${goalText}`,
         'มีสัญญาณเสียงบันทึกปริศนาดังแทรกขึ้นมาในพื้นที่',
       ],
-      minutesLeft: 15,
+      minutesLeft: durationMinutes,
+      narrativeFrame: 'storyline',
     },
     cast: {
       narrator: {
@@ -223,7 +313,7 @@ export function buildFallbackCustomBlueprint(
       },
       mint: {
         id: 'mint',
-        name: 'มิน',
+        name: mintName,
         gender: 'female',
         role: 'เพื่อนร่วมเหตุการณ์',
         voiceName: 'Aoede',
@@ -233,7 +323,7 @@ export function buildFallbackCustomBlueprint(
       },
       knight: {
         id: 'knight',
-        name: 'ก้อง',
+        name: knightName,
         gender: 'male',
         role: 'ผู้ติดต่อจากภายนอก',
         voiceName: 'Fenrir',
@@ -254,16 +344,16 @@ export function buildFallbackCustomBlueprint(
     },
     beats: [
       { beat: 1, clockTime: '01:00', title: 'สัญญาณแรก', goal: 'รับรู้สถานการณ์ผิดปกติและเป้าหมายหลัก' },
-      { beat: 2, clockTime: '01:04', title: 'รอยแยก', goal: 'พบพิรุธแรกจากคำพูดของมินหรือพื้นที่รอบตัว' },
-      { beat: 3, clockTime: '01:08', title: 'สายแทรก', goal: 'ได้รับข้อมูลขัดแย้งจากก้องและเครื่องบันทึกเสียง' },
-      { beat: 4, clockTime: '01:12', title: 'เผชิญหน้า', goal: 'ตัดสินใจก่อนเส้นตาย 01:15 น.' },
-      { beat: 5, clockTime: '01:15', title: 'บทสรุป', goal: 'ปิดฉากตามหลักฐานและการตัดสินใจของผู้เล่น' },
+      { beat: 2, clockTime: `01:${String(Math.round(durationMinutes * 0.25)).padStart(2, '0')}`, title: 'รอยแยก', goal: `พบพิรุธแรกจากคำพูดของ${mintName}หรือพื้นที่รอบตัว` },
+      { beat: 3, clockTime: `01:${String(Math.round(durationMinutes * 0.5)).padStart(2, '0')}`, title: 'สายแทรก', goal: `ได้รับข้อมูลขัดแย้งจาก${knightName}และเครื่องบันทึกเสียง` },
+      { beat: 4, clockTime: `01:${String(Math.round(durationMinutes * 0.8)).padStart(2, '0')}`, title: 'เผชิญหน้า', goal: `ตัดสินใจก่อนเส้นตาย 01:${endMinuteStr} น.` },
+      { beat: 5, clockTime: `01:${endMinuteStr}`, title: 'บทสรุป', goal: 'ปิดฉากตามหลักฐานและการตัดสินใจของผู้เล่น' },
     ],
     endings: [
       {
         id: 'ending_truth',
         title: 'ความจริงที่ถูกเปิดเผย (True Ending)',
-        conditionSummary: 'รวบรวมหลักฐานและเปิดโปงแผนการของมินร่วมกับก้องได้สำเร็จก่อน 01:15 น.',
+        conditionSummary: `รวบรวมหลักฐานและเปิดโปงแผนการของ${mintName}ร่วมกับ${knightName}ได้สำเร็จก่อน 01:${endMinuteStr} น.`,
       },
       {
         id: 'ending_escape',
@@ -273,7 +363,7 @@ export function buildFallbackCustomBlueprint(
       {
         id: 'ending_dark_twist',
         title: 'คนที่อยู่ข้างคุณ (Dark Twist)',
-        conditionSummary: 'เชื่อคำโกหกของมินจนถึง 01:15 น. และพลาดท่าถูกปิดปากพร้อมหลักฐาน',
+        conditionSummary: `เชื่อคำโกหกของ${mintName}จนถึง 01:${endMinuteStr} น. และพลาดท่าถูกปิดปากพร้อมหลักฐาน`,
       },
       {
         id: 'ending_silence',
@@ -318,10 +408,258 @@ export function buildFallbackCustomBlueprint(
   };
 }
 
+/**
+ * Defensively repairs minor LLM schema drift (bad SFX, out-of-range pauseMs,
+ * missing optional cast register/dspProfile, [tags] in text, short arrays)
+ * BEFORE Zod validation so real AI custom episodes never needlessly fall back
+ * to the generic demo template.
+ */
+export function sanitizeGeneratedBlueprint(
+  rawText: string,
+  fallbackOptions: CustomEpisodeOptions
+): unknown {
+  const cleaned = stripMarkdownFences(rawText);
+  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object') return parsed;
+
+  const fallback = buildFallbackCustomBlueprint('sanitize-ref', fallbackOptions);
+  const durationMinutes = fallbackOptions.durationMinutes ?? 15;
+
+  const themeCheck = StoryThemeSchema.safeParse(parsed.theme);
+  const theme = fallbackOptions.theme ?? (themeCheck.success ? themeCheck.data : fallback.theme!);
+
+  const ambienceCheck = AmbientProfileSchema.safeParse(parsed.ambience);
+  const ambience = ambienceCheck.success ? ambienceCheck.data : (fallback.ambience ?? 'room');
+
+  const rawRules = Array.isArray(parsed.specialRules)
+    ? parsed.specialRules
+        .filter((r): r is string => typeof r === 'string' && r.trim().length >= 4)
+        .map((r) => r.trim().slice(0, 300))
+    : [];
+  if (fallbackOptions.specialRule && !rawRules.some((r) => r.includes(fallbackOptions.specialRule!))) {
+    rawRules.unshift(fallbackOptions.specialRule.slice(0, 300));
+  }
+  const specialRules = (rawRules.length >= 1 ? rawRules : fallback.specialRules!).slice(0, 6);
+
+  const rawClues = Array.isArray(parsed.keyClues)
+    ? parsed.keyClues
+        .filter((c): c is string => typeof c === 'string' && c.trim().length >= 4)
+        .map((c) => c.trim().slice(0, 300))
+    : [];
+  const keyClues = [
+    ...rawClues,
+    ...(fallback.keyClues ?? []),
+  ].slice(0, Math.max(3, Math.min(6, rawClues.length || 3)));
+
+  // Repair cast (enforce exact 4 keys + valid enums + user custom names)
+  const rawCast = (parsed.cast && typeof parsed.cast === 'object'
+    ? parsed.cast
+    : {}) as Record<string, Record<string, unknown> | undefined>;
+  const repairCastMember = (
+    key: 'narrator' | 'mint' | 'knight' | 'tape',
+    overrideName?: string
+  ) => {
+    const src = rawCast[key] ?? {};
+    const fb = fallback.cast[key];
+    const regCheck = CastRegisterSchema.safeParse(src.register);
+    const dspCheck = VoiceDspProfileSchema.safeParse(src.dspProfile);
+    const gender = src.gender === 'male' || src.gender === 'female' ? src.gender : fb.gender;
+    return {
+      id: key,
+      name: ensureStringLength(overrideName || src.name, 1, 80, fb.name),
+      gender,
+      role: ensureStringLength(src.role, 1, 200, fb.role),
+      voiceName: ensureStringLength(src.voiceName, 1, 60, fb.voiceName),
+      voiceDescription: ensureStringLength(src.voiceDescription, 1, 300, fb.voiceDescription),
+      register: regCheck.success ? regCheck.data : fb.register,
+      dspProfile: dspCheck.success ? dspCheck.data : fb.dspProfile,
+    };
+  };
+
+  const cast = {
+    narrator: repairCastMember('narrator'),
+    mint: repairCastMember('mint', fallbackOptions.mintName),
+    knight: repairCastMember('knight', fallbackOptions.knightName),
+    tape: repairCastMember('tape'),
+  };
+
+  // Repair initialWorldState
+  const rawWorld = (parsed.initialWorldState && typeof parsed.initialWorldState === 'object'
+    ? parsed.initialWorldState
+    : {}) as Record<string, unknown>;
+  const validTapeStates = new Set(['playing', 'stopped', 'broken', 'rewound', 'thrown_away']);
+  const validDoorStates = new Set(['locked', 'forced_open', 'barricaded']);
+  const rawInv = Array.isArray(rawWorld.inventory)
+    ? rawWorld.inventory
+        .filter((i): i is string => typeof i === 'string' && i.trim().length > 0)
+        .map((i) => i.trim().slice(0, 200))
+    : [];
+  const mergedInv = Array.from(
+    new Set([
+      ...(fallbackOptions.startingInventory ?? []),
+      ...(rawInv.length > 0 ? rawInv : fallback.initialWorldState.inventory),
+    ])
+  ).slice(0, 20);
+  const rawThreads = Array.isArray(rawWorld.activeThreads)
+    ? rawWorld.activeThreads
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => t.trim().slice(0, 200))
+    : [];
+  const initialWorldState = {
+    location: ensureStringLength(rawWorld.location, 1, 120, fallback.initialWorldState.location),
+    locationLabel: ensureStringLength(rawWorld.locationLabel, 1, 120, fallback.initialWorldState.locationLabel),
+    tapeState:
+      typeof rawWorld.tapeState === 'string' && validTapeStates.has(rawWorld.tapeState)
+        ? rawWorld.tapeState
+        : fallback.initialWorldState.tapeState,
+    doorState:
+      typeof rawWorld.doorState === 'string' && validDoorStates.has(rawWorld.doorState)
+        ? rawWorld.doorState
+        : fallback.initialWorldState.doorState,
+    lightsOn: typeof rawWorld.lightsOn === 'boolean' ? rawWorld.lightsOn : fallback.initialWorldState.lightsOn,
+    mintStatus: ensureStringLength(rawWorld.mintStatus, 1, 300, fallback.initialWorldState.mintStatus),
+    knightStatus: ensureStringLength(rawWorld.knightStatus, 1, 300, fallback.initialWorldState.knightStatus),
+    inventory: mergedInv,
+    activeThreads: (rawThreads.length > 0 ? rawThreads : fallback.initialWorldState.activeThreads).slice(0, 20),
+    minutesLeft: durationMinutes,
+    narrativeFrame: 'storyline',
+  };
+
+  // Repair beats (3..8)
+  const rawBeats = Array.isArray(parsed.beats)
+    ? parsed.beats
+        .slice(0, 8)
+        .map((b, idx) => {
+          if (!b || typeof b !== 'object') return null;
+          const bo = b as Record<string, unknown>;
+          const fbBeat = fallback.beats[idx] ?? fallback.beats[fallback.beats.length - 1];
+          return {
+            beat: idx + 1,
+            clockTime: ensureStringLength(bo.clockTime, 1, 20, fbBeat.clockTime),
+            title: ensureStringLength(bo.title, 1, 120, fbBeat.title),
+            goal: ensureStringLength(bo.goal, 1, 300, fbBeat.goal),
+          };
+        })
+        .filter(Boolean)
+    : [];
+  const beats = rawBeats.length >= 3 ? rawBeats : fallback.beats;
+
+  // Repair endings (3..6, unique ids)
+  const seenEndingIds = new Set<string>();
+  const rawEndings = Array.isArray(parsed.endings)
+    ? parsed.endings
+        .slice(0, 6)
+        .map((e, idx) => {
+          if (!e || typeof e !== 'object') return null;
+          const eo = e as Record<string, unknown>;
+          const fbEnd = fallback.endings[idx] ?? fallback.endings[0];
+          let eid = ensureStringLength(eo.id, 1, 80, fbEnd.id);
+          if (seenEndingIds.has(eid)) eid = `${eid}_${idx + 1}`;
+          seenEndingIds.add(eid);
+          return {
+            id: eid,
+            title: ensureStringLength(eo.title, 1, 160, fbEnd.title),
+            conditionSummary: ensureStringLength(eo.conditionSummary, 1, 400, fbEnd.conditionSummary),
+          };
+        })
+        .filter(Boolean)
+    : [];
+  const endings = rawEndings.length >= 3 ? rawEndings : fallback.endings;
+
+  // Repair openingSegments (2..4)
+  const rawSegs = Array.isArray(parsed.openingSegments)
+    ? parsed.openingSegments
+        .slice(0, 4)
+        .map((rawSeg, idx) => {
+          if (!rawSeg || typeof rawSeg !== 'object') return null;
+          const seg = rawSeg as Record<string, unknown>;
+          const speakerCheck = SpeakerIdSchema.safeParse(seg.speaker);
+          const moodCheck = MoodTypeSchema.safeParse(seg.mood);
+          const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
+          const rawTextVal = typeof seg.text === 'string' ? seg.text.trim() : '';
+          const cleanText =
+            rawTextVal.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) ||
+            rawTextVal.slice(0, 600);
+          if (!cleanText) return null;
+          const spokenText =
+            typeof seg.spokenText === 'string' && seg.spokenText.trim()
+              ? seg.spokenText.trim().slice(0, 800)
+              : cleanText;
+          const safeSfx: SfxCue = sfxCheck.success
+            ? ambience !== 'car' && CAR_ONLY_SFX.has(sfxCheck.data)
+              ? 'none'
+              : sfxCheck.data
+            : 'none';
+          return {
+            speaker: speakerCheck.success
+              ? speakerCheck.data
+              : idx === 0
+                ? 'narrator'
+                : 'mint',
+            mood: moodCheck.success ? moodCheck.data : 'tense',
+            deliveryNote: ensureStringLength(seg.deliveryNote, 1, 250, 'พูดตามอารมณ์ฉาก'),
+            text: cleanText,
+            spokenText,
+            ...(seg.prePauseMs !== undefined
+              ? { prePauseMs: clampInt(seg.prePauseMs, 0, 2000, 0) }
+              : {}),
+            pauseMs: clampInt(seg.pauseMs, 150, 2000, 500),
+            sfx: safeSfx,
+          };
+        })
+        .filter(Boolean)
+    : [];
+  const openingSegments =
+    rawSegs.length >= 2 ? rawSegs : fallback.openingTurn.segments;
+
+  // Repair openingChoices (2..3)
+  const rawChoices = Array.isArray(parsed.openingChoices)
+    ? parsed.openingChoices
+        .slice(0, 3)
+        .map((c, idx) => {
+          if (!c || typeof c !== 'object') return null;
+          const co = c as Record<string, unknown>;
+          const label = typeof co.label === 'string' ? co.label.trim().slice(0, 160) : '';
+          if (!label) return null;
+          const id =
+            typeof co.id === 'string' && co.id.trim()
+              ? co.id.trim().slice(0, 40)
+              : `c${idx + 1}`;
+          return { id, label };
+        })
+        .filter(Boolean)
+    : [];
+  const openingChoices =
+    rawChoices.length >= 2 ? rawChoices : fallback.openingTurn.choices;
+
+  return {
+    title: ensureStringLength(parsed.title, 2, 200, fallback.title),
+    subtitle: ensureStringLength(parsed.subtitle, 2, 200, fallback.subtitle),
+    theme,
+    goal: ensureStringLength(parsed.goal, 5, 400, fallback.goal!),
+    deadline: ensureStringLength(parsed.deadline, 5, 200, fallback.deadline!),
+    containment: ensureStringLength(parsed.containment, 10, 1000, fallback.containment!),
+    specialRules,
+    keyClues,
+    setting: ensureStringLength(parsed.setting, 10, 1000, fallback.setting),
+    premise: ensureStringLength(parsed.premise, 10, 1000, fallback.premise),
+    openingSummary: ensureStringLength(parsed.openingSummary, 5, 500, fallback.openingSummary!),
+    ambience,
+    truthSheet: ensureStringLength(parsed.truthSheet, 20, 4000, fallback.truthSheet),
+    initialWorldState,
+    cast,
+    beats,
+    endings,
+    openingSegments,
+    openingChoices,
+  };
+}
+
 function normalizeGeneratedBlueprint(
   id: string,
   parsed: z.infer<typeof GeneratedBlueprintSchema>,
-  mode: 'gemini' | 'demo'
+  mode: 'gemini' | 'demo',
+  durationMinutes = 15
 ): StoryBlueprint {
   const firstClock = parsed.beats[0]?.clockTime || '01:00';
   const sanitizedSegments = parsed.openingSegments.map((seg) => ({
@@ -356,7 +694,8 @@ function normalizeGeneratedBlueprint(
     initialWorldState: {
       ...parsed.initialWorldState,
       activeThreads: rawThreads.slice(0, 20),
-      minutesLeft: 15,
+      minutesLeft: durationMinutes,
+      narrativeFrame: 'storyline',
     },
     cast: parsed.cast,
     beats: parsed.beats,
@@ -376,7 +715,7 @@ function normalizeGeneratedBlueprint(
 
 async function callLocalOpenAiEpisodeGenerator(
   systemPrompt: string,
-  userPrompt: string
+  options: CustomEpisodeOptions
 ): Promise<z.infer<typeof GeneratedBlueprintSchema> | null> {
   const baseUrl = process.env.IVOICE_OPENAI_BASE_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) return null;
@@ -399,7 +738,7 @@ async function callLocalOpenAiEpisodeGenerator(
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: `สร้างตอนใหม่จากธีมนี้: "${userPrompt}"` },
+          { role: 'user', content: `สร้างตอนใหม่จากธีมนี้: "${options.prompt}"` },
         ],
       }),
       signal: controller.signal,
@@ -412,7 +751,9 @@ async function callLocalOpenAiEpisodeGenerator(
     };
     const raw = data.choices?.[0]?.message?.content?.trim();
     if (!raw) throw new Error('Empty Local AI episode generator response');
-    return GeneratedBlueprintSchema.parse(JSON.parse(stripMarkdownFences(raw)));
+    return GeneratedBlueprintSchema.parse(
+      sanitizeGeneratedBlueprint(raw, options)
+    );
   } catch (error) {
     console.warn('[iVoice Generator] Local AI failed, falling back to Gemini:', error);
     return null;
@@ -422,9 +763,15 @@ async function callLocalOpenAiEpisodeGenerator(
 }
 
 export async function generateCustomEpisode(
-  prompt: string
-): Promise<{ blueprint: StoryBlueprint; mode: 'gemini' | 'demo' }> {
+  input: string | CustomEpisodeOptions
+): Promise<{
+  blueprint: StoryBlueprint;
+  mode: 'gemini' | 'demo';
+  fallbackReason?: string;
+}> {
   const startedAt = Date.now();
+  const options = normalizeOptions(input);
+  const durationMinutes = options.durationMinutes ?? 15;
   const id = `custom-${Date.now().toString(36)}`;
   const hasLocalAi = Boolean(process.env.IVOICE_OPENAI_BASE_URL?.trim());
   const hasGemini = getGeminiKeyCount() > 0;
@@ -433,7 +780,7 @@ export async function generateCustomEpisode(
     : process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
 
   if (!hasLocalAi && !hasGemini) {
-    const blueprint = buildFallbackCustomBlueprint(id, prompt);
+    const blueprint = buildFallbackCustomBlueprint(id, options);
     console.info(
       JSON.stringify({
         event: 'episode.generate',
@@ -444,18 +791,17 @@ export async function generateCustomEpisode(
         fallbackReason: 'missing_api_key',
       })
     );
-    return { blueprint, mode: 'demo' };
+    return { blueprint, mode: 'demo', fallbackReason: 'missing_api_key' };
   }
 
   try {
-    const systemPrompt = buildGeneratorPrompt(prompt);
+    const systemPrompt = buildGeneratorPrompt(options);
     const localParsed = hasLocalAi
-      ? await callLocalOpenAiEpisodeGenerator(systemPrompt, prompt)
+      ? await callLocalOpenAiEpisodeGenerator(systemPrompt, options)
       : null;
 
-    const parsed =
-      localParsed ??
-      (await runWithGeminiKeyFailover(async (apiKey) => {
+    const runGeminiOnce = () =>
+      runWithGeminiKeyFailover(async (apiKey) => {
         const ai = new GoogleGenAI({ apiKey });
         const geminiModel =
           process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
@@ -463,7 +809,7 @@ export async function generateCustomEpisode(
         const response = await withTimeout(
           ai.models.generateContent({
             model: geminiModel,
-            contents: `สร้างตอนใหม่จากธีมนี้: "${prompt}"`,
+            contents: `สร้างตอนใหม่จากธีมนี้: "${options.prompt}"`,
             config: {
               systemInstruction: systemPrompt,
               responseMimeType: 'application/json',
@@ -478,11 +824,26 @@ export async function generateCustomEpisode(
         const rawText = response.text?.trim();
         if (!rawText) throw new Error('Empty episode generator response');
         return GeneratedBlueprintSchema.parse(
-          JSON.parse(stripMarkdownFences(rawText))
+          sanitizeGeneratedBlueprint(rawText, options)
         );
-      }));
+      });
 
-    const blueprint = normalizeGeneratedBlueprint(id, parsed, 'gemini');
+    let parsed = localParsed;
+    if (!parsed) {
+      try {
+        parsed = await runGeminiOnce();
+      } catch (firstErr) {
+        console.warn('[iVoice Generator] First Gemini attempt failed, retrying once:', firstErr);
+        parsed = await runGeminiOnce();
+      }
+    }
+
+    const blueprint = normalizeGeneratedBlueprint(
+      id,
+      parsed,
+      'gemini',
+      durationMinutes
+    );
 
     console.info(
       JSON.stringify({
@@ -496,7 +857,9 @@ export async function generateCustomEpisode(
     return { blueprint, mode: 'gemini' };
   } catch (error) {
     console.warn('[iVoice Generator] Falling back to template blueprint:', error);
-    const blueprint = buildFallbackCustomBlueprint(id, prompt);
+    const reason =
+      error instanceof Error ? error.message.slice(0, 120) : 'unknown_error';
+    const blueprint = buildFallbackCustomBlueprint(id, options);
     console.info(
       JSON.stringify({
         event: 'episode.generate',
@@ -504,10 +867,9 @@ export async function generateCustomEpisode(
         model,
         mode: 'demo',
         latencyMs: Date.now() - startedAt,
-        fallbackReason:
-          error instanceof Error ? error.message.slice(0, 120) : 'unknown_error',
+        fallbackReason: reason,
       })
     );
-    return { blueprint, mode: 'demo' };
+    return { blueprint, mode: 'demo', fallbackReason: reason };
   }
 }

@@ -10,6 +10,7 @@ import {
   computeEnforcedTensionDelta,
   generateNextTurn,
   sanitizeDirectorRawOutput,
+  shuffleAndStripChoiceTiers,
 } from '@/lib/ai/director';
 import { resolveEndingSfx } from '@/components/stage/useVoicePlayback';
 import { APARTMENT_904_BLUEPRINT } from '@/stories/apartment-904';
@@ -21,7 +22,7 @@ const generateContentMock = vi.fn();
 
 vi.mock('@google/genai', () => {
   return {
-    ThinkingLevel: { MINIMAL: 'MINIMAL' },
+    ThinkingLevel: { MINIMAL: 'MINIMAL', LOW: 'LOW' },
     GoogleGenAI: class MockGoogleGenAI {
       models = {
         generateContent: generateContentMock,
@@ -388,5 +389,149 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(res.crisis).toBeDefined();
     expect(res.crisis?.seconds).toBe(12);
     expect(res.segments[0].prePauseMs).toBe(500);
+  });
+
+  it('supports Two-Frame diverged survival loop, dynamic custom_* endings, and literal action fidelity in prompt', async () => {
+    const prompt = buildDirectorSystemPrompt(
+      CLUBROOM_404_BLUEPRINT,
+      undefined,
+      2,
+      undefined,
+      null,
+      'diverged',
+      {
+        situation: 'คุณทุบกระจกหนีออกมานอกระเบียงชั้น 4',
+        threatStatus: 'เงาพี่พราวพุ่งตามมาทางหน้าต่างที่แตก',
+        escapeProgress: 35,
+        stakes: 'ต้องไต่ลงบันไดหนีไฟก่อนถูกคว้าตัว',
+      }
+    );
+    expect(prompt).toContain('DIVERGED / OFF-SCRIPT SURVIVAL LOOP');
+    expect(prompt).toContain('Literal Action Fidelity');
+    expect(prompt).toContain('scenarioTier');
+    expect(prompt).toContain('Inventory Sinks & Faucets');
+
+    // Dynamic diverged ending ID is preserved instead of overwritten by pickTimeoutEnding
+    const sanitized = sanitizeDirectorRawOutput(
+      JSON.stringify({
+        gmDecision: {
+          literalAction: 'กระโดดคว้าท่อน้ำลงพื้นแล้ววิ่งพ้นรั้วโรงเรียน',
+          actionCategory: 'breakout_escape',
+          frame: 'diverged',
+          routeReason: 'ผู้เล่นเอาตัวรอดครบจังหวะ',
+          outcomeTone: 'success',
+        },
+        worldStateUpdate: {
+          minutesSpent: 2,
+          narrativeFrame: 'diverged',
+          offScript: {
+            situation: 'วิ่งพ้นรั้วโรงเรียนออกมาสู่ถนนใหญ่',
+            threatStatus: 'เสียงกรีดร้องหยุดอยู่ที่หน้าต่างชั้น 4',
+            escapeProgress: 100,
+            stakes: 'รอดชีวิตออกมาได้หวุดหวิด',
+          },
+        },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'calm',
+            deliveryNote: 'หอบหายใจโล่งอก',
+            text: 'คุณพุ่งพ้นรั้วเหล็กออกมาท่ามกลางสายฝน เสียงไล่ล่าด้านหลังเงียบหายไป',
+            spokenText: 'คุณพุ่งพ้นรั้วเหล็กออกมาท่ามกลางสายฝน เสียงไล่ล่าด้านหลังเงียบหายไป',
+            pauseMs: 500,
+            sfx: 'ending_sting_relief',
+          },
+        ],
+        choices: [],
+        ended: true,
+        endingId: 'custom_escape_good',
+        endingTitle: 'ฝ่ากระจกหนีรอดกลางสายฝน',
+        endingSummary: 'คุณทุบกระจกและฝ่าวงล้อมหนีออกมาจากตึกเรียนได้ทันเวลา',
+        endingOutcome: 'good',
+      }),
+      CLUBROOM_404_BLUEPRINT
+    ) as { endingId?: string };
+    expect(sanitized.endingId).toBe('custom_escape_good');
+
+    // End-to-end earned diverged escape on turn 3 is NOT blocked by prematureVictoryBlocked
+    process.env.GEMINI_API_KEY = 'test-key-diverged';
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        gmDecision: {
+          literalAction: 'ปาไฟฉายล่อแล้ววิ่งพ้นประตูรั้ว',
+          actionCategory: 'breakout_escape',
+          frame: 'diverged',
+          routeReason: 'หนีสำเร็จครบ 100%',
+          outcomeTone: 'success',
+        },
+        worldStateUpdate: {
+          minutesSpent: 2,
+          narrativeFrame: 'diverged',
+          offScript: {
+            situation: 'วิ่งพ้นเขตตึกเรียน',
+            threatStatus: 'เสียงพี่พราวขาดหายไปด้านหลัง',
+            escapeProgress: 100,
+            stakes: 'รอดชีวิตสำเร็จ',
+          },
+        },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'calm',
+            deliveryNote: 'หอบแรงแต่โล่งใจ',
+            text: 'คุณโยนไฟฉายล่อแล้วพุ่งผ่านประตูรั้วออกมาได้สำเร็จ',
+            spokenText: 'คุณโยนไฟฉายล่อแล้วพุ่งผ่านประตูรั้วออกมาได้สำเร็จ',
+            pauseMs: 500,
+            sfx: 'ending_sting_relief',
+          },
+        ],
+        choices: [],
+        ended: true,
+        endingId: 'custom_escape_good',
+        endingTitle: 'ฝ่าวงล้อมหนีรอด',
+        endingSummary: 'คุณสลัดเงาพี่พราวหลุดและหนีออกมาสู่ถนนใหญ่ได้ทันเวลา',
+        endingOutcome: 'good',
+      }),
+    });
+
+    const base = createGameState(CLUBROOM_404_BLUEPRINT);
+    const divergedState = {
+      ...base,
+      turnCount: 3,
+      worldState: {
+        ...base.worldState,
+        minutesLeft: 10,
+        narrativeFrame: 'diverged' as const,
+        offScript: {
+          situation: 'วิ่งลงบันไดหนีไฟ',
+          threatStatus: 'เสียงพี่พราวไล่จี้มา',
+          escapeProgress: 70,
+          stakes: 'เหลืออีกช่วงเดียวถึงประตูรั้ว',
+        },
+      },
+    };
+    const turnRes = await generateNextTurn(
+      CLUBROOM_404_BLUEPRINT,
+      divergedState,
+      'โยนไฟฉายล่อแล้ววิ่งพ้นรั้ว'
+    );
+    expect(turnRes.ended).toBe(true);
+    expect(turnRes.endingId).toBe('custom_escape_good');
+    expect(turnRes.endingOutcome).toBe('good');
+    expect(turnRes.worldState?.narrativeFrame).toBe('diverged');
+  });
+
+  it('shuffles choices and strips scenarioTier before returning to client', () => {
+    const tiered = [
+      { id: 'c1', label: 'ทางที่ดีที่สุด', scenarioTier: 'best' as const },
+      { id: 'c2', label: 'ทางสายกลาง', scenarioTier: 'mid' as const },
+      { id: 'c3', label: 'ทางเสี่ยงพัง', scenarioTier: 'worst' as const },
+    ];
+    const result = shuffleAndStripChoiceTiers(tiered, () => 0);
+    expect(result).toHaveLength(3);
+    expect(result.map((c) => c.id).sort()).toEqual(['c1', 'c2', 'c3']);
+    for (const c of result) {
+      expect('scenarioTier' in c).toBe(false);
+    }
   });
 });

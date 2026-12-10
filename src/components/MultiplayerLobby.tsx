@@ -7,9 +7,12 @@ import {
   Copy,
   Headphones,
   Link2,
+  Minus,
   Play,
+  Plus,
   Users,
 } from 'lucide-react';
+import { CustomEpisodeStudio } from '@/components/CustomEpisodeStudio';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StorySelector } from '@/components/StorySelector';
 import { Badge } from '@/components/ui/badge';
@@ -97,6 +100,7 @@ export function MultiplayerLobby({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [showCustomStudio, setShowCustomStudio] = useState(false);
 
   const enteredStageRef = useRef(false);
   const missCountRef = useRef(0);
@@ -120,6 +124,7 @@ export function MultiplayerLobby({
       id: story.id,
       title: story.title,
       subtitle: story.subtitle,
+      theme: story.theme,
       endingIds: story.endings.map((e) => e.id),
     }));
     return [...BUILTIN_SUMMARIES, ...customSummaries];
@@ -687,6 +692,37 @@ export function MultiplayerLobby({
                   selectedId={selectedBlueprint.id}
                   onSelect={setSelectedStoryId}
                 />
+
+                <div className="flex flex-col gap-2 border-t border-zinc-800 pt-2">
+                  <button
+                    type="button"
+                    aria-expanded={showCustomStudio}
+                    onClick={() => setShowCustomStudio((v) => !v)}
+                    className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-zinc-200 transition-colors duration-150 hover:bg-zinc-900 hover:text-white ${FOCUS_RING}`}
+                  >
+                    {showCustomStudio ? (
+                      <Minus className="h-4 w-4 text-red-500" aria-hidden="true" />
+                    ) : (
+                      <Plus className="h-4 w-4 text-red-500" aria-hidden="true" />
+                    )}
+                    <span>สร้างตอน Custom ใหม่สำหรับเล่น Co-op</span>
+                  </button>
+
+                  {showCustomStudio && (
+                    <CustomEpisodeStudio
+                      coopActionLabel="เลือกตอนนี้สำหรับสร้างห้อง Co-op"
+                      onGenerated={(bp) => {
+                        setSelectedStoryId(bp.id);
+                      }}
+                      onPlayCoop={(bp) => {
+                        setSelectedStoryId(bp.id);
+                        setShowCustomStudio(false);
+                        setNotice(`เลือกตอน “${bp.title}” แล้ว — กด "สร้างห้อง" ด้านล่างได้เลย`);
+                      }}
+                      onUnauthorized={() => setNeedsPasscode(true)}
+                    />
+                  )}
+                </div>
 
                 {notice && (
                   <p className="text-xs text-muted-foreground">{notice}</p>

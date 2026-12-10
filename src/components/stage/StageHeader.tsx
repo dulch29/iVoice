@@ -51,6 +51,9 @@ export interface StageHeaderProps {
   minutesLeft?: number;
   maxMinutes?: number;
   tension?: number;
+  narrativeFrame?: 'storyline' | 'diverged';
+  escapeProgress?: number;
+  threatStatus?: string;
   masterVolume?: number;
   onVolumeChange?: (volume: number) => void;
   // Solo-only optional props
@@ -83,6 +86,9 @@ export function StageHeader({
   minutesLeft,
   maxMinutes = 15,
   tension = 25,
+  narrativeFrame = 'storyline',
+  escapeProgress,
+  threatStatus,
   masterVolume,
   onVolumeChange,
   showDrivingMode = false,
@@ -146,6 +152,15 @@ export function StageHeader({
           {roomCode && (
             <Badge variant="muted" className="shrink-0 font-mono">
               {roomCode}
+            </Badge>
+          )}
+          {narrativeFrame === 'diverged' && (
+            <Badge
+              variant="crimson"
+              title={threatStatus || 'กำลังอยู่ในเส้นทางนอกกรอบ'}
+              className="shrink-0 font-mono"
+            >
+              นอกกรอบ · หนี {Math.max(0, Math.min(100, escapeProgress ?? 0))}%
             </Badge>
           )}
           <div className="flex min-w-0 items-center gap-2">
@@ -329,6 +344,25 @@ export function StageHeader({
             )}
         </div>
       )}
+      {/* Diverged Escape Progress Track */}
+      {narrativeFrame === 'diverged' && (
+        <div
+          role="progressbar"
+          aria-label="ความคืบหน้าการหลบหนีนอกกรอบ"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.max(0, Math.min(100, escapeProgress ?? 0))}
+          className="relative h-1 w-full overflow-hidden rounded-full bg-zinc-900"
+        >
+          <div
+            className="h-full bg-red-600 transition-[width] duration-300 ease-out"
+            style={{
+              width: `${Math.max(4, Math.min(100, escapeProgress ?? 0))}%`,
+            }}
+          />
+        </div>
+      )}
+
       {/* 1px Hairline Deadline / Tension Progress Track */}
       <div
         role="progressbar"

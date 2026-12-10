@@ -8,15 +8,19 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import Link from 'next/link';
 import {
   ArrowLeft,
   Car,
+  Code2,
+  Download,
   Headphones,
   Mic,
   MicOff,
   Minus,
   Play,
   Plus,
+  Upload,
   Users,
   Volume2,
   VolumeX,
@@ -26,6 +30,10 @@ import { StorySelector } from '@/components/StorySelector';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  parseCartridgeJson,
+  serializeCartridgeJson,
+} from '@/lib/sdk/protocol';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { updateGameOptions, useGameOptions } from '@/lib/storage/options';
 import {
@@ -147,6 +155,10 @@ export function StartScreen({
   const [isGenerating, setIsGenerating] = useState(false);
   const [isListeningPrompt, setIsListeningPrompt] = useState(false);
   const [genError, setGenError] = useState('');
+  const [cartridgeNotice, setCartridgeNotice] = useState<{
+    tone: 'ok' | 'error';
+    text: string;
+  } | null>(null);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [loadedBackgrounds, setLoadedBackgrounds] = useState<string[]>([
     DEFAULT_MENU_BACKGROUND,
@@ -154,6 +166,7 @@ export function StartScreen({
   const recognitionRef = useRef<SpeechRecLike | null>(null);
   const generateAbortRef = useRef<AbortController | null>(null);
   const generatorFormRef = useRef<HTMLFormElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const ambienceStartedRef = useRef(false);
 
   const [prevInitialStoryId, setPrevInitialStoryId] = useState(initialStoryId);
@@ -417,6 +430,59 @@ export function StartScreen({
       if (generateAbortRef.current === controller) {
         generateAbortRef.current = null;
       }
+    }
+  };
+
+  const handleExportCartridge = () => {
+    onUiClick?.('select');
+    const json = serializeCartridgeJson(blueprint);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${blueprint.id}.ivoice.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setCartridgeNotice({
+      tone: 'ok',
+      text: `ส่งออกตลับ “${blueprint.title}” (.json) แล้ว`,
+    });
+  };
+
+  const handleImportCartridgeFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 256 * 1024) {
+      setCartridgeNotice({
+        tone: 'error',
+        text: 'ไฟล์ตลับใหญ่เกินไป (สูงสุด 256 KB)',
+      });
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = parseCartridgeJson(text);
+      if (!parsed.ok) {
+        setCartridgeNotice({ tone: 'error', text: parsed.error });
+        return;
+      }
+      saveCustomStory(parsed.blueprint);
+      setSelectedId(parsed.blueprint.id);
+      ensureBackgroundLoaded(getStoryBackgroundImage(parsed.blueprint));
+      setCartridgeNotice({
+        tone: 'ok',
+        text: `นำเข้าตลับ “${parsed.blueprint.title}” เรียบร้อยแล้ว`,
+      });
+    } catch {
+      setCartridgeNotice({
+        tone: 'error',
+        text: 'ไม่สามารถอ่านไฟล์ตลับได้ กรุณาลองใหม่',
+      });
     }
   };
 
@@ -896,6 +962,50 @@ export function StartScreen({
                         </Button>
                       </form>
                     )}
+
+                    {/* Story Cartridge JSON Export / Import */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleExportCartridge}
+                        className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        ส่งออกตลับ (.json)
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => importInputRef.current?.click()}
+                        className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        นำเข้าตลับ (.json)
+                      </Button>
+                      <input
+                        ref={importInputRef}
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={(e) => void handleImportCartridgeFile(e)}
+                        className="hidden"
+                        aria-label="นำเข้าไฟล์ตลับเรื่อง JSON"
+                      />
+                    </div>
+                    {cartridgeNotice && (
+                      <p
+                        role="status"
+                        className={`text-xs ${
+                          cartridgeNotice.tone === 'error'
+                            ? 'text-red-400'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        {cartridgeNotice.text}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
@@ -1206,15 +1316,25 @@ export function StartScreen({
       </section>
 
       {/* Bottom-Left Version & Footer Metadata */}
-      <footer className="relative z-20 mx-auto flex w-full max-w-5xl flex-col gap-1 px-6 pb-6 sm:px-8">
-        <span className="font-mono text-xs text-muted-foreground">v1.0</span>
-        <p className="text-xs text-muted-foreground">
-          Created by <span className="font-semibold text-zinc-200">Hamster Hub</span>
-          <span className="hidden sm:inline">
-            {' '}
-            · กด <code className="font-mono text-zinc-300">Space</code> ค้างเพื่อพูดโต้ตอบในเกม
-          </span>
-        </p>
+      <footer className="relative z-20 mx-auto flex w-full max-w-5xl flex-wrap items-end justify-between gap-3 px-6 pb-6 sm:px-8">
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-xs text-muted-foreground">v1.0</span>
+          <p className="text-xs text-muted-foreground">
+            Created by <span className="font-semibold text-zinc-200">Hamster Hub</span>
+            <span className="hidden sm:inline">
+              {' '}
+              · กด <code className="font-mono text-zinc-300">Space</code> ค้างเพื่อพูดโต้ตอบในเกม
+            </span>
+          </p>
+        </div>
+
+        <Link
+          href="/sdk"
+          className={`inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border bg-card/85 px-3 py-2 text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-foreground ${FOCUS_RING}`}
+        >
+          <Code2 className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
+          Plug-in Engine API (/sdk)
+        </Link>
       </footer>
     </main>
   );

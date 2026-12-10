@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/story/**": ["./docs/STORY_DESIGN_RULES.md"],
     "/api/rooms/**": ["./docs/STORY_DESIGN_RULES.md"],
+    "/api/v1/**": ["./docs/STORY_DESIGN_RULES.md"],
   },
   async headers() {
     return [

@@ -8,10 +8,12 @@ Built with **Next.js 16 (App Router + TypeScript + Tailwind CSS 4)**, **AI Game 
 
 ## Core Features
 
-- **3 Built-in Episodes + Custom AI Episode Generator:** Play *Clubroom 404*, *Highway 2AM*, or *Apartment 904*, or generate a custom tape from any Thai prompt.
+- **4 Built-in Episodes + Custom AI Episode Generator + Cartridge JSON:** Play *Clubroom 404*, *Highway 2AM*, *Apartment 904*, or *Vault B2 (Social Thriller)*, generate custom tapes via AI, and Export/Import `.ivoice.json` cartridges.
 - **5 Supported Story Themes:** `classic-horror`, `psychological-horror`, `mystery`, `social-thriller` (non-ghost deduction/heist/betrayal), and `panic-comedy` (serious horror atmosphere + chaotic multiplayer betrayal).
-- **Solo, Driving Mode & Co-op (2–4P):** Simultaneous blind action submission (`pendingActions`), private per-player `selfSecretWhisper`, crisis countdowns, and multiple endings.
-- **Design & Brainstorm Docs:**
+- **Solo, Driving Mode & Co-op (2–4P Werewolf-Lite):** Simultaneous blind action submission (`pendingActions`), private per-player secret roles (`survivor` vs `saboteur`) + `selfSecretWhisper`, crisis countdowns, and post-game Role Reveal.
+- **Headless Plug-in Engine API (`/api/v1/*`) & Live Playground (`/sdk`):** Plug iVoice's AI story director and Thai TTS into Unity, Roblox, Web games, or Discord/LINE Bots via stateless CORS REST endpoints with structured `events[]`.
+- **Design & SDK Docs:**
+  - [Plug-in Engine & SDK Guide (`docs/EMBED_AND_SDK.md`)](./docs/EMBED_AND_SDK.md) — REST API reference + Unity C#, Roblox Luau, Web JS, and Bot snippets.
   - [Story Design Rules (`docs/STORY_DESIGN_RULES.md`)](./docs/STORY_DESIGN_RULES.md) — Canonical rules shared by human authors and the AI Game Master.
   - [Story Authoring Guide (`docs/STORY_AUTHORING.md`)](./docs/STORY_AUTHORING.md) — Blueprint schema and cast setup.
   - [Claude Brainstorm Brief (`docs/CLAUDE_BRAINSTORM_BRIEF.md`)](./docs/CLAUDE_BRAINSTORM_BRIEF.md) — Game design evolution brief for Werewolf/Social Deduction & Panic Chaos modes.

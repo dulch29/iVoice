@@ -272,6 +272,51 @@ export function computeBeatFromMinutesLeft(
   return 1;
 }
 
+export function buildPacingDirective(
+  blueprint: StoryBlueprint,
+  state: GameState,
+  activeBeatNum: number
+): string {
+  const crisisCount = state.crisisCount ?? 0;
+  if (activeBeatNum <= 2) {
+    return `[PACING — ACT 1 SETUP]: คงความสมจริงและปล่อยพิรุธหรือความขัดแย้งเล็กๆ 1 จุดที่ชวนสงสัย (ยังไม่ต้องเฉลยหักมุมใหญ่) จบท้ายเทิร์นด้วย Hook ทันที (คำถามจี้ตรงหน้าหรือเสียงผิดปกติ) ที่ดึงให้ผู้เล่นอยากตอบทันที`;
+  }
+  if (activeBeatNum === 3) {
+    return `[PACING — ACT 2 MIDPOINT TWIST]: นี่คือจุดเปลี่ยนกลางเรื่อง! ปล่อยจุดพลิกผันหรือความจริงครึ่งหนึ่งที่ทำให้ผู้เล่นต้องสงสัยคนใกล้ตัวหรือแผนเดิม (เช่น คำให้การขัดกันชัดเจน, สภาพห้องเปลี่ยน, หรือเบาะแสใหม่พลิกความเข้าใจ) ดันความตึงเครียดขึ้นระดับ 60–75 และใช้ prePauseMs (450–700) ก่อนประโยคหักมุม`;
+  }
+  const crisisNudge =
+    crisisCount === 0
+      ? ' ต้องสร้างจังหวะวิกฤตนับถอยหลัง (crisis 10–14 วินาที) ในเทิร์นนี้หากยังไม่จบเกม!'
+      : '';
+  return `[PACING — ACT 3 CLIMAX SQUEEZE]: บีบสถานการณ์สู่ไคลแมกซ์! บังคับทางเลือกแบบ Dilemma ที่มีราคาต้องจ่าย (เลือกเชื่อใคร / สละอะไร / เสี่ยงฝ่าอะไร) ห้ามให้ทางเลือกปลอดภัยแบบเฉยๆ ดันความตึงเครียดขึ้น 75–95${crisisNudge} (ฉาก: ${blueprint.title})`;
+}
+
+export function computeEnforcedTensionDelta(
+  currentTension: number,
+  rawDelta: number,
+  currentBeat: number,
+  ended: boolean
+): number {
+  const clamped = clampInt(rawDelta, -35, 35, 8);
+  if (ended || currentBeat < 3) return clamped;
+  const floor = currentBeat >= 4 ? 72 : 55;
+  const projected = currentTension + clamped;
+  if (projected >= floor) return clamped;
+  return clampInt(floor - currentTension, clamped, 35, clamped);
+}
+
+export function buildFallbackClimaxCrisis(
+  blueprint: StoryBlueprint,
+  worldState: WorldState
+): { seconds: number; prompt: string; timeoutAction: string } {
+  const leadCast = blueprint.cast.mint.name;
+  return {
+    seconds: 12,
+    prompt: `เวลาเหลือน้อยลงทุกวินาทีใน${worldState.locationLabel} — ${leadCast} หันมาจี้ถามให้คุณตัดสินใจเดี๋ยวนี้!`,
+    timeoutAction: `คุณลังเลจนหมดเวลา ทำให้สถานการณ์ใน${worldState.locationLabel}หลุดการควบคุม`,
+  };
+}
+
 export function applyWorldStateUpdate(
   current: WorldState,
   update: WorldStateUpdate,
@@ -507,11 +552,12 @@ ${endingLines}
 9. **จังหวะภาษาพูดธรรมชาติ (ห้ามเหมือนคนอ่านสคริปต์!):**
    - เขียน 2–3 ท่อนสั้นกระชับ (ท่อนละ 8–22 คำ ไม่ใช่เรียงความยาวเหยียด)
    - ใช้ภาษาพูดคนไทยจริงให้เหมาะกับบุคลิกตัวละคร และเว้นจังหวะหายใจด้วย \`...\` ตรงจุดที่คนจริงชะงักหรือลังเล
-   - ตั้ง \`pauseMs\` ให้เหมือนคนคุยกันจริง (250–550 ระหว่างบทโต้ตอบเร็ว, 700–1100 เฉพาะหลังเสียงสะเทือนใจหรือจังหวะช็อก)
+   - ตั้ง \`pauseMs\` ให้เหมือนคนคุยกันจริง (250–550 ระหว่างบทโต้ตอบเร็ว, 700–1100 เฉพาะหลังเสียงสะเทือนใจหรือจังหวะช็อก) และใช้ \`prePauseMs\` (400–750) ก่อนประโยคหักมุมหรือเสียงกระซิบสำคัญเพื่อให้เกิดความเงียบชั่วอึดใจก่อนเฉลย
+   - **ปิดท้ายเทิร์นด้วย Hook ทันที (ห้ามจบจืด!):** ท่อนสุดท้ายของทุกเทิร์นที่ยังไม่จบเกมต้องจบด้วยคำถามจี้ตรงหน้า, เสียงแทรกฉับพลัน, หรือการขยับตัวของตัวละครที่บีบให้ผู้เล่นต้องตอบทันที
    - \`deliveryNote\`: ระบุคำกำกับการแสดงภาษาไทยสั้นกระชับ 3–10 คำ (เช่น "กระซิบเสียงสั่น", "พูดเรียบเย็นกดดัน")
    - \`text\`: ซับไตเติลสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS")
    - \`spokenText\`: ต้องคง**คำพูดทุกคำตรงกับ \`text\` เป๊ะ** โดยอนุญาตให้แทรกเฉพาะแท็กเสียง \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` เท่านั้น (ห้ามเปลี่ยนคำ ห้ามเติมประโยคใหม่ ห้ามใช้ SSML \`<break>\`)
-10. **ตัวเลือกถัดไป (\`choices\`):** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ และ **ห้ามใส่คำใบ้ที่สปอยล์จุดหักมุมตรงๆ ลงในตัวเลือก** (เช่น ห้ามเสนอให้ "เช็กเงาของมิ้นต์" หรือ "เช็กเบาะว่างข้างคนขับ" ก่อนที่ผู้เล่นจะพบพิรุธที่ชี้ไปทางนั้นจริง)
+10. **ตัวเลือกถัดไป (\`choices\`) — 3 อารมณ์ที่ต่างกันชัดเจน:** สร้าง 3 ตัวเลือกสั้นๆ ที่ต่อยอดจาก \`WorldState\` ใหม่จริงๆ โดยกระจายครบ 3 สไตล์: (1) **กล้าเสี่ยง/จี้ตรงหน้า** (เผชิญหน้าหรือฝ่ากฎที่ได้ผลตอบแทนสูง), (2) **สืบสวน/จับพิรุธ** (ตรวจหลักฐานหรือเช็กคำให้การ), (3) **คุมเกม/บลัฟ/ป้องกันตัว** (ถ่วงเวลา ซ่อนข้อมูล หรือหักเหลี่ยม) — และ **ห้ามใส่คำใบ้ที่สปอยล์จุดหักมุมตรงๆ ลงในตัวเลือก** (เช่น ห้ามเสนอให้ "เช็กเงาของมิ้นต์" หรือ "เช็กเบาะว่างข้างคนขับ" ก่อนที่ผู้เล่นจะพบพิรุธที่ชี้ไปทางนั้นจริง)
 11. ตอบเป็น JSON ที่ตรงตาม schema เท่านั้น${coopBlock}`;
 }
 
@@ -1013,12 +1059,15 @@ export async function generateNextTurn(
 
     const isFinalTurn =
       currentWorld.minutesLeft <= 3 || activeBeatNum >= blueprint.beats.length;
+    const pacingDirective = isFinalTurn
+      ? ''
+      : `\n- แนวทางจังหวะฉาก: ${buildPacingDirective(blueprint, state, activeBeatNum)}`;
     const finalTurnLine = isFinalTurn
       ? `\n\n⚠️ [FINAL TURN — บังคับปิดฉากในเทิร์นนี้]: เวลาจะหมดลงที่ ${endClockTime} น. ในเทิร์นนี้แล้ว ห้ามตัดจบค้างกลางคำถาม! จงปิดฉากอย่างสมบูรณ์ตามการกระทำและเบาะแสที่ผู้เล่นมี ตั้งค่า ended: true, เลือก endingId ที่ตรงที่สุด, และเขียน endingSummary 1–2 ประโยคสำหรับผู้เล่น (ใช้สรรพนาม "คุณ", ห้ามเขียนเป็นเงื่อนไขผู้แต่ง)`
       : '';
 
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
-- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -1182,6 +1231,28 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       (state.whisperCount ?? 0) < maxWhispers &&
       Boolean(validWhisperTarget);
 
+    const effectiveTensionDelta = computeEnforcedTensionDelta(
+      state.tension,
+      parsed.worldStateUpdate.tensionDelta ?? 8,
+      currentBeat,
+      shouldEnd
+    );
+
+    const shouldSynthesizeClimaxCrisis =
+      canTriggerCrisis &&
+      !parsed.crisis &&
+      currentBeat >= 4 &&
+      nextWorld.minutesLeft <= 5 &&
+      state.turnCount >= 3 &&
+      (state.crisisCount ?? 0) === 0;
+
+    const finalCrisis = canTriggerCrisis
+      ? (parsed.crisis ??
+        (shouldSynthesizeClimaxCrisis
+          ? buildFallbackClimaxCrisis(blueprint, nextWorld)
+          : undefined))
+      : undefined;
+
     logDirectorTelemetry({
       storyId: blueprint.id,
       model,
@@ -1193,12 +1264,12 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     return {
       clockTime,
       currentBeat,
-      tensionDelta: parsed.worldStateUpdate.tensionDelta ?? 8,
+      tensionDelta: effectiveTensionDelta,
       trustDelta: parsed.worldStateUpdate.trustDelta,
       newClues: parsed.worldStateUpdate.addClues ?? [],
       segments: sanitizedSegments,
       choices: safeChoices,
-      crisis: canTriggerCrisis ? parsed.crisis : undefined,
+      crisis: finalCrisis,
       secretWhisper: canTriggerWhisper ? parsed.secretWhisper : undefined,
       worldState: nextWorld,
       ended: shouldEnd,

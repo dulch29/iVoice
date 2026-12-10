@@ -2,12 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyWorldStateUpdate,
   buildDirectorSystemPrompt,
+  buildFallbackClimaxCrisis,
   buildForcedTimeoutSegment,
+  buildPacingDirective,
   buildSafeEndingSummary,
   computeBeatFromMinutesLeft,
+  computeEnforcedTensionDelta,
   generateNextTurn,
   sanitizeDirectorRawOutput,
 } from '@/lib/ai/director';
+import { resolveEndingSfx } from '@/components/stage/useVoicePlayback';
 import { APARTMENT_904_BLUEPRINT } from '@/stories/apartment-904';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { HIGHWAY_2AM_BLUEPRINT } from '@/stories/highway-2am';
@@ -315,5 +319,74 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(res.segments.length).toBeGreaterThanOrEqual(2);
     expect(res.segments[res.segments.length - 1].sfx).toBe('ending_sting_dark');
     expect(res.endingSummary).not.toMatch(/^ผู้เล่น/);
+  });
+
+  it('enforces Act pacing directives, Beat 3/4 tension floor, climax crisis safety net, and clean ending sting', async () => {
+    const base = createGameState(CLUBROOM_404_BLUEPRINT);
+    expect(buildPacingDirective(CLUBROOM_404_BLUEPRINT, base, 1)).toContain('ACT 1');
+    expect(buildPacingDirective(CLUBROOM_404_BLUEPRINT, base, 3)).toContain('MIDPOINT TWIST');
+    expect(buildPacingDirective(CLUBROOM_404_BLUEPRINT, base, 4)).toContain('CLIMAX SQUEEZE');
+
+    // Beat 3 floor = 55; Beat 4 floor = 72
+    expect(computeEnforcedTensionDelta(30, 5, 3, false)).toBe(25);
+    expect(computeEnforcedTensionDelta(45, 5, 4, false)).toBe(27);
+    expect(computeEnforcedTensionDelta(30, 5, 1, false)).toBe(5);
+    expect(computeEnforcedTensionDelta(30, 5, 4, true)).toBe(5);
+
+    const fallbackCrisis = buildFallbackClimaxCrisis(
+      CLUBROOM_404_BLUEPRINT,
+      base.worldState
+    );
+    expect(fallbackCrisis.seconds).toBe(12);
+    expect(fallbackCrisis.prompt).toContain(CLUBROOM_404_BLUEPRINT.cast.mint.name);
+
+    // Episode 4 clean_cut ending should play relief sting even at high tension
+    expect(resolveEndingSfx('ending_clean_cut', 85)).toBe('ending_sting_relief');
+
+    // End-to-end: Beat 4 turn where LLM omits crisis & returns low tensionDelta -> safety net kicks in
+    process.env.GEMINI_API_KEY = 'test-key-pacing';
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 2, tensionDelta: 4 },
+        segments: [
+          {
+            speaker: 'mint',
+            mood: 'revelation',
+            deliveryNote: 'กระซิบเสียงสั่น',
+            text: 'เดี๋ยวก่อน... เสียงในเทปเมื่อกี้มันเสียงของฉันเอง!',
+            spokenText: '[whispers] เดี๋ยวก่อน... เสียงในเทปเมื่อกี้มันเสียงของฉันเอง!',
+            prePauseMs: 500,
+            pauseMs: 600,
+            sfx: 'heartbeat_spike',
+          },
+        ],
+        choices: [
+          { id: 'c1', label: 'จี้ถามมิ้นต์ตรงๆ' },
+          { id: 'c2', label: 'ตรวจตลับเทปซ้ำ' },
+          { id: 'c3', label: 'ถอยไปคุมประตู' },
+        ],
+        ended: false,
+      }),
+    });
+
+    const climaxState = {
+      ...base,
+      turnCount: 4,
+      tension: 50,
+      crisisCount: 0,
+      worldState: { ...base.worldState, minutesLeft: 4 },
+    };
+
+    const res = await generateNextTurn(
+      CLUBROOM_404_BLUEPRINT,
+      climaxState,
+      'กดเล่นเทปต่อ'
+    );
+    expect(res.ended).toBe(false);
+    expect(res.currentBeat).toBe(4);
+    expect(res.tensionDelta).toBe(22); // lifted from 4 -> 22 so 50 + 22 = 72 floor
+    expect(res.crisis).toBeDefined();
+    expect(res.crisis?.seconds).toBe(12);
+    expect(res.segments[0].prePauseMs).toBe(500);
   });
 });

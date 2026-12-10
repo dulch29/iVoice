@@ -22,6 +22,8 @@ const IMPACT_SFX = new Set<SfxCue>([
   'brakes_screech',
   'whisper_sting',
   'door_lock',
+  'crisis_alarm',
+  'ending_sting_dark',
 ]);
 
 type PrefetchedAudio = {
@@ -55,7 +57,7 @@ export function resolveEndingSfx(
 ): 'ending_sting_relief' | 'ending_sting_dark' {
   if (
     endingId &&
-    /(release|truth|dawn|escape|survive|safe|saved|relief|free|good)/i.test(
+    /(release|truth|dawn|escape|survive|safe|saved|relief|free|good|clean)/i.test(
       endingId
     )
   ) {
@@ -333,6 +335,13 @@ export function useVoicePlayback({
 
         if (data.provider) {
           setVoiceProvider(data.provider);
+        }
+
+        // Dramatic silence-before-reveal when the Director sets prePauseMs
+        const prePause = Math.max(0, Math.min(1800, seg.prePauseMs ?? 0));
+        if (prePause > 0) {
+          await new Promise((r) => setTimeout(r, prePause));
+          if (isStale()) break;
         }
 
         // Play SFX cue only now that the voice is ready

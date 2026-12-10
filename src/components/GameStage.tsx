@@ -8,7 +8,10 @@ import {
   type CSSProperties,
 } from 'react';
 import { FastForward, RotateCcw } from 'lucide-react';
-import { CaseTapeSummary } from '@/components/CaseTapeSummary';
+import {
+  CaseTapeSummary,
+  countKeyCluesFound,
+} from '@/components/CaseTapeSummary';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
 import { MultiplayerStage } from '@/components/MultiplayerStage';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
@@ -1283,6 +1286,10 @@ export function GameStage() {
               endingSummary={gameState.endingSummary}
               cluesCount={gameState.cluesFound.length}
               totalKeyClues={blueprint.keyClues?.length}
+              keyCluesFound={countKeyCluesFound(
+                gameState.cluesFound,
+                blueprint.keyClues
+              )}
               peakTension={peakTension}
               castTrust={[
                 { name: blueprint.cast.mint.name, value: gameState.trust.mint },

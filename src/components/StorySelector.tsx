@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { Badge } from '@/components/ui/badge';
@@ -25,6 +26,15 @@ export function StorySelector({
   onHover,
   onDeleteCustomStory,
 }: StorySelectorProps) {
+  // First tap arms the delete button; a second tap within 4s actually deletes
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmingId) return;
+    const timer = setTimeout(() => setConfirmingId(null), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmingId]);
+
   return (
     <div
       role="radiogroup"
@@ -79,18 +89,35 @@ export function StorySelector({
                 {story.subtitle}
               </span>
             </button>
-            {isCustom && onDeleteCustomStory && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={() => onDeleteCustomStory(story.id)}
-                aria-label={`ลบตอน ${story.title}`}
-                className="min-h-[44px] min-w-[44px] shrink-0 self-center text-muted-foreground hover:text-red-400"
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            )}
+            {isCustom &&
+              onDeleteCustomStory &&
+              (confirmingId === story.id ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setConfirmingId(null);
+                    onDeleteCustomStory(story.id);
+                  }}
+                  aria-label={`ยืนยันลบตอน ${story.title}`}
+                  className="min-h-[44px] shrink-0 self-center border border-red-900/70 text-xs text-red-400 hover:text-red-300"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  ยืนยันลบ
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setConfirmingId(story.id)}
+                  aria-label={`ลบตอน ${story.title}`}
+                  className="min-h-[44px] min-w-[44px] shrink-0 self-center text-muted-foreground hover:text-red-400"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              ))}
           </div>
         );
       })}

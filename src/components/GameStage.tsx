@@ -13,7 +13,11 @@ import {
   countKeyCluesFound,
 } from '@/components/CaseTapeSummary';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
-import { MultiplayerStage } from '@/components/MultiplayerStage';
+import {
+  clearMultiplayerSession,
+  MultiplayerStage,
+  readMultiplayerSession,
+} from '@/components/MultiplayerStage';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
@@ -834,6 +838,35 @@ export function GameStage() {
     },
     []
   );
+
+  // After a reload, put a Co-op player back into the seat they had (same id, role and pending action)
+  useEffect(() => {
+    const saved = readMultiplayerSession();
+    if (!saved) return;
+    let cancelled = false;
+    fetch(`/api/rooms/${encodeURIComponent(saved.code)}`, {
+      headers: { ...getApiHeaders(), 'x-ivoice-player': saved.playerId },
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          if (res.status === 404) clearMultiplayerSession();
+          return;
+        }
+        const data = (await res.json()) as { room?: RoomPublicView };
+        if (cancelled) return;
+        if (data.room?.selfPublicId) {
+          handleEnterMultiplayerStage(data.room, saved.playerId);
+        } else {
+          clearMultiplayerSession();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [handleEnterMultiplayerStage]);
 
   const handleExitMultiplayer = useCallback(() => {
     setMpSession(null);

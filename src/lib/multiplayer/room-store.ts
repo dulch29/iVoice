@@ -500,8 +500,16 @@ export function normalizeRoomCode(raw: string): string {
   return cleaned;
 }
 
+// Zero-width / invisible / control characters would otherwise allow blank-looking names
+const INVISIBLE_NAME_CHARS =
+  /[\u0000-\u001F\u007F\u00AD\u034F\u115F\u1160\u180E\u200B-\u200F\u2028-\u202F\u2060-\u206F\u3164\uFEFF]/g;
+
 function sanitizePlayerName(raw: string): string {
-  const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 24);
+  const cleaned = raw
+    .replace(INVISIBLE_NAME_CHARS, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 24);
   if (cleaned.length < 1) {
     throw new RoomError(400, 'INVALID_NAME', 'กรุณาใส่ชื่อเล่นของคุณ');
   }
@@ -767,7 +775,12 @@ function toPublicView(
   const publicBlueprint: StoryBlueprint = {
     ...room.blueprint,
     truthSheet: '',
-    keyClues: room.blueprint.keyClues?.map(() => ''),
+    // Director-only instructions name the twists (e.g. who has no shadow)
+    specialRules: [],
+    // Key clues spoil the mystery mid-game; once ended they let the summary count them
+    keyClues: isEnded
+      ? room.blueprint.keyClues
+      : room.blueprint.keyClues?.map(() => ''),
     endings: room.blueprint.endings.map((e) => ({
       id: e.id,
       title: '',

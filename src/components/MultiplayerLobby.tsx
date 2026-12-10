@@ -36,6 +36,14 @@ const MP_NAME_STORAGE_KEY = 'ivoice:mp-name';
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
+// Same rule as the server: names made only of zero-width / control characters count as empty
+const INVISIBLE_NAME_CHARS =
+  /[\u0000-\u001F\u007F\u00AD\u034F\u115F\u1160\u180E\u200B-\u200F\u2028-\u202F\u2060-\u206F\u3164\uFEFF]/g;
+
+function cleanNickname(raw: string): string {
+  return raw.replace(INVISIBLE_NAME_CHARS, '').trim().replace(/\s+/g, ' ');
+}
+
 function getSavedNickname(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -199,7 +207,7 @@ export function MultiplayerLobby({
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = nickname.trim();
+    const trimmedName = cleanNickname(nickname);
     if (!trimmedName || isSubmitting) return;
 
     setError('');
@@ -251,7 +259,7 @@ export function MultiplayerLobby({
 
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = nickname.trim();
+    const trimmedName = cleanNickname(nickname);
     const cleanedCode = joinCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!trimmedName || cleanedCode.length !== 4 || isSubmitting) return;
 
@@ -690,7 +698,7 @@ export function MultiplayerLobby({
                   variant="default"
                   size="lg"
                   className="min-h-[44px]"
-                  disabled={isSubmitting || !nickname.trim()}
+                  disabled={isSubmitting || !cleanNickname(nickname)}
                 >
                   {isSubmitting ? 'กำลังสร้างห้อง...' : 'สร้างห้อง'}
                 </Button>
@@ -762,7 +770,7 @@ export function MultiplayerLobby({
                   className="min-h-[44px]"
                   disabled={
                     isSubmitting ||
-                    !nickname.trim() ||
+                    !cleanNickname(nickname) ||
                     joinCode.trim().length !== 4
                   }
                 >

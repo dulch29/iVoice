@@ -62,13 +62,28 @@ function saveMultiplayerSession(code: string, playerId: string): void {
   }
 }
 
-function clearMultiplayerSession(): void {
+export function clearMultiplayerSession(): void {
   if (typeof window === 'undefined') return;
   try {
     window.sessionStorage.removeItem(MP_SESSION_STORAGE_KEY);
   } catch {
     // ignore storage failures
   }
+}
+
+export function readMultiplayerSession(): { code: string; playerId: string } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const parsed = JSON.parse(
+      window.sessionStorage.getItem(MP_SESSION_STORAGE_KEY) ?? 'null'
+    ) as { code?: unknown; playerId?: unknown } | null;
+    if (typeof parsed?.code === 'string' && typeof parsed?.playerId === 'string') {
+      return { code: parsed.code, playerId: parsed.playerId };
+    }
+  } catch {
+    // ignore storage failures / malformed JSON
+  }
+  return null;
 }
 
 export function MultiplayerStage({
@@ -117,7 +132,6 @@ export function MultiplayerStage({
   const prevGameStateRef = useRef(initialRoom.gameState);
   const prevClueCountRef = useRef(initialRoom.gameState.cluesFound.length);
   const lastWhisperRef = useRef<string | null>(null);
-  const leftExplicitlyRef = useRef(false);
   const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clueToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -145,31 +159,9 @@ export function MultiplayerStage({
     saveMultiplayerSession(room.code, playerId);
   }, [room.code, playerId]);
 
-  // Send leave beacon on intentional pagehide unload
-  useEffect(() => {
-    const onPageHide = (e: PageTransitionEvent) => {
-      if (
-        e.persisted ||
-        leftExplicitlyRef.current ||
-        roomRef.current.status === 'ended'
-      ) {
-        return;
-      }
-      if (typeof navigator !== 'undefined' && 'sendBeacon' in navigator) {
-        try {
-          const payload = JSON.stringify({ action: 'leave', playerId });
-          navigator.sendBeacon(
-            `/api/rooms/${encodeURIComponent(roomRef.current.code)}`,
-            new Blob([payload], { type: 'application/json' })
-          );
-        } catch {
-          // ignore beacon failure
-        }
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    return () => window.removeEventListener('pagehide', onPageHide);
-  }, [playerId]);
+  // No leave beacon on pagehide: a reload looks the same as closing the tab, and leaving
+  // would drop the seat (and secret role) before GameStage can restore it. The host can
+  // force-resolve if someone really closed the tab.
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -716,7 +708,6 @@ export function MultiplayerStage({
   } = voiceInput;
 
   const handleLeaveRoom = async () => {
-    leftExplicitlyRef.current = true;
     clearMultiplayerSession();
     interruptQueue();
     stopListening();

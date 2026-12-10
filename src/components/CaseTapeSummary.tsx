@@ -3,7 +3,11 @@
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import type { RevealedPlayerRole } from '@/lib/multiplayer/types';
+import type {
+  ActionTimelineEntry,
+  RevealedPlayerRole,
+  VoteVerdict,
+} from '@/lib/multiplayer/types';
 
 export interface CaseTapePlayer {
   name: string;
@@ -59,6 +63,8 @@ export interface CaseTapeSummaryProps {
   castTrust?: CaseTapeTrustItem[];
   players?: CaseTapePlayer[];
   revealedRoles?: RevealedPlayerRole[] | null;
+  voteVerdict?: VoteVerdict | null;
+  actionTimeline?: ActionTimelineEntry[] | null;
   shareCopied: boolean;
   onCopyShare: () => void;
   onOpenNotes?: () => void;
@@ -83,6 +89,8 @@ export function CaseTapeSummary({
   castTrust,
   players,
   revealedRoles,
+  voteVerdict,
+  actionTimeline,
   shareCopied,
   onCopyShare,
   onOpenNotes,
@@ -93,6 +101,11 @@ export function CaseTapeSummary({
   onSecondaryAction,
 }: CaseTapeSummaryProps) {
   const tier = resolveEndingTier(endingId, endingTitle);
+  const saboteurNames = new Set(
+    (revealedRoles ?? [])
+      .filter((r) => r.roleId === 'saboteur')
+      .map((r) => r.name)
+  );
 
   return (
     <section
@@ -170,6 +183,26 @@ export function CaseTapeSummary({
         </p>
       )}
 
+      {voteVerdict && (
+        <div
+          className={`space-y-1.5 rounded-md border p-3 text-xs ${
+            voteVerdict.caughtSaboteur
+              ? 'border-emerald-700/60 bg-emerald-950/20'
+              : 'border-red-900/70 bg-red-950/20'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-zinc-200">
+              ผลโหวตจับหนอน (Group Verdict)
+            </span>
+            <Badge variant={voteVerdict.caughtSaboteur ? 'default' : 'crimson'}>
+              {voteVerdict.caughtSaboteur ? 'จับหนอนสำเร็จ' : 'หนอนลอยนวล'}
+            </Badge>
+          </div>
+          <p className="leading-relaxed text-zinc-300">{voteVerdict.summary}</p>
+        </div>
+      )}
+
       {revealedRoles && revealedRoles.length > 0 && (
         <div className="space-y-2 rounded-md border border-border bg-zinc-950/80 p-3">
           <p className="text-xs font-medium text-zinc-200">
@@ -189,6 +222,48 @@ export function CaseTapeSummary({
             ))}
           </ul>
         </div>
+      )}
+
+      {actionTimeline && actionTimeline.length > 0 && (
+        <details className="rounded-md border border-border bg-zinc-950/80 p-3 text-xs">
+          <summary className="cursor-pointer select-none font-medium text-zinc-200 hover:text-foreground">
+            ไทม์ไลน์การกระทำลับหลังเพื่อน ({actionTimeline.length} เทิร์น)
+          </summary>
+          <ol className="mt-2.5 max-h-56 space-y-2.5 overflow-y-auto pr-1">
+            {actionTimeline.map((entry) => (
+              <li
+                key={entry.turnVersion}
+                className="space-y-1 border-l border-zinc-800 pl-2.5"
+              >
+                <p className="font-mono text-muted-foreground tabular-nums">
+                  {entry.clockTime} น.
+                </p>
+                <ul className="space-y-1">
+                  {entry.actions.map((item, idx) => {
+                    const isSaboteur = saboteurNames.has(item.playerName);
+                    return (
+                      <li
+                        key={`${entry.turnVersion}-${item.playerName}-${idx}`}
+                        className="leading-relaxed text-zinc-300"
+                      >
+                        <span
+                          className={
+                            isSaboteur
+                              ? 'font-medium text-red-300'
+                              : 'font-medium text-zinc-100'
+                          }
+                        >
+                          {item.playerName}:
+                        </span>{' '}
+                        {item.text}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
 
       {players && players.length > 0 && (

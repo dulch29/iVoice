@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
+  castSuspectVote,
   getRoom,
   leaveRoom,
   rematchRoom,
@@ -22,9 +23,10 @@ const ROOM_POLL_HEADERS = {
 };
 
 const RoomControlSchema = z.object({
-  action: z.enum(['start', 'resolve', 'rematch', 'leave']),
+  action: z.enum(['start', 'resolve', 'rematch', 'leave', 'vote']),
   playerId: z.string().trim().min(8).max(64).optional(),
   timeoutAction: z.string().trim().max(300).optional(),
+  targetPublicId: z.string().trim().max(32).nullable().optional(),
 });
 
 function extractPlayerId(request: Request, bodyPlayerId?: string): string {
@@ -120,6 +122,14 @@ export async function POST(
       case 'leave': {
         const result = await leaveRoom(code, playerId);
         return NextResponse.json(result);
+      }
+      case 'vote': {
+        const room = await castSuspectVote(
+          code,
+          playerId,
+          parsed.data.targetPublicId ?? null
+        );
+        return NextResponse.json({ room });
       }
     }
   } catch (error) {

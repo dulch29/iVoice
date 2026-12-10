@@ -361,6 +361,23 @@ describe('Option 3 Stage UI Polish', () => {
             roleTitle: 'สมาชิกทีม (ผู้เอาตัวรอด)',
           },
         ]}
+        voteVerdict={{
+          caughtSaboteur: true,
+          topAccusedName: 'ปอนด์',
+          topVoteCount: 2,
+          saboteurName: 'ปอนด์',
+          summary: 'ทีมโหวตจับ ปอนด์ ได้สำเร็จ (2 โหวต) — เปิดโปงหนอนบ่อนไส้ทันเวลา!',
+        }}
+        actionTimeline={[
+          {
+            turnVersion: 2,
+            clockTime: '23:55',
+            actions: [
+              { playerName: 'ปอนด์', text: 'แอบปิดไฟฉุกเฉิน' },
+              { playerName: 'บีม', text: 'เช็คบันทึกเสียงจากเครื่องอัด' },
+            ],
+          },
+        ]}
         shareCopied={false}
         onCopyShare={vi.fn()}
         secondaryActionLabel="เลือกตลับเทปอื่น"
@@ -373,6 +390,11 @@ describe('Option 3 Stage UI Polish', () => {
     expect(screen.getByText('ความไว้ใจท้ายเรื่อง')).toBeInTheDocument();
     expect(screen.getByText('เฉลยบทบาทลับ (Role Reveal)')).toBeInTheDocument();
     expect(screen.getByText('หนอนบ่อนไส้ (ผู้ทรยศ)')).toBeInTheDocument();
+    expect(screen.getByText('จับหนอนสำเร็จ')).toBeInTheDocument();
+    expect(
+      screen.getByText(/ไทม์ไลน์การกระทำลับหลังเพื่อน \(1 เทิร์น\)/)
+    ).toBeInTheDocument();
+    expect(screen.getByText('แอบปิดไฟฉุกเฉิน')).toBeInTheDocument();
     expect(screen.getByText(/ยังมีฉากจบอื่นซ่อนอยู่/)).toBeInTheDocument();
 
     cleanup();

@@ -104,6 +104,7 @@ export function MultiplayerStage({
   const [endingRevealed, setEndingRevealed] = useState(false);
   const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
   const [showSecretRole, setShowSecretRole] = useState(false);
+  const [isVoting, setIsVoting] = useState(false);
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
@@ -642,6 +643,48 @@ export function MultiplayerStage({
     }
   };
 
+  const handleVoteSuspect = async (targetPublicId: string) => {
+    if (isVoting || gameState.ended) return;
+    const nextTarget =
+      room.selfSuspectTargetId === targetPublicId ? null : targetPublicId;
+    setIsVoting(true);
+    setActionError('');
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, {
+        method: 'POST',
+        headers: {
+          ...getApiHeaders(),
+          'x-ivoice-player': playerId,
+        },
+        body: JSON.stringify({
+          action: 'vote',
+          targetPublicId: nextTarget,
+        }),
+      });
+
+      if (res.status === 401) {
+        setNeedsPasscode(true);
+        setIsVoting(false);
+        return;
+      }
+
+      const data = (await res.json()) as {
+        room?: RoomPublicView;
+        error?: string;
+      };
+      if (!res.ok || !data.room) {
+        setActionError(data.error || 'ไม่สามารถส่งผลโหวตได้');
+        setIsVoting(false);
+        return;
+      }
+      setRoom(data.room);
+      setIsVoting(false);
+    } catch {
+      setActionError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
+      setIsVoting(false);
+    }
+  };
+
   // Shared voice input hook (Spacebar PTT ignores interactive controls)
   const voiceInput = useVoiceInput({
     engineRef,
@@ -1007,11 +1050,63 @@ export function MultiplayerStage({
             )}
           </div>
           {showSecretRole && (
-            <p className="leading-relaxed text-muted-foreground">
-              {room.selfSecretRole.objective}
-            </p>
+            <div className="space-y-1.5">
+              <p className="leading-relaxed text-muted-foreground">
+                {room.selfSecretRole.objective}
+              </p>
+              {room.selfSecretRole.intel && (
+                <p className="border-l-2 border-red-800/80 pl-2.5 leading-relaxed text-zinc-200">
+                  <span className="font-medium text-red-300">ข้อมูลลับ: </span>
+                  {room.selfSecretRole.intel}
+                </p>
+              )}
+            </div>
           )}
         </button>
+      )}
+
+      {room.players.length >= 2 && !gameState.ended && (
+        <div
+          role="group"
+          aria-label="โหวตชี้ตัวผู้ต้องสงสัย"
+          className="relative z-20 mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-border/80 bg-card/85 px-3 py-2 text-xs"
+        >
+          <span className="text-muted-foreground">โหวตผู้ต้องสงสัย:</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {room.players
+              .filter((p) => !p.isSelf)
+              .map((p) => {
+                const isSelected = room.selfSuspectTargetId === p.publicId;
+                const votes = p.suspectVotes ?? 0;
+                return (
+                  <button
+                    key={p.publicId}
+                    type="button"
+                    disabled={isVoting}
+                    onClick={() => void handleVoteSuspect(p.publicId)}
+                    aria-pressed={isSelected}
+                    aria-label={
+                      isSelected
+                        ? `ยกเลิกโหวตสงสัย ${p.name}`
+                        : `โหวตสงสัย ${p.name}`
+                    }
+                    className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${
+                      isSelected
+                        ? 'border-red-700 bg-red-950/40 font-medium text-zinc-100'
+                        : 'border-border bg-zinc-950/60 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                    }`}
+                  >
+                    {p.name}
+                    {votes > 0 && (
+                      <span className="ml-1.5 font-mono text-red-300 tabular-nums">
+                        ({votes})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
       )}
 
       <StageNotesDrawer
@@ -1260,6 +1355,8 @@ export function MultiplayerStage({
                 isHost: p.isHost,
               }))}
               revealedRoles={room.revealedRoles}
+              voteVerdict={room.voteVerdict}
+              actionTimeline={room.actionTimeline}
               shareCopied={shareCopied}
               onCopyShare={() => void handleCopyShare()}
               onOpenNotes={() => setShowNotes(true)}

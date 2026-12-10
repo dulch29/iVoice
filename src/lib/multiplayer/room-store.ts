@@ -17,6 +17,7 @@ import type {
   StoryBlueprint,
 } from '@/stories/types';
 import type {
+  ActionTimelineEntry,
   MultiplayerRoom,
   PendingAction,
   PlayerSecretRole,
@@ -25,6 +26,7 @@ import type {
   RoomPlayer,
   RoomPublicView,
   RoomTranscriptEntry,
+  VoteVerdict,
 } from './types';
 
 // Excludes ambiguous characters 0/O and 1/I
@@ -566,40 +568,126 @@ export function assignSecretRoles(
   }
 
   const isSocialThriller = blueprint.theme === 'social-thriller';
+  const firstClueHint = blueprint.keyClues?.[0]?.trim();
+
   const saboteurRole: PlayerSecretRole = isSocialThriller
     ? {
         id: 'saboteur',
         title: 'หนอนบ่อนไส้ (ผู้ทรยศ)',
         objective:
           'แอบปั่นความระแวง กีดกันเบาะแส หรือชิงของสำคัญหนีคนเดียวโดยอย่าให้เพื่อนจับได้',
+        intel:
+          'แผนลับ: เบี่ยงประเด็นจากเบาะแสหลักและป้ายสีเพื่อน — ถ้าจบเกมโดยทีมโหวตผิดคน คุณชนะฝั่งหนอน!',
       }
     : {
         id: 'saboteur',
         title: 'ผู้ถูกครอบงำ (คนทรยศลับ)',
         objective:
           'แอบชักนำเพื่อนเข้าสู่ความเสี่ยง ซ่อนความจริง หรือเอาตัวรอดคนเดียวโดยไม่ให้เพื่อนรู้ตัว',
-      };
-
-  const survivorRole: PlayerSecretRole = isSocialThriller
-    ? {
-        id: 'survivor',
-        title: 'สมาชิกทีม (ผู้เอาตัวรอด)',
-        objective:
-          'ช่วยกันเก็บเบาะแส จับพิรุธหนอนบ่อนไส้ในกลุ่ม และหาทางรอดไปด้วยกันก่อนหมดเวลา',
-      }
-    : {
-        id: 'survivor',
-        title: 'ผู้รอดชีวิต (ทีมหลัก)',
-        objective:
-          'ช่วยกันสืบหาเบาะแส ระวังคนในกลุ่มที่ทำตัวมีพิรุธ และเอาชีวิตรอดก่อนหมดเวลา',
+        intel:
+          'แผนลับ: ทำตัวเนียนเหมือนเพื่อนปกติ แต่แอบพาทีมออกนอกเส้นทาง — ถ้าจบเกมโดยเพื่อนจับไม่ได้ คุณชนะ!',
       };
 
   const saboteurIdx = randomInt(players.length);
+  const survivorIndices = players
+    .map((_, idx) => idx)
+    .filter((idx) => idx !== saboteurIdx);
+  const seerIdx =
+    survivorIndices.length > 0
+      ? survivorIndices[randomInt(survivorIndices.length)]
+      : -1;
+
   const assigned: Record<string, PlayerSecretRole> = {};
   players.forEach((p, idx) => {
-    assigned[p.id] = idx === saboteurIdx ? saboteurRole : survivorRole;
+    if (idx === saboteurIdx) {
+      assigned[p.id] = saboteurRole;
+      return;
+    }
+
+    const intel =
+      idx === seerIdx && firstClueHint
+        ? `เบาะแสวงใน (เห็นคนเดียว): จับตาดูเรื่องนี้ไว้ — ${firstClueHint}`
+        : 'ข้อมูลลับ: มีหนอนบ่อนไส้ 1 คนแฝงตัวในห้องนี้ คอยจับผิดคนที่ชวนเลือกทางเสี่ยงหรือเบี่ยงประเด็น';
+
+    assigned[p.id] = isSocialThriller
+      ? {
+          id: 'survivor',
+          title: 'สมาชิกทีม (ผู้เอาตัวรอด)',
+          objective:
+            'ช่วยกันเก็บเบาะแส จับพิรุธหนอนบ่อนไส้ในกลุ่ม และหาทางรอดไปด้วยกันก่อนหมดเวลา',
+          intel,
+        }
+      : {
+          id: 'survivor',
+          title: 'ผู้รอดชีวิต (ทีมหลัก)',
+          objective:
+            'ช่วยกันสืบหาเบาะแส ระวังคนในกลุ่มที่ทำตัวมีพิรุธ และเอาชีวิตรอดก่อนหมดเวลา',
+          intel,
+        };
   });
   return assigned;
+}
+
+function computeSuspectTally(room: MultiplayerRoom): {
+  countsByPublicId: Record<string, number>;
+  topAccused: { publicId: string; name: string; count: number } | null;
+} {
+  const counts: Record<string, number> = {};
+  const validPublicIds = new Set(room.players.map((p) => p.publicId));
+  for (const targetPublicId of Object.values(room.suspectVotes ?? {})) {
+    if (!validPublicIds.has(targetPublicId)) continue;
+    counts[targetPublicId] = (counts[targetPublicId] ?? 0) + 1;
+  }
+
+  let topAccused: { publicId: string; name: string; count: number } | null = null;
+  let tied = false;
+  for (const player of room.players) {
+    const count = counts[player.publicId] ?? 0;
+    if (count <= 0) continue;
+    if (!topAccused || count > topAccused.count) {
+      topAccused = { publicId: player.publicId, name: player.name, count };
+      tied = false;
+    } else if (count === topAccused.count) {
+      tied = true;
+    }
+  }
+
+  return {
+    countsByPublicId: counts,
+    topAccused: tied ? null : topAccused,
+  };
+}
+
+function buildVoteVerdict(room: MultiplayerRoom): VoteVerdict | null {
+  if (!room.secretRoles || Object.keys(room.secretRoles).length === 0) {
+    return null;
+  }
+  const saboteurPlayer = room.players.find(
+    (p) => room.secretRoles?.[p.id]?.id === 'saboteur'
+  );
+  if (!saboteurPlayer) return null;
+
+  const { topAccused } = computeSuspectTally(room);
+  const caughtSaboteur = Boolean(
+    topAccused && topAccused.publicId === saboteurPlayer.publicId
+  );
+
+  let summary: string;
+  if (caughtSaboteur && topAccused) {
+    summary = `จับหนอนสำเร็จ! ทีมโหวตสงสัย “${topAccused.name}” (${topAccused.count} เสียง) ตรงตัวพอดี`;
+  } else if (topAccused) {
+    summary = `หนอนลอยนวล! ทีมโหวตพลาดไปที่ “${topAccused.name}” — หนอนตัวจริงคือ “${saboteurPlayer.name}”`;
+  } else {
+    summary = `ไม่มีใครโหวตชี้ตัวได้ชัดเจน — หนอนตัวจริงคือ “${saboteurPlayer.name}” รอดตัวไปได้!`;
+  }
+
+  return {
+    caughtSaboteur,
+    topAccusedName: topAccused?.name ?? null,
+    topVoteCount: topAccused?.count ?? 0,
+    saboteurName: saboteurPlayer.name,
+    summary,
+  };
 }
 
 function toPublicView(
@@ -627,7 +715,10 @@ function toPublicView(
 
   const selfSecretRole: PlayerSecretRole | null =
     self && room.secretRoles?.[self.id] ? room.secretRoles[self.id] : null;
+  const selfSuspectTargetId: string | null =
+    self && room.suspectVotes?.[self.id] ? room.suspectVotes[self.id] : null;
 
+  const { countsByPublicId } = computeSuspectTally(room);
   const isEnded = room.status === 'ended' || room.gameState.ended;
   const revealedRoles: RevealedPlayerRole[] | null =
     isEnded && room.secretRoles && Object.keys(room.secretRoles).length > 0
@@ -643,6 +734,12 @@ function toPublicView(
             };
           })
           .filter((r): r is RevealedPlayerRole => r !== null)
+      : null;
+
+  const voteVerdict: VoteVerdict | null = isEnded ? buildVoteVerdict(room) : null;
+  const actionTimeline: ActionTimelineEntry[] | null =
+    isEnded && room.actionTimeline && room.actionTimeline.length > 0
+      ? room.actionTimeline
       : null;
 
   const publicCurrentTurn: DirectorTurnResponse = { ...room.currentTurn };
@@ -666,6 +763,7 @@ function toPublicView(
       isHost: p.isHost,
       hasSubmitted: Boolean(room.pendingActions[p.id]),
       isSelf: Boolean(self && p.id === self.id),
+      suspectVotes: countsByPublicId[p.publicId] ?? 0,
     })),
     maxPlayers: MAX_PLAYERS_PER_ROOM,
     isHost: Boolean(self && self.id === room.hostId),
@@ -679,7 +777,10 @@ function toPublicView(
     peakTension: room.peakTension ?? room.gameState.tension,
     selfSecretWhisper,
     selfSecretRole,
+    selfSuspectTargetId,
     revealedRoles,
+    voteVerdict,
+    actionTimeline,
     currentTurn: publicCurrentTurn,
     pendingActionSummaries: getPendingActionSummaries(room),
     lastTurnActions: room.lastTurnActions,
@@ -730,6 +831,8 @@ export async function createRoom(params: {
       currentTurn: blueprint.openingTurn,
       secretWhisper: null,
       secretRoles: {},
+      suspectVotes: {},
+      actionTimeline: [],
       turnVersion: 0,
       pendingActions: {},
       lastTurnActions: [],
@@ -874,6 +977,8 @@ export async function startRoom(
     room.peakTension = room.gameState.tension;
     room.secretWhisper = null;
     room.secretRoles = assignSecretRoles(room.players, room.blueprint);
+    room.suspectVotes = {};
+    room.actionTimeline = [];
     room.turnVersion = 1;
     room.pendingActions = {};
     room.lastTurnActions = [];
@@ -919,6 +1024,8 @@ export async function rematchRoom(
     room.currentTurn = room.blueprint.openingTurn;
     room.secretWhisper = null;
     room.secretRoles = assignSecretRoles(room.players, room.blueprint);
+    room.suspectVotes = {};
+    room.actionTimeline = [];
     room.status = 'playing';
     room.turnVersion += 1;
     room.pendingActions = {};
@@ -930,6 +1037,41 @@ export async function rematchRoom(
     ).slice(-MAX_TRANSCRIPT_ENTRIES);
     room.updatedAt = now;
 
+    return { save: true, result: toPublicView(room, playerId) };
+  });
+}
+
+export async function castSuspectVote(
+  rawCode: string,
+  playerId: string,
+  targetPublicId: string | null
+): Promise<RoomPublicView> {
+  return mutateRoom(rawCode, (room) => {
+    const voter = room.players.find((p) => p.id === playerId);
+    if (!voter) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
+    }
+    if (room.status === 'ended' || room.gameState.ended || room.status === 'lobby') {
+      throw new RoomError(409, 'ROOM_NOT_PLAYING', 'ยังไม่สามารถโหวตในสถานะนี้ได้');
+    }
+
+    const nextVotes: Record<string, string> = { ...(room.suspectVotes ?? {}) };
+    if (!targetPublicId || nextVotes[voter.id] === targetPublicId) {
+      delete nextVotes[voter.id];
+    } else {
+      const target = room.players.find((p) => p.publicId === targetPublicId);
+      if (!target) {
+        throw new RoomError(404, 'TARGET_NOT_FOUND', 'ไม่พบผู้เล่นที่ต้องการโหวต');
+      }
+      if (target.id === voter.id) {
+        throw new RoomError(400, 'CANNOT_VOTE_SELF', 'ไม่สามารถโหวตสงสัยตัวเองได้');
+      }
+      nextVotes[voter.id] = target.publicId;
+    }
+
+    voter.lastSeenAt = Date.now();
+    room.suspectVotes = nextVotes;
+    room.updatedAt = Date.now();
     return { save: true, result: toPublicView(room, playerId) };
   });
 }
@@ -952,6 +1094,7 @@ export async function resolveRoomTurn(
           roleId: 'survivor' | 'saboteur';
           roleTitle: string;
         }>;
+        accusedPlayer?: { playerName: string; voteCount: number } | null;
         submittedActions: PendingAction[];
         timeoutText?: string;
       };
@@ -1037,6 +1180,12 @@ export async function resolveRoomTurn(
                   } => r !== null
                 )
             : undefined,
+        accusedPlayer: (() => {
+          const { topAccused } = computeSuspectTally(room);
+          return topAccused
+            ? { playerName: topAccused.name, voteCount: topAccused.count }
+            : null;
+        })(),
         submittedActions,
         timeoutText,
       },
@@ -1067,7 +1216,8 @@ export async function resolveRoomTurn(
       combinedInput,
       undefined,
       claimed.playerNames,
-      claimed.secretRoleRoster
+      claimed.secretRoleRoster,
+      claimed.accusedPlayer
     );
 
     // Phase 2: Persist resolved turn via CAS (preserves any player who late-joined during LLM generation)
@@ -1135,6 +1285,14 @@ export async function resolveRoomTurn(
       room.turnVersion = nextVersion;
       room.pendingActions = {};
       room.lastTurnActions = actionSummaries;
+      room.actionTimeline = [
+        ...(room.actionTimeline ?? []),
+        {
+          turnVersion: nextVersion,
+          clockTime: updatedState.clockTime,
+          actions: actionSummaries,
+        },
+      ].slice(-12);
       room.transcript = [
         ...room.transcript,
         ...playerEntries,
@@ -1261,8 +1419,17 @@ export async function leaveRoom(
         };
       }
 
+      const removedPlayer = room.players[idx];
       room.players.splice(idx, 1);
       delete room.pendingActions[playerId];
+      if (room.suspectVotes) {
+        delete room.suspectVotes[playerId];
+        for (const [voterId, targetPub] of Object.entries(room.suspectVotes)) {
+          if (targetPub === removedPlayer?.publicId) {
+            delete room.suspectVotes[voterId];
+          }
+        }
+      }
 
       if (room.players.length === 0) {
         return {

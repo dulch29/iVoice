@@ -13,6 +13,22 @@ export interface PlayerSecretRole {
   id: SecretRoleId;
   title: string;
   objective: string;
+  /** Asymmetric private intel shown only to this player. */
+  intel?: string;
+}
+
+export interface ActionTimelineEntry {
+  turnVersion: number;
+  clockTime: string;
+  actions: RoomActionSummary[];
+}
+
+export interface VoteVerdict {
+  caughtSaboteur: boolean;
+  topAccusedName: string | null;
+  topVoteCount: number;
+  saboteurName: string | null;
+  summary: string;
 }
 
 export interface RevealedPlayerRole {
@@ -72,6 +88,10 @@ export interface MultiplayerRoom {
   secretWhisper: RoomSecretWhisper | null;
   /** Secret role per player.id (server-side only; never leaked to other players while playing). */
   secretRoles?: Record<string, PlayerSecretRole>;
+  /** Suspect votes keyed by voter player.id -> accused player.publicId. */
+  suspectVotes?: Record<string, string>;
+  /** History of what each player secretly submitted per turn (revealed only when ended). */
+  actionTimeline?: ActionTimelineEntry[];
   turnVersion: number;
   pendingActions: Record<string, PendingAction>;
   lastTurnActions: RoomActionSummary[];
@@ -86,6 +106,7 @@ export interface RoomPublicPlayer {
   isHost: boolean;
   hasSubmitted: boolean;
   isSelf: boolean;
+  suspectVotes?: number;
 }
 
 export interface RoomPublicView {
@@ -108,7 +129,10 @@ export interface RoomPublicView {
   peakTension: number;
   selfSecretWhisper: string | null;
   selfSecretRole?: PlayerSecretRole | null;
+  selfSuspectTargetId?: string | null;
   revealedRoles?: RevealedPlayerRole[] | null;
+  voteVerdict?: VoteVerdict | null;
+  actionTimeline?: ActionTimelineEntry[] | null;
   currentTurn: DirectorTurnResponse;
   pendingActionSummaries: RoomActionSummary[];
   lastTurnActions: RoomActionSummary[];

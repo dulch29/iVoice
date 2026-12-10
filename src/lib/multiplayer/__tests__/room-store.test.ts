@@ -7,6 +7,7 @@ vi.mock('@/lib/ai/director', () => ({
 
 import { generateNextTurn } from '@/lib/ai/director';
 import {
+  castSuspectVote,
   createRoom,
   getRoom,
   joinRoom,
@@ -323,19 +324,59 @@ describe('multiplayer/room-store', () => {
       const p2Playing = await getRoom(created.code, p2.playerId);
       const p3Playing = await getRoom(created.code, p3.playerId);
 
-      // Every player sees their own role, and nobody sees revealedRoles while playing
+      // Every player sees their own role + private asymmetric intel, and nobody sees revealedRoles/verdict/timeline while playing
       const roles = [
         hostPlaying.selfSecretRole,
         p2Playing!.selfSecretRole,
         p3Playing!.selfSecretRole,
       ];
-      expect(roles.every((r) => Boolean(r))).toBe(true);
+      expect(roles.every((r) => Boolean(r?.intel))).toBe(true);
       expect(roles.filter((r) => r?.id === 'saboteur')).toHaveLength(1);
       expect(roles.filter((r) => r?.id === 'survivor')).toHaveLength(2);
       expect(hostPlaying.revealedRoles).toBeNull();
       expect(p2Playing!.revealedRoles).toBeNull();
+      expect(hostPlaying.voteVerdict).toBeNull();
+      expect(hostPlaying.actionTimeline).toBeNull();
 
-      // Resolve an ending turn -> revealedRoles must expose all 3 roles
+      // Identify the saboteur's publicId from the test views so both survivors can vote for them
+      const seats = [
+        { playerId: created.playerId, view: hostPlaying },
+        { playerId: p2.playerId, view: p2Playing! },
+        { playerId: p3.playerId, view: p3Playing! },
+      ];
+      const saboteurSeat = seats.find(
+        (s) => s.view.selfSecretRole?.id === 'saboteur'
+      )!;
+      const saboteurPublicId = saboteurSeat.view.players.find(
+        (p) => p.isSelf
+      )!.publicId;
+      const survivorSeats = seats.filter(
+        (s) => s.view.selfSecretRole?.id === 'survivor'
+      );
+
+      // Self-voting must be rejected with 400
+      await expect(
+        castSuspectVote(created.code, saboteurSeat.playerId, saboteurPublicId)
+      ).rejects.toMatchObject({ status: 400, code: 'CANNOT_VOTE_SELF' });
+
+      // Both survivors vote for the saboteur -> live suspectVotes becomes 2
+      await castSuspectVote(
+        created.code,
+        survivorSeats[0].playerId,
+        saboteurPublicId
+      );
+      const afterVotes = await castSuspectVote(
+        created.code,
+        survivorSeats[1].playerId,
+        saboteurPublicId
+      );
+      const votedSaboteur = afterVotes.players.find(
+        (p) => p.publicId === saboteurPublicId
+      );
+      expect(votedSaboteur?.suspectVotes).toBe(2);
+      expect(afterVotes.selfSuspectTargetId).toBe(saboteurPublicId);
+
+      // Resolve an ending turn -> revealedRoles, voteVerdict, and actionTimeline must all populate
       mockedGenerateNextTurn.mockResolvedValueOnce(
         makeTurn({
           ended: true,
@@ -356,6 +397,10 @@ describe('multiplayer/room-store', () => {
       expect(
         endedRes.room.revealedRoles!.filter((r) => r.roleId === 'saboteur')
       ).toHaveLength(1);
+      expect(endedRes.room.voteVerdict?.caughtSaboteur).toBe(true);
+      expect(endedRes.room.voteVerdict?.topVoteCount).toBe(2);
+      expect(endedRes.room.actionTimeline).toHaveLength(1);
+      expect(endedRes.room.actionTimeline![0].actions).toHaveLength(3);
     });
   });
 });

@@ -180,7 +180,9 @@ export function applyMapDelta(
 
   // 3. Block / unblock edge
   if (delta?.blockEdge) {
-    const { from, to, blocked } = delta.blockEdge;
+    const from = delta.blockEdge.from.trim();
+    const to = delta.blockEdge.to.trim();
+    const { blocked } = delta.blockEdge;
     if (nodeIds.has(from) && nodeIds.has(to)) {
       const edge = next.edges.find(
         (e) =>
@@ -205,11 +207,16 @@ export function applyMapDelta(
       );
 
       let effectiveName = name;
+      const trimmedNodeId = entry.nodeId?.trim();
       if (existing) {
         existing.name = name;
         existing.status = entry.status;
-        if (entry.nodeId?.trim()) {
-          existing.nodeId = entry.nodeId.trim();
+        if (trimmedNodeId) {
+          existing.nodeId = nodeIds.has(trimmedNodeId)
+            ? trimmedNodeId
+            : next.currentNodeId;
+        } else if (!nodeIds.has(existing.nodeId)) {
+          existing.nodeId = next.currentNodeId;
         }
         if (entry.hint !== undefined) {
           existing.hint = entry.hint;
@@ -218,7 +225,10 @@ export function applyMapDelta(
         upsertedItemKeys.add(existing.id);
         upsertedItemKeys.add(normalizeName(existing.name));
       } else {
-        const nodeId = entry.nodeId?.trim() || next.currentNodeId;
+        const nodeId =
+          trimmedNodeId && nodeIds.has(trimmedNodeId)
+            ? trimmedNodeId
+            : next.currentNodeId;
         next.items.push({
           id,
           name,
@@ -279,20 +289,20 @@ export function applyMapDelta(
   // 6. Threat / scout markers
   if (delta?.threatNodeId === null) {
     delete next.threatNodeId;
-  } else if (
-    typeof delta?.threatNodeId === 'string' &&
-    nodeIds.has(delta.threatNodeId)
-  ) {
-    next.threatNodeId = delta.threatNodeId;
+  } else if (typeof delta?.threatNodeId === 'string') {
+    const trimmedThreat = delta.threatNodeId.trim();
+    if (nodeIds.has(trimmedThreat)) {
+      next.threatNodeId = trimmedThreat;
+    }
   }
 
   if (delta?.scoutNodeId === null) {
     delete next.scoutNodeId;
-  } else if (
-    typeof delta?.scoutNodeId === 'string' &&
-    nodeIds.has(delta.scoutNodeId)
-  ) {
-    next.scoutNodeId = delta.scoutNodeId;
+  } else if (typeof delta?.scoutNodeId === 'string') {
+    const trimmedScout = delta.scoutNodeId.trim();
+    if (nodeIds.has(trimmedScout)) {
+      next.scoutNodeId = trimmedScout;
+    }
   }
 
   if (delta?.scoutNote === null) {

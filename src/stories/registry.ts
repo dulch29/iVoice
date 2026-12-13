@@ -61,7 +61,7 @@ export function getSceneBackgroundImage(
 ): string {
   if (sceneMap && story?.locationImages) {
     const currentNode = sceneMap.nodes.find((node) => node.id === sceneMap.currentNodeId);
-    const imageKey = currentNode?.imageKey;
+    const imageKey = currentNode?.imageKey ?? currentNode?.id;
     if (imageKey && Object.hasOwn(story.locationImages, imageKey)) {
       return story.locationImages[imageKey];
     }

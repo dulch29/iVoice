@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type KeyboardEvent } from 'react';
+import { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -71,21 +71,14 @@ export function MinimalMinimap({
   const minY = gridYs.length > 0 ? Math.min(...gridYs) : 0;
   const maxY = gridYs.length > 0 ? Math.max(...gridYs) : 0;
 
-  const viewBoxX = minX * STEP_X - PAD_X;
-  const viewBoxY = minY * STEP_Y - PAD_Y;
-  const viewBoxWidth = Math.max(1, maxX - minX) * STEP_X + PAD_X * 2;
-  const viewBoxHeight = Math.max(1, maxY - minY) * STEP_Y + PAD_Y * 2;
-
-  const handleNodeKeyDown = (
-    e: KeyboardEvent<SVGGElement>,
-    node: SceneMapNode
-  ) => {
-    if (disabled || !adjacentNodeIds.has(node.id)) return;
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onSelectNode?.(node);
-    }
-  };
+  const spanX = (maxX - minX) * STEP_X;
+  const spanY = (maxY - minY) * STEP_Y;
+  const viewBoxWidth = Math.max(STEP_X, spanX) + PAD_X * 2;
+  const viewBoxHeight = Math.max(STEP_Y, spanY) + PAD_Y * 2;
+  const centerX = ((minX + maxX) / 2) * STEP_X;
+  const centerY = ((minY + maxY) / 2) * STEP_Y;
+  const viewBoxX = centerX - viewBoxWidth / 2;
+  const viewBoxY = centerY - viewBoxHeight / 2;
 
   const scoutNoteText = sceneMap.scoutNote?.trim();
   const hasQuickActions =
@@ -190,27 +183,13 @@ export function MinimalMinimap({
                 return (
                   <g
                     key={node.id}
-                    role={isAdjacentReachable ? 'button' : undefined}
-                    tabIndex={isAdjacentReachable ? 0 : undefined}
-                    aria-label={
-                      isAdjacentReachable
-                        ? `เดินไป${node.label}`
-                        : node.label
-                    }
                     onClick={
                       isAdjacentReachable
                         ? () => onSelectNode?.(node)
                         : undefined
                     }
-                    onKeyDown={
-                      isAdjacentReachable
-                        ? (e) => handleNodeKeyDown(e, node)
-                        : undefined
-                    }
                     className={
-                      isAdjacentReachable
-                        ? 'cursor-pointer focus:outline-none'
-                        : undefined
+                      isAdjacentReachable ? 'cursor-pointer' : undefined
                     }
                   >
                     <circle
@@ -256,7 +235,10 @@ export function MinimalMinimap({
           </div>
 
           {scoutNoteText && (
-            <p className="truncate rounded-md border border-border bg-zinc-950 px-2 py-1.5 text-xs text-muted-foreground">
+            <p
+              title={`${companionName ?? 'ไพม่อน'}: ${scoutNoteText}`}
+              className="line-clamp-2 rounded-md border border-border bg-zinc-950 px-2 py-1.5 text-xs leading-relaxed text-muted-foreground"
+            >
               {`${companionName ?? 'ไพม่อน'}: ${scoutNoteText}`}
             </p>
           )}

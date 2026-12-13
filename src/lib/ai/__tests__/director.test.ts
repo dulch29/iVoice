@@ -567,6 +567,13 @@ describe('AI Director pure helpers and guardrails', () => {
       title: 'บ้านร้างสวนยาง (ผีแม่ม่าย)',
       subtitle: 'ผจญภัยคืนมืดกับไพม่อน',
       ambience: 'forest',
+      locationImages: {
+        canal_boat: '/images/rubber-house/canal-boat.jpg',
+        riverbank: '/images/rubber-house/riverbank.jpg',
+        house_front: '/images/rubber-house/house-front.jpg',
+        floor1_shrine: '/images/rubber-house/floor1-shrine.jpg',
+        floor2_widow: '/images/rubber-house/floor2-widow.jpg',
+      },
       companionMode: {
         enabled: true,
         name: 'ไพม่อน',
@@ -594,10 +601,13 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(prompt).toMatch(/Inventory-Gated|ไอเทมแก้ทาง|ของติดตัว/);
     expect(prompt).toContain(rubberBlueprint.companionMode!.personality);
     expect(prompt).toContain(rubberBlueprint.companionMode!.speechStyle);
+    // Rule 1 must not contradict companion mode by capping narrator to 1 short segment
+    expect(prompt).not.toContain('ใช้ `narrator` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์น');
 
     // Backwards compatibility: episodes without companionMode must NOT get companion block
     const clubroomPrompt = buildDirectorSystemPrompt(CLUBROOM_404_BLUEPRINT, undefined, 1);
     expect(clubroomPrompt).not.toContain('COMPANION MODE');
+    expect(clubroomPrompt).toContain('ใช้ `narrator` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์น');
   });
 
   it('applies mapDelta from single Gemini call, updates worldState.sceneMap, syncs inventory, and passes spatial summary in userPrompt', async () => {
@@ -676,6 +686,10 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(callArgs.contents).toContain('canal_boat');
     expect(callArgs.contents).toContain('riverbank');
     expect(callArgs.contents).toContain('mapDelta');
+    expect(callArgs.contents).toContain('imageKey');
+    expect(callArgs.contents).toContain('house_front');
+    expect(callArgs.contents).toContain('floor1_shrine');
+    expect(callArgs.contents).toContain('floor2_widow');
 
     expect(res.worldState?.sceneMap?.currentNodeId).toBe('house_front');
     expect(res.worldState?.sceneMap?.nodes.some((n) => n.id === 'house_front' && n.status === 'visited')).toBe(true);
@@ -706,12 +720,18 @@ describe('AI Director pure helpers and guardrails', () => {
     const t2 = await generateNextTurn(rubberBlueprint, state, 'เดินไปหน้าบ้าน');
     expect(t2.mode).toBe('demo');
     expect(t2.worldState?.sceneMap?.currentNodeId).toBe('house_front');
+    expect(
+      t2.worldState?.sceneMap?.nodes.find((n) => n.id === 'house_front')?.imageKey
+    ).toBe('house_front');
 
     // Turn 3: house_front -> floor1_shrine + แผ่นยันต์
     state = { ...state, turnCount: 3, worldState: t2.worldState! };
     const t3 = await generateNextTurn(rubberBlueprint, state, 'เข้าไปดูหิ้งพระชั้นหนึ่ง');
     expect(t3.mode).toBe('demo');
     expect(t3.worldState?.sceneMap?.currentNodeId).toBe('floor1_shrine');
+    expect(
+      t3.worldState?.sceneMap?.nodes.find((n) => n.id === 'floor1_shrine')?.imageKey
+    ).toBe('floor1_shrine');
     expect(t3.worldState?.inventory).toContain('แผ่นยันต์');
 
     // Turn 4: floor1_shrine -> floor2_widow
@@ -719,6 +739,136 @@ describe('AI Director pure helpers and guardrails', () => {
     const t4 = await generateNextTurn(rubberBlueprint, state, 'ขึ้นไปชั้นสอง');
     expect(t4.mode).toBe('demo');
     expect(t4.worldState?.sceneMap?.currentNodeId).toBe('floor2_widow');
+    expect(
+      t4.worldState?.sceneMap?.nodes.find((n) => n.id === 'floor2_widow')?.imageKey
+    ).toBe('floor2_widow');
     expect(t4.worldState?.sceneMap?.threatNodeId).toBe('floor2_widow');
+  });
+
+  it('sanitizes malformed mapDelta subfields without dropping valid entries and preserves explicit null clears', () => {
+    const raw = JSON.stringify({
+      worldStateUpdate: { minutesSpent: 2 },
+      mapDelta: {
+        moveToNodeId: '',
+        blockEdge: null,
+        discoverNodes: [
+          {
+            id: 'house_front',
+            label: 'ก'.repeat(140),
+            kind: 'landmark',
+            status: 'visited',
+            connectFromNodeId: null,
+            imageKey: '',
+            description: 'ข'.repeat(350),
+          },
+          { id: '', label: 'bad node', kind: 'room' },
+          { id: 'bad_kind', label: 'bad kind', kind: 'invalid_kind' },
+        ],
+        upsertItems: [
+          {
+            id: 'talisman',
+            name: 'ค'.repeat(140),
+            nodeId: '',
+            status: 'spotted',
+            hint: 'ง'.repeat(280),
+          },
+          { id: 'bad_item', name: 'broken', status: 'unknown_status' },
+        ],
+        threatNodeId: null,
+        scoutNodeId: null,
+        scoutNote: null,
+      },
+      segments: [
+        {
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'ตื่นเต้น',
+          text: 'ไพม่อนเจอทางเข้าหน้าบ้านแล้ว!',
+          spokenText: 'ไพม่อนเจอทางเข้าหน้าบ้านแล้ว!',
+          pauseMs: 400,
+        },
+      ],
+      choices: [{ id: 'c1', label: 'เดินต่อ' }],
+      ended: false,
+    });
+
+    const sanitized = sanitizeDirectorRawOutput(raw) as {
+      mapDelta?: {
+        moveToNodeId?: string;
+        blockEdge?: unknown;
+        discoverNodes?: Array<{
+          id: string;
+          label: string;
+          status?: string;
+          connectFromNodeId?: string;
+          imageKey?: string;
+          description?: string;
+        }>;
+        upsertItems?: Array<{
+          id: string;
+          name: string;
+          nodeId?: string;
+          hint?: string;
+        }>;
+        threatNodeId?: string | null;
+        scoutNodeId?: string | null;
+        scoutNote?: string | null;
+      };
+    };
+
+    expect(sanitized.mapDelta).toBeDefined();
+    expect(sanitized.mapDelta!.moveToNodeId).toBeUndefined();
+    expect(sanitized.mapDelta!.blockEdge).toBeUndefined();
+    expect(sanitized.mapDelta!.discoverNodes).toHaveLength(1);
+    expect(sanitized.mapDelta!.discoverNodes![0].status).toBe('discovered');
+    expect(sanitized.mapDelta!.discoverNodes![0].label).toHaveLength(120);
+    expect(sanitized.mapDelta!.discoverNodes![0].description).toHaveLength(300);
+    expect(sanitized.mapDelta!.discoverNodes![0].connectFromNodeId).toBeUndefined();
+    expect(sanitized.mapDelta!.discoverNodes![0].imageKey).toBeUndefined();
+    expect(sanitized.mapDelta!.upsertItems).toHaveLength(1);
+    expect(sanitized.mapDelta!.upsertItems![0].name).toHaveLength(120);
+    expect(sanitized.mapDelta!.upsertItems![0].hint).toHaveLength(240);
+    expect(sanitized.mapDelta!.upsertItems![0].nodeId).toBeUndefined();
+    expect(sanitized.mapDelta!.threatNodeId).toBeNull();
+    expect(sanitized.mapDelta!.scoutNodeId).toBeNull();
+    expect(sanitized.mapDelta!.scoutNote).toBeNull();
+  });
+
+  it('does not overwrite worldState.location when mapDelta.moveToNodeId is unknown and ignored by applyMapDelta', async () => {
+    const rubberBlueprint = createRubberPlantationFixture();
+    const state = {
+      ...createGameState(rubberBlueprint),
+      turnCount: 2,
+      worldState: {
+        ...rubberBlueprint.initialWorldState,
+        location: 'custom_spot',
+        locationLabel: 'จุดพักชั่วคราว',
+      },
+    };
+
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 2 },
+        mapDelta: { moveToNodeId: 'unknown_phantom_node' },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'tense',
+            deliveryNote: 'ระวังตัว',
+            text: 'ไพม่อนลองมองหาทางแต่ยังไม่เจอทางไปต่อ',
+            spokenText: 'ไพม่อนลองมองหาทางแต่ยังไม่เจอทางไปต่อ',
+            pauseMs: 400,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'สำรวจต่อ' }],
+        ended: false,
+      }),
+    });
+
+    const res = await generateNextTurn(rubberBlueprint, state, 'เดินไปห้องลับ');
+    expect(res.mode).toBe('gemini');
+    expect(res.worldState?.sceneMap?.currentNodeId).toBe('canal_boat');
+    expect(res.worldState?.location).toBe('custom_spot');
+    expect(res.worldState?.locationLabel).toBe('จุดพักชั่วคราว');
   });
 });

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
 import { StageHeader } from '@/components/stage/StageHeader';
+import { resolveEndingSfx } from '@/components/stage/useVoicePlayback';
 import { getGameOptions, updateGameOptions } from '@/lib/storage/options';
 import type { SceneMapState } from '@/stories/types';
 
@@ -248,5 +249,76 @@ describe('MinimalMinimap, StageHeader visualMode toggle, and options persistence
       JSON.stringify({ visualMode: 'invalid-mode' })
     );
     expect(getGameOptions().visualMode).toBe('visual-minimap');
+  });
+
+  it('avoids nested interactive ARIA roles inside SVG, wraps scoutNote with title tooltip, and centers 1-column viewBox', () => {
+    const onSelectNode = vi.fn();
+    const oneColumnMap = makeSceneMap({
+      currentNodeId: 'canal_boat',
+      nodes: [
+        {
+          id: 'canal_boat',
+          label: 'คลองมืดกลางป่ายาง',
+          kind: 'outdoor',
+          status: 'visited',
+          gridX: 0,
+          gridY: 0,
+        },
+        {
+          id: 'riverbank',
+          label: 'ริมตลิ่งป่ายาง',
+          kind: 'outdoor',
+          status: 'discovered',
+          gridX: 0,
+          gridY: -1,
+        },
+      ],
+      edges: [{ from: 'canal_boat', to: 'riverbank' }],
+      items: [],
+      scoutNote: 'ไพม่อนเห็นแสงไฟริบหรี่จากบ้านร้างหลังแนวยางและมีรอยเท้าเปียกอยู่ริมตลิ่ง',
+    });
+
+    const { container } = render(
+      <MinimalMinimap
+        sceneMap={oneColumnMap}
+        companionName="ไพม่อน"
+        onSelectNode={onSelectNode}
+        defaultExpanded
+      />
+    );
+
+    const svg = container.querySelector('svg[data-testid="minimap-svg"]')!;
+    expect(svg).toBeInTheDocument();
+
+    // No nested role="button" or tabIndex inside <svg role="img">
+    expect(svg.querySelectorAll('[role="button"]')).toHaveLength(0);
+    expect(svg.querySelectorAll('[tabindex]')).toHaveLength(0);
+
+    // Mouse/touch click on adjacent SVG <g> still works
+    const groups = svg.querySelectorAll('g');
+    fireEvent.click(groups[1]);
+    expect(onSelectNode).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'riverbank' })
+    );
+
+    // 1-column (maxX === minX === 0) viewBox is horizontally centered around x = 0
+    const [vbX, , vbWidth] = (svg.getAttribute('viewBox') ?? '')
+      .split(/\s+/)
+      .map(Number);
+    expect(vbX + vbWidth / 2).toBeCloseTo(0, 5);
+
+    // scoutNote uses line-clamp-2 + leading-relaxed + full title tooltip (not truncate)
+    const expectedNote =
+      'ไพม่อน: ไพม่อนเห็นแสงไฟริบหรี่จากบ้านร้างหลังแนวยางและมีรอยเท้าเปียกอยู่ริมตลิ่ง';
+    const noteEl = screen.getByText(expectedNote);
+    expect(noteEl).toHaveAttribute('title', expectedNote);
+    expect(noteEl.className).toContain('line-clamp-2');
+    expect(noteEl.className).toContain('leading-relaxed');
+    expect(noteEl.className).not.toContain('truncate');
+  });
+
+  it('resolveEndingSfx returns ending_sting_relief for banish_widow_true even at high tension', () => {
+    expect(resolveEndingSfx('banish_widow_true', 95)).toBe('ending_sting_relief');
+    expect(resolveEndingSfx('widow_trapped_bad', 95)).toBe('ending_sting_dark');
   });
 });

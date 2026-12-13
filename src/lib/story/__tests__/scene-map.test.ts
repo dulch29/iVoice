@@ -9,6 +9,8 @@ import {
 } from '@/lib/story/scene-map';
 import { diffTurnConsequences } from '@/lib/story/consequence-feed';
 import { CLUBROOM_404_BLUEPRINT, createInitialGameState } from '@/stories/clubroom-404';
+import { RUBBER_PLANTATION_BLUEPRINT } from '@/stories/rubber-plantation';
+import { getSceneBackgroundImage, getStoryBackgroundImage } from '@/stories/registry';
 import type { SceneMapState } from '@/stories/types';
 
 function makeBaseMap(): SceneMapState {
@@ -272,5 +274,83 @@ describe('scene-map reducer & helpers', () => {
       label: 'พบไอเท็ม: เข็มทิศทองแดง',
       tone: 'positive',
     });
+  });
+
+  it('validates upsertItems nodeId against known nodes and trims blockEdge, threatNodeId, and scoutNodeId', () => {
+    const base: SceneMapState = {
+      currentNodeId: 'hub',
+      nodes: [
+        { id: 'hub', label: 'ลานกลางป่า', kind: 'outdoor', status: 'visited', gridX: 0, gridY: 0 },
+        { id: 'shrine', label: 'หิ้งพระ', kind: 'room', status: 'discovered', gridX: 0, gridY: -1 },
+      ],
+      edges: [{ from: 'hub', to: 'shrine' }],
+      items: [{ id: 'old_key', name: 'กุญแจเก่า', nodeId: 'shrine', status: 'spotted' }],
+    };
+
+    const { sceneMap } = applyMapDelta(base, {
+      blockEdge: { from: ' hub ', to: ' shrine ', blocked: true },
+      threatNodeId: ' shrine ',
+      scoutNodeId: ' hub ',
+      upsertItems: [
+        { id: 'talisman', name: 'แผ่นยันต์', nodeId: 'unknown_room', status: 'spotted' },
+        { id: 'candle', name: 'เทียนไข', nodeId: ' shrine ', status: 'spotted' },
+        { id: 'old_key', name: 'กุญแจเก่า', nodeId: 'nonexistent', status: 'spotted' },
+      ],
+    });
+
+    expect(sceneMap!.edges[0].blocked).toBe(true);
+    expect(sceneMap!.threatNodeId).toBe('shrine');
+    expect(sceneMap!.scoutNodeId).toBe('hub');
+    expect(sceneMap!.items.find((i) => i.id === 'talisman')?.nodeId).toBe('hub');
+    expect(sceneMap!.items.find((i) => i.id === 'candle')?.nodeId).toBe('shrine');
+    expect(sceneMap!.items.find((i) => i.id === 'old_key')?.nodeId).toBe('hub');
+  });
+
+  it('getSceneBackgroundImage falls back to currentNode.id when imageKey is omitted and guards unknown keys', () => {
+    const mapWithIdOnly: SceneMapState = {
+      currentNodeId: 'house_front',
+      nodes: [
+        {
+          id: 'house_front',
+          label: 'หน้าบ้านร้าง',
+          kind: 'landmark',
+          status: 'visited',
+          gridX: 0,
+          gridY: 0,
+        },
+      ],
+      edges: [],
+      items: [],
+    };
+    expect(getSceneBackgroundImage(RUBBER_PLANTATION_BLUEPRINT, mapWithIdOnly)).toBe(
+      '/images/rubber-house/house-front.jpg'
+    );
+
+    const mapWithUnknownImageKey: SceneMapState = {
+      ...mapWithIdOnly,
+      nodes: [{ ...mapWithIdOnly.nodes[0], imageKey: 'unknownKey' }],
+    };
+    expect(
+      getSceneBackgroundImage(RUBBER_PLANTATION_BLUEPRINT, mapWithUnknownImageKey)
+    ).toBe(getStoryBackgroundImage(RUBBER_PLANTATION_BLUEPRINT));
+
+    const mapWithUnknownNodeId: SceneMapState = {
+      currentNodeId: 'mystery_path',
+      nodes: [
+        {
+          id: 'mystery_path',
+          label: 'ทางลับในสวนยาง',
+          kind: 'outdoor',
+          status: 'visited',
+          gridX: 1,
+          gridY: 0,
+        },
+      ],
+      edges: [],
+      items: [],
+    };
+    expect(
+      getSceneBackgroundImage(RUBBER_PLANTATION_BLUEPRINT, mapWithUnknownNodeId)
+    ).toBe(getStoryBackgroundImage(RUBBER_PLANTATION_BLUEPRINT));
   });
 });

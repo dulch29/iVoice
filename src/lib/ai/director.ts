@@ -27,6 +27,8 @@ import {
 import {
   CrisisEventSchema,
   EndingOutcomeSchema,
+  MapItemStatusSchema,
+  MapNodeKindSchema,
   NarrativeFrameSchema,
   OffScriptStateSchema,
   SceneMapDeltaSchema,
@@ -256,13 +258,128 @@ export function sanitizeDirectorRawOutput(
 
   // Sanitize optional mapDelta so minor LLM drift never forces demo fallback
   if (parsed.mapDelta !== undefined) {
-    if (!parsed.mapDelta || typeof parsed.mapDelta !== 'object') {
+    if (!parsed.mapDelta || typeof parsed.mapDelta !== 'object' || Array.isArray(parsed.mapDelta)) {
       delete parsed.mapDelta;
     } else {
-      const md = { ...(parsed.mapDelta as Record<string, unknown>) };
-      if (typeof md.scoutNote === 'string') {
-        md.scoutNote = md.scoutNote.trim().slice(0, 240);
+      const rawMd = parsed.mapDelta as Record<string, unknown>;
+      const md: Record<string, unknown> = {};
+
+      if (typeof rawMd.moveToNodeId === 'string' && rawMd.moveToNodeId.trim()) {
+        md.moveToNodeId = rawMd.moveToNodeId.trim().slice(0, 80);
       }
+
+      if (rawMd.blockEdge && typeof rawMd.blockEdge === 'object' && !Array.isArray(rawMd.blockEdge)) {
+        const be = rawMd.blockEdge as Record<string, unknown>;
+        const from = typeof be.from === 'string' ? be.from.trim().slice(0, 80) : '';
+        const to = typeof be.to === 'string' ? be.to.trim().slice(0, 80) : '';
+        if (from && to && typeof be.blocked === 'boolean') {
+          md.blockEdge = { from, to, blocked: be.blocked };
+        }
+      }
+
+      if (Array.isArray(rawMd.discoverNodes)) {
+        const cleanNodes = rawMd.discoverNodes
+          .map((rawNode) => {
+            if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) {
+              return null;
+            }
+            const n = rawNode as Record<string, unknown>;
+            const id = typeof n.id === 'string' ? n.id.trim().slice(0, 80) : '';
+            const label = typeof n.label === 'string' ? n.label.trim().slice(0, 120) : '';
+            const kindCheck = MapNodeKindSchema.safeParse(n.kind);
+            if (!id || !label || !kindCheck.success) return null;
+
+            const status =
+              n.status === 'visited'
+                ? 'discovered'
+                : n.status === 'discovered' || n.status === 'hinted'
+                  ? n.status
+                  : undefined;
+            const connectFromNodeId =
+              typeof n.connectFromNodeId === 'string' && n.connectFromNodeId.trim()
+                ? n.connectFromNodeId.trim().slice(0, 80)
+                : undefined;
+            const imageKey =
+              typeof n.imageKey === 'string' && n.imageKey.trim()
+                ? n.imageKey.trim().slice(0, 120)
+                : undefined;
+            const description =
+              typeof n.description === 'string' && n.description.trim()
+                ? n.description.trim().slice(0, 300)
+                : undefined;
+
+            return {
+              id,
+              label,
+              kind: kindCheck.data,
+              ...(status !== undefined ? { status } : {}),
+              ...(connectFromNodeId !== undefined ? { connectFromNodeId } : {}),
+              ...(imageKey !== undefined ? { imageKey } : {}),
+              ...(description !== undefined ? { description } : {}),
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+        if (cleanNodes.length > 0) {
+          md.discoverNodes = cleanNodes;
+        }
+      }
+
+      if (Array.isArray(rawMd.upsertItems)) {
+        const cleanItems = rawMd.upsertItems
+          .map((rawItem) => {
+            if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+              return null;
+            }
+            const item = rawItem as Record<string, unknown>;
+            const id = typeof item.id === 'string' ? item.id.trim().slice(0, 80) : '';
+            const name = typeof item.name === 'string' ? item.name.trim().slice(0, 120) : '';
+            const statusCheck = MapItemStatusSchema.safeParse(item.status);
+            if (!id || !name || !statusCheck.success) return null;
+
+            const nodeId =
+              typeof item.nodeId === 'string' && item.nodeId.trim()
+                ? item.nodeId.trim().slice(0, 80)
+                : undefined;
+            const hint =
+              typeof item.hint === 'string' && item.hint.trim()
+                ? item.hint.trim().slice(0, 240)
+                : undefined;
+
+            return {
+              id,
+              name,
+              status: statusCheck.data,
+              ...(nodeId !== undefined ? { nodeId } : {}),
+              ...(hint !== undefined ? { hint } : {}),
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+        if (cleanItems.length > 0) {
+          md.upsertItems = cleanItems;
+        }
+      }
+
+      if (rawMd.threatNodeId === null) {
+        md.threatNodeId = null;
+      } else if (typeof rawMd.threatNodeId === 'string' && rawMd.threatNodeId.trim()) {
+        md.threatNodeId = rawMd.threatNodeId.trim().slice(0, 80);
+      }
+
+      if (rawMd.scoutNodeId === null) {
+        md.scoutNodeId = null;
+      } else if (typeof rawMd.scoutNodeId === 'string' && rawMd.scoutNodeId.trim()) {
+        md.scoutNodeId = rawMd.scoutNodeId.trim().slice(0, 80);
+      }
+
+      if (rawMd.scoutNote === null) {
+        md.scoutNote = null;
+      } else if (typeof rawMd.scoutNote === 'string') {
+        const trimmedNote = rawMd.scoutNote.trim().slice(0, 240);
+        if (trimmedNote) {
+          md.scoutNote = trimmedNote;
+        }
+      }
+
       const mdCheck = SceneMapDeltaSchema.safeParse(md);
       if (mdCheck.success) {
         parsed.mapDelta = mdCheck.data;
@@ -754,6 +871,10 @@ export function buildDirectorSystemPrompt(
 - **กติกาการเผชิญหน้าตามของติดตัว (Inventory-Gated Encounters):** ตรวจสอบ \`worldState.inventory\` และ \`sceneMap.items\` ทุกครั้งเมื่อเผชิญผี/สัตว์ประหลาด/ภัยคุกคาม — หากผู้เล่นมีไอเทมแก้ทางที่เกี่ยวข้อง ให้ปลดล็อกทางโต้กลับที่ได้ผลจริง; หากยังไม่มีไอเทมแก้ทาง ห้ามสั่งตายทันทีแบบไม่ยุติธรรมในเทิร์นแรก แต่ให้บีบให้ผู้เล่นหลบหนี ถอยตั้งหลัก หรือหาของแก้ทางในฉากแทน\n`
     : '';
 
+  const narratorRule1Clause = companion
+    ? `ให้ **${companion.name}** (\`narrator\`) เล่าเหตุการณ์สดๆ เคียงข้างผู้เล่นตามโหมดคู่หูด้านบน (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`
+    : `ใช้ \`narrator\` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์นเพื่อบรรยายสัมผัสตรงหน้าแบบ "คุณ..." (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`;
+
   return `คุณคือ **AI Game Master + นักเขียนบทเกมเสียงภาษาไทย (ระทึกขวัญ / สืบสวน / สยองขวัญ / ปั่นประสาท)** ของเกม "${blueprint.title}"
 
 ฉากและบริบท:
@@ -773,7 +894,7 @@ ${endingLines}
 0. **ขั้นวางแผนของ GM (\`gmDecision\` — ทำก่อนเขียนบทพูดทุกครั้ง):**
    - วิเคราะห์สิ่งที่ผู้เล่นสั่งแบบตรงตัวใน \`gmDecision.literalAction\` และจัดหมวด \`actionCategory\` (\`dialogue\` | \`investigate\` | \`physical_action\` | \`use_item\` | \`breakout_escape\` | \`bluff\`)
    - **กฎสั่งทำอะไร ทำจริงทันที (Literal Action Fidelity):** หากผู้เล่นสั่งการกระทำทางกายภาพ (เช่น ต่อย, ชก, ถีบ, ทุบกระจก, พังประตู, วิ่งหนี, โยนของ, ใช้ไอเทม) ท่อนบรรยายแรก **ต้องให้การกระทำนั้นเกิดขึ้นจริงทันที!** ห้ามลดทอนเป็น "คุณคิดจะต่อยแต่ชะงัก" หรือเพิกเฉย ยกเว้นสิ่งที่เกินมนุษย์จริงๆ (เช่น เสกปืนกล/บินหนี) ให้จำลองความล้มเหลวแบบสมจริงแทน
-1. **มุมมองบุคคลที่ 1 (เลิกเหมือนดูหนัง!):** ผู้เล่นคือตัวเอกที่ *ยืนอยู่ในเหตุการณ์จริง* ใช้ \`narrator\` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์นเพื่อบรรยายสัมผัสตรงหน้าแบบ "คุณ..." (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง) ให้ ${blueprint.cast.mint.name}, ${blueprint.cast.knight.name}, และ ${blueprint.cast.tape.name} **พูดคุย จี้ถาม เถียง หรือขอความช่วยเหลือจากผู้เล่นโดยตรง** และตอบสนองต่อสิ่งที่ผู้เล่นเพิ่งพูด/ทำจริงๆ
+1. **มุมมองบุคคลที่ 1 (เลิกเหมือนดูหนัง!):** ผู้เล่นคือตัวเอกที่ *ยืนอยู่ในเหตุการณ์จริง* ${narratorRule1Clause} ให้ ${blueprint.cast.mint.name}, ${blueprint.cast.knight.name}, และ ${blueprint.cast.tape.name} **พูดคุย จี้ถาม เถียง หรือขอความช่วยเหลือจากผู้เล่นโดยตรง** และตอบสนองต่อสิ่งที่ผู้เล่นเพิ่งพูด/ทำจริงๆ
 2. **ระบบ 2 กรอบ (Two-Frame Narrative — ห้ามดึงผู้เล่นกลับเข้ารางสคริปต์เดิม!):**
    - **กรอบใน (\`narrativeFrame: 'storyline'\`):** เล่นตามโครงเรื่องหลัก 5 Beats, Truth Sheet, เบาะแสหลัก และฉากจบ 4 แบบของตอน (True Ending / Secret Ending ต้องไขปมในกรอบนี้เท่านั้น)
    - **กรอบนอกที่เล่นต่อได้จริง (\`narrativeFrame: 'diverged'\`):** หากผู้เล่นแหกกรอบพื้นที่หรือพลิกสถานการณ์ (เช่น ทุบกระจกหนีผี, พังประตูวิ่งลงบันได, ชกตัวละครแล้วหนี) ให้สลับ \`worldStateUpdate.narrativeFrame = 'diverged'\` และกรอก \`worldStateUpdate.offScript\` (\`situation\`, \`threatStatus\`, \`escapeProgress\`, \`stakes\`) ทันที:
@@ -1147,7 +1268,10 @@ function buildGenericDemoTurn(
   };
 }
 
-function formatSceneMapPromptBlock(sceneMap: SceneMapState): string {
+function formatSceneMapPromptBlock(
+  sceneMap: SceneMapState,
+  locationImages?: StoryBlueprint['locationImages']
+): string {
   const currentNode = sceneMap.nodes.find((n) => n.id === sceneMap.currentNodeId);
   const nodesSummary = sceneMap.nodes
     .map((n) => `${n.id} (${n.label} | ${n.kind} | ${n.status})`)
@@ -1173,12 +1297,17 @@ function formatSceneMapPromptBlock(sceneMap: SceneMapState): string {
     sceneMap.scoutNodeId || sceneMap.scoutNote
       ? `\n- จุดสอดส่องล่าสุด (scout): ${sceneMap.scoutNodeId ?? '-'}${sceneMap.scoutNote ? ` — ${sceneMap.scoutNote}` : ''}`
       : '';
+  const imageKeys = locationImages ? Object.keys(locationImages) : [];
+  const imageKeysLine =
+    imageKeys.length > 0
+      ? `\n- คีย์ภาพฉากที่มีให้ใช้ (imageKey): ${imageKeys.join(', ')} (หากค้นพบโซนหลักให้แนบ imageKey ที่ตรงกันใน discoverNodes)`
+      : '';
 
   return `\nแผนที่ฉากเรียลไทม์ (SceneMap):
 - ตำแหน่งปัจจุบัน: ${sceneMap.currentNodeId}${currentNode ? ` (${currentNode.label})` : ''}
 - โหนดที่รู้จัก: ${nodesSummary || 'ไม่มี'}
 - เส้นทางเชื่อม: ${edgesSummary || 'ไม่มี'}
-- ไอเทมบนแผนที่ (spotted/carried): ${itemsSummary}${threatLine}${scoutLine}
+- ไอเทมบนแผนที่ (spotted/carried): ${itemsSummary}${threatLine}${scoutLine}${imageKeysLine}
 - คำสั่งอัปเดตแผนที่ (\`mapDelta\`): ให้ส่ง \`mapDelta\` ทุกครั้งที่ผู้เล่นย้ายจุด (\`moveToNodeId\`), ค้นพบหรือเปิดพื้นที่ใหม่ (\`discoverNodes\`), พบ/เก็บ/ใช้ไอเทม (\`upsertItems\`), คู่หูบินสอดส่องล่วงหน้า (\`scoutNodeId\` + \`scoutNote\`), หรือภัยคุกคามย้ายตำแหน่ง (\`threatNodeId\`)`;
 }
 
@@ -1212,6 +1341,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'outdoor',
           status: 'discovered',
           connectFromNodeId: 'canal_boat',
+          imageKey: 'riverbank',
         },
         {
           id: 'house_front',
@@ -1219,6 +1349,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'landmark',
           status: 'hinted',
           connectFromNodeId: 'riverbank',
+          imageKey: 'house_front',
         },
       ],
       moveToNodeId: 'riverbank',
@@ -1259,6 +1390,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'landmark',
           status: 'discovered',
           connectFromNodeId: 'riverbank',
+          imageKey: 'house_front',
         },
         {
           id: 'floor1_shrine',
@@ -1266,6 +1398,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'room',
           status: 'hinted',
           connectFromNodeId: 'house_front',
+          imageKey: 'floor1_shrine',
         },
       ],
       moveToNodeId: 'house_front',
@@ -1297,6 +1430,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'room',
           status: 'discovered',
           connectFromNodeId: 'house_front',
+          imageKey: 'floor1_shrine',
         },
         {
           id: 'floor2_widow',
@@ -1304,6 +1438,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'danger',
           status: 'hinted',
           connectFromNodeId: 'floor1_shrine',
+          imageKey: 'floor2_widow',
         },
       ],
       moveToNodeId: 'floor1_shrine',
@@ -1355,6 +1490,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'danger',
           status: 'discovered',
           connectFromNodeId: 'floor1_shrine',
+          imageKey: 'floor2_widow',
         },
       ],
       moveToNodeId: 'floor2_widow',
@@ -1661,7 +1797,7 @@ export async function generateNextTurn(
       : '';
 
     const sceneMapPromptBlock = currentWorld.sceneMap
-      ? formatSceneMapPromptBlock(currentWorld.sceneMap)
+      ? formatSceneMapPromptBlock(currentWorld.sceneMap, blueprint.locationImages)
       : '';
 
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
@@ -1757,6 +1893,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       nextWorld.inventory = syncedInventory.slice(0, 20);
       if (
         parsed.mapDelta?.moveToNodeId &&
+        nextSceneMap.currentNodeId === parsed.mapDelta.moveToNodeId.trim() &&
         !effectiveWorldUpdate.location?.trim()
       ) {
         const activeNode = nextSceneMap.nodes.find(

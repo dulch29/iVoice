@@ -259,7 +259,12 @@ export class HorrorAudioEngine {
     this.ambientGain.connect(this.ambientFilter);
 
     this.droneGain = ctx.createGain();
-    this.droneGain.gain.value = this.ambientProfile === 'condo' ? 0.02 : 0.14;
+    this.droneGain.gain.value =
+      this.ambientProfile === 'condo'
+        ? 0.02
+        : this.ambientProfile === 'forest'
+          ? 0.1
+          : 0.14;
     this.droneGain.connect(this.ambientGain);
 
     void this.preloadAllAudio();
@@ -426,7 +431,14 @@ export class HorrorAudioEngine {
     const bed = ctx.createGain();
     bed.gain.value = 0;
     bed.connect(ambientGain);
-    const targetLevel = profile === 'condo' ? 0.55 : profile === 'car' ? 0.68 : 0.72;
+    const targetLevel =
+      profile === 'condo'
+        ? 0.55
+        : profile === 'car'
+          ? 0.68
+          : profile === 'forest'
+            ? 0.66
+            : 0.72;
     this.smoothParam(bed.gain, targetLevel, 0.4, ctx.currentTime);
 
     const sources: AudioScheduledSourceNode[] = [];
@@ -464,6 +476,8 @@ export class HorrorAudioEngine {
         sources.push(this.startProceduralRainFallback(ctx, glassMuffle));
       }
       sources.push(...this.startProceduralCondoHum(ctx, bed));
+    } else if (profile === 'forest') {
+      sources.push(...this.startProceduralForestAmbience(ctx, bed));
     } else {
       if (this.rainBuffer) {
         loops.push(this.startCrossfadeLoop(ctx, this.rainBuffer, bed, AMBIENT_CROSSFADE_SEC));
@@ -560,6 +574,122 @@ export class HorrorAudioEngine {
     ventSrc.start();
 
     return [osc60, osc120, ventSrc];
+  }
+
+  private startProceduralForestAmbience(
+    ctx: AudioContext,
+    destination: AudioNode
+  ): AudioScheduledSourceNode[] {
+    // 1. Soft filtered night wind / breeze bed through a gently breathing lowpass filter
+    const breezeLen = ctx.sampleRate * 3;
+    const breezeBuf = ctx.createBuffer(1, breezeLen, ctx.sampleRate);
+    const breezeData = breezeBuf.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < breezeLen; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.963 * b1 + white * 0.2965164;
+      b2 = 0.57 * b2 + white * 1.0526913;
+      breezeData[i] = (b0 + b1 + b2 + white * 0.1848) * 0.045;
+    }
+    applyLoopEdgeCrossfade(breezeData, Math.floor(ctx.sampleRate * 0.18));
+
+    const breezeSrc = ctx.createBufferSource();
+    breezeSrc.buffer = breezeBuf;
+    breezeSrc.loop = true;
+
+    const breezeFilter = ctx.createBiquadFilter();
+    breezeFilter.type = 'lowpass';
+    breezeFilter.frequency.value = 460;
+    breezeFilter.Q.value = 0.75;
+
+    const breezeLfo = ctx.createOscillator();
+    breezeLfo.type = 'sine';
+    breezeLfo.frequency.value = 0.11;
+    const breezeLfoGain = ctx.createGain();
+    breezeLfoGain.gain.value = 140;
+    breezeLfo.connect(breezeLfoGain);
+    breezeLfoGain.connect(breezeFilter.frequency);
+
+    const breezeGain = ctx.createGain();
+    breezeGain.gain.value = 0.34;
+
+    breezeSrc.connect(breezeFilter);
+    breezeFilter.connect(breezeGain);
+    breezeGain.connect(destination);
+    breezeSrc.start();
+    breezeLfo.start();
+
+    // 2. Subtle high-canopy leaf rustle bed
+    const rustleLen = ctx.sampleRate * 2;
+    const rustleBuf = ctx.createBuffer(1, rustleLen, ctx.sampleRate);
+    const rustleData = rustleBuf.getChannelData(0);
+    let lastRustle = 0;
+    for (let i = 0; i < rustleLen; i++) {
+      const white = Math.random() * 2 - 1;
+      lastRustle = (lastRustle + 0.08 * white) / 1.08;
+      rustleData[i] = lastRustle * 0.45;
+    }
+    applyLoopEdgeCrossfade(rustleData, Math.floor(ctx.sampleRate * 0.15));
+
+    const rustleSrc = ctx.createBufferSource();
+    rustleSrc.buffer = rustleBuf;
+    rustleSrc.loop = true;
+
+    const rustleFilter = ctx.createBiquadFilter();
+    rustleFilter.type = 'bandpass';
+    rustleFilter.frequency.value = 1650;
+    rustleFilter.Q.value = 1.1;
+
+    const rustleGain = ctx.createGain();
+    rustleGain.gain.value = 0.055;
+
+    rustleSrc.connect(rustleFilter);
+    rustleFilter.connect(rustleGain);
+    rustleGain.connect(destination);
+    rustleSrc.start();
+
+    // 3. Subtle low-level nocturnal insect/cricket shimmer (offset >= depth so gain stays positive)
+    const cricketFilter = ctx.createBiquadFilter();
+    cricketFilter.type = 'bandpass';
+    cricketFilter.frequency.value = 4150;
+    cricketFilter.Q.value = 2.4;
+
+    const cricketModGain = ctx.createGain();
+    cricketModGain.gain.value = 0.55;
+
+    const cricketLfo = ctx.createOscillator();
+    cricketLfo.type = 'sine';
+    cricketLfo.frequency.value = 6.5;
+    const cricketLfoGain = ctx.createGain();
+    cricketLfoGain.gain.value = 0.42;
+    cricketLfo.connect(cricketLfoGain);
+    cricketLfoGain.connect(cricketModGain.gain);
+
+    const cricketLevel = ctx.createGain();
+    cricketLevel.gain.value = 0.015;
+
+    const cricketOsc1 = ctx.createOscillator();
+    cricketOsc1.type = 'sine';
+    cricketOsc1.frequency.value = 4100;
+
+    const cricketOsc2 = ctx.createOscillator();
+    cricketOsc2.type = 'sine';
+    cricketOsc2.frequency.value = 4185;
+
+    cricketOsc1.connect(cricketFilter);
+    cricketOsc2.connect(cricketFilter);
+    cricketFilter.connect(cricketModGain);
+    cricketModGain.connect(cricketLevel);
+    cricketLevel.connect(destination);
+
+    cricketOsc1.start();
+    cricketOsc2.start();
+    cricketLfo.start();
+
+    return [breezeSrc, breezeLfo, rustleSrc, cricketOsc1, cricketOsc2, cricketLfo];
   }
 
   private startProceduralEngineRumble(
@@ -681,18 +811,22 @@ export class HorrorAudioEngine {
     const now = this.ctx.currentTime;
     const ratio = this.tension / 100;
 
-    // Condo uses subtle room tone; room/car build eerie sub-bass contrast at high tension
+    // Condo uses subtle room tone; forest uses gentle nocturnal drone; room/car build eerie sub-bass contrast
     const droneTarget =
       this.ambientProfile === 'condo'
         ? 0.015 + ratio * 0.09
-        : 0.08 + ratio * 0.34;
+        : this.ambientProfile === 'forest'
+          ? 0.06 + ratio * 0.24
+          : 0.08 + ratio * 0.34;
     this.smoothParam(this.droneGain.gain, droneTarget, 0.4, now);
 
     // High tension builds hush contrast instead of loud masking rain
     const baseLevel =
       this.ambientProfile === 'condo'
         ? 0.22 + ratio * 0.06
-        : 0.28 + ratio * 0.1;
+        : this.ambientProfile === 'forest'
+          ? 0.26 + ratio * 0.1
+          : 0.28 + ratio * 0.1;
     const duckFactor =
       this.currentMood === 'whisper' || this.currentMood === 'revelation'
         ? WHISPER_AMBIENT_DUCK
@@ -1159,6 +1293,128 @@ export class HorrorAudioEngine {
         });
         break;
       }
+      case 'water_splash': {
+        // Low-end boat/water impact thump + sweeping bandpass splash burst (~1200Hz -> 260Hz)
+        this.playTone(now, 0.26, 'sine', 110, 38, 0.24, 0.005, 220);
+
+        const splashDur = 0.72;
+        const splashSrc = ctx.createBufferSource();
+        splashSrc.buffer = this.createNoiseBuffer(ctx, splashDur + 0.04, 'pink');
+
+        const splashFilter = ctx.createBiquadFilter();
+        splashFilter.type = 'bandpass';
+        splashFilter.Q.value = 1.4;
+        splashFilter.frequency.setValueAtTime(1200, now);
+        splashFilter.frequency.exponentialRampToValueAtTime(260, now + splashDur * 0.9);
+
+        const splashGain = ctx.createGain();
+        splashGain.gain.setValueAtTime(0.0001, now);
+        splashGain.gain.linearRampToValueAtTime(0.22, now + 0.025);
+        splashGain.gain.exponentialRampToValueAtTime(0.0001, now + splashDur);
+
+        splashSrc.connect(splashFilter);
+        splashFilter.connect(splashGain);
+        splashGain.connect(sfxGain);
+
+        this.registerSfxNode(splashSrc, splashGain);
+        splashSrc.start(now);
+        splashSrc.stop(now + splashDur + 0.02);
+
+        this.playNoiseBurst(now + 0.14, 0.42, 'bandpass', 680, 1.1, 0.1, 'white', 0.03);
+        break;
+      }
+      case 'bats_flutter': {
+        // Rapid staggered high-frequency sine chirps (2.2kHz-3.8kHz) + short wing flutter pulses
+        const chirps = [
+          { offset: 0, startFreq: 2400, endFreq: 3450, dur: 0.075 },
+          { offset: 0.065, startFreq: 3150, endFreq: 2250, dur: 0.065 },
+          { offset: 0.13, startFreq: 2700, endFreq: 3750, dur: 0.08 },
+          { offset: 0.21, startFreq: 3550, endFreq: 2450, dur: 0.07 },
+          { offset: 0.29, startFreq: 2300, endFreq: 3300, dur: 0.085 },
+        ];
+        for (const c of chirps) {
+          this.playTone(now + c.offset, c.dur, 'sine', c.startFreq, c.endFreq, 0.07, 0.005);
+        }
+        [0.02, 0.09, 0.16, 0.24, 0.33, 0.43].forEach((offset, idx) => {
+          this.playNoiseBurst(
+            now + offset,
+            0.055,
+            'bandpass',
+            1450 + idx * 140,
+            2.2,
+            0.12 - idx * 0.012,
+            'pink',
+            0.006
+          );
+        });
+        break;
+      }
+      case 'wood_creak': {
+        // Dual detuned oscillators with slow pitch bend through a resonant bandpass filter (~320Hz-680Hz)
+        const creakDur = 1.05;
+        const creakFilter = ctx.createBiquadFilter();
+        creakFilter.type = 'bandpass';
+        creakFilter.Q.value = 4.2;
+        creakFilter.frequency.setValueAtTime(340, now);
+        creakFilter.frequency.linearRampToValueAtTime(660, now + 0.52);
+        creakFilter.frequency.linearRampToValueAtTime(360, now + creakDur);
+        creakFilter.connect(sfxGain);
+
+        const voices = [
+          { type: 'sawtooth' as OscillatorType, f0: 145, f1: 215, f2: 130, detune: -6, peak: 0.085 },
+          { type: 'triangle' as OscillatorType, f0: 151, f1: 224, f2: 136, detune: 14, peak: 0.07 },
+        ];
+        for (const v of voices) {
+          const osc = ctx.createOscillator();
+          osc.type = v.type;
+          osc.detune.value = v.detune;
+          osc.frequency.setValueAtTime(v.f0, now);
+          osc.frequency.linearRampToValueAtTime(v.f1, now + 0.48);
+          osc.frequency.linearRampToValueAtTime(v.f2, now + creakDur);
+
+          const gain = ctx.createGain();
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(v.peak, now + 0.09);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + creakDur);
+
+          osc.connect(gain);
+          gain.connect(creakFilter);
+
+          this.registerSfxNode(osc, gain);
+          osc.start(now);
+          osc.stop(now + creakDur + 0.02);
+        }
+
+        this.playNoiseBurst(now + 0.04, 0.85, 'bandpass', 510, 3.6, 0.05, 'brown', 0.12);
+        break;
+      }
+      case 'jungle_wind': {
+        // Slow pink-noise swell through sweeping lowpass filter (~180Hz -> 620Hz -> 200Hz)
+        const windDur = 2.6;
+        const windSrc = ctx.createBufferSource();
+        windSrc.buffer = this.createNoiseBuffer(ctx, windDur + 0.05, 'pink');
+
+        const windFilter = ctx.createBiquadFilter();
+        windFilter.type = 'lowpass';
+        windFilter.Q.value = 1.4;
+        windFilter.frequency.setValueAtTime(180, now);
+        windFilter.frequency.exponentialRampToValueAtTime(620, now + windDur * 0.48);
+        windFilter.frequency.exponentialRampToValueAtTime(200, now + windDur);
+
+        const windGain = ctx.createGain();
+        windGain.gain.setValueAtTime(0.0001, now);
+        windGain.gain.linearRampToValueAtTime(0.18, now + windDur * 0.42);
+        windGain.gain.exponentialRampToValueAtTime(0.0001, now + windDur);
+
+        windSrc.connect(windFilter);
+        windFilter.connect(windGain);
+        windGain.connect(sfxGain);
+
+        this.registerSfxNode(windSrc, windGain);
+        windSrc.start(now);
+        windSrc.stop(now + windDur + 0.02);
+        break;
+      }
     }
   }
 
@@ -1302,7 +1558,9 @@ export class HorrorAudioEngine {
         ? 'radio_static'
         : ambience === 'condo'
           ? 'intercom_buzz'
-          : 'tape_click'
+          : ambience === 'forest'
+            ? 'flashlight_click'
+            : 'tape_click'
     );
   }
 

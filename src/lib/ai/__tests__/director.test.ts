@@ -572,7 +572,7 @@ describe('AI Director pure helpers and guardrails', () => {
         riverbank: '/images/rubber-house/riverbank.jpg',
         house_front: '/images/rubber-house/house-front.jpg',
         floor1_shrine: '/images/rubber-house/floor1-shrine.jpg',
-        floor2_widow: '/images/rubber-house/floor2-widow.jpg',
+        floor2_widow: '/images/rubber-house/floor2-bedroom.jpg',
       },
       companionMode: {
         enabled: true,
@@ -734,8 +734,14 @@ describe('AI Director pure helpers and guardrails', () => {
     ).toBe('floor1_shrine');
     expect(t3.worldState?.inventory).toContain('แผ่นยันต์');
 
-    // Turn 4: floor1_shrine -> floor2_widow
+    // Turn 4: floor1_shrine -> floor2_hall
     state = { ...state, turnCount: 4, worldState: t3.worldState! };
+    const hall = await generateNextTurn(rubberBlueprint, state, 'ขึ้นบันไดไป');
+    expect(hall.worldState?.sceneMap?.currentNodeId).toBe('floor2_hall');
+    expect(hall.ended).toBe(false);
+
+    // Turn 5: floor2_hall -> floor2_widow
+    state = { ...state, turnCount: 5, worldState: hall.worldState! };
     const t4 = await generateNextTurn(rubberBlueprint, state, 'ขึ้นไปชั้นสอง');
     expect(t4.mode).toBe('demo');
     expect(t4.worldState?.sceneMap?.currentNodeId).toBe('floor2_widow');
@@ -743,6 +749,37 @@ describe('AI Director pure helpers and guardrails', () => {
       t4.worldState?.sceneMap?.nodes.find((n) => n.id === 'floor2_widow')?.imageKey
     ).toBe('floor2_widow');
     expect(t4.worldState?.sceneMap?.threatNodeId).toBe('floor2_widow');
+
+    // Turn 6: talisman ending leaves by boat
+    state = { ...state, turnCount: 6, worldState: t4.worldState! };
+    const end = await generateNextTurn(rubberBlueprint, state, 'ชูแผ่นยันต์');
+    expect(end.ended).toBe(true);
+    expect(end.worldState?.sceneMap?.currentNodeId).toBe('canal_return');
+
+    // Running back to the boat from the hall ends with the survival ending
+    state = { ...state, turnCount: 5, worldState: hall.worldState! };
+    const fled = await generateNextTurn(rubberBlueprint, state, 'วิ่งลงบันไดกลับไปพลิกเรือแล้วพายหนี');
+    expect(fled.ended).toBe(true);
+    expect(fled.worldState?.sceneMap?.currentNodeId).toBe('canal_return');
+  });
+
+  it('shows the drifted flashlight on the riverbank only when the player left it', async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEYS;
+    delete process.env.IVOICE_OPENAI_BASE_URL;
+
+    const fixture = createRubberPlantationFixture();
+    const blueprint = {
+      ...fixture,
+      initialWorldState: { ...fixture.initialWorldState, inventory: [] },
+    };
+    const imageKeyAfter = async (input: string) => {
+      const turn = await generateNextTurn(blueprint, createGameState(blueprint), input);
+      return turn.worldState?.sceneMap?.nodes.find((n) => n.id === 'riverbank')?.imageKey;
+    };
+
+    expect(await imageKeyAfter('รีบขึ้นฝั่ง')).toBe('riverbank_flashlight');
+    expect(await imageKeyAfter('คว้าไฟฉายแล้วขึ้นฝั่ง')).toBe('riverbank');
   });
 
   it('sanitizes malformed mapDelta subfields without dropping valid entries and preserves explicit null clears', () => {

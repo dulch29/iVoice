@@ -49,6 +49,10 @@ const SFX_GAIN_SCALE: Record<Exclude<SfxCue, 'none'>, number> = {
   ending_sting_dark: 0.75,
   ending_sting_relief: 0.7,
   crisis_alarm: 0.66,
+  water_splash: 0.62,
+  bats_flutter: 0.6,
+  wood_creak: 0.65,
+  jungle_wind: 0.55,
 };
 
 // Keeps Thai voice-over on top: ambience and SFX both sit lower while a voice line plays

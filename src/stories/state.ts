@@ -1,3 +1,4 @@
+import { cloneSceneMap } from '@/lib/story/scene-map';
 import type {
   DirectorTurnResponse,
   GameState,
@@ -39,6 +40,9 @@ export function createGameState(blueprint: StoryBlueprint): GameState {
       narrativeFrame: blueprint.initialWorldState.narrativeFrame ?? 'storyline',
       ...(blueprint.initialWorldState.offScript
         ? { offScript: { ...blueprint.initialWorldState.offScript } }
+        : {}),
+      ...(blueprint.initialWorldState.sceneMap
+        ? { sceneMap: cloneSceneMap(blueprint.initialWorldState.sceneMap) }
         : {}),
     },
     crisisCount: 0,
@@ -93,6 +97,9 @@ export function applyTurnToGameState(
         activeThreads: [...turn.worldState.activeThreads],
         ...(turn.worldState.offScript
           ? { offScript: { ...turn.worldState.offScript } }
+          : {}),
+        ...(turn.worldState.sceneMap
+          ? { sceneMap: cloneSceneMap(turn.worldState.sceneMap) }
           : {}),
       }
     : prev.worldState;

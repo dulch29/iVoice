@@ -30,7 +30,11 @@ export type SfxCue =
   | 'elevator_ding'
   | 'ending_sting_dark'
   | 'ending_sting_relief'
-  | 'crisis_alarm';
+  | 'crisis_alarm'
+  | 'water_splash'
+  | 'bats_flutter'
+  | 'wood_creak'
+  | 'jungle_wind';
 
 export type VoiceDspProfile =
   | 'room_human'
@@ -57,7 +61,7 @@ export type VoiceProviderType =
   | 'gtts'
   | 'browser';
 
-export type AmbientProfile = 'room' | 'car' | 'condo';
+export type AmbientProfile = 'room' | 'car' | 'condo' | 'forest';
 
 export type StoryTheme =
   | 'classic-horror'
@@ -75,6 +79,82 @@ export interface OffScriptState {
   threatStatus: string;
   escapeProgress: number;
   stakes: string;
+}
+
+export interface CompanionConfig {
+  enabled: boolean;
+  name: string;
+  personality: string;
+  speechStyle: string;
+}
+
+export type MapNodeKind = 'outdoor' | 'room' | 'danger' | 'landmark';
+
+export type MapNodeStatus = 'visited' | 'discovered' | 'hinted';
+
+export type MapItemStatus = 'spotted' | 'carried' | 'used' | 'lost';
+
+export interface SceneMapNode {
+  id: string;
+  label: string;
+  kind: MapNodeKind;
+  status: MapNodeStatus;
+  gridX: number;
+  gridY: number;
+  imageKey?: string;
+  description?: string;
+}
+
+export interface SceneMapEdge {
+  from: string;
+  to: string;
+  blocked?: boolean;
+}
+
+export interface SceneMapItem {
+  id: string;
+  name: string;
+  nodeId: string;
+  status: MapItemStatus;
+  hint?: string;
+}
+
+export interface SceneMapState {
+  currentNodeId: string;
+  nodes: SceneMapNode[];
+  edges: SceneMapEdge[];
+  items: SceneMapItem[];
+  threatNodeId?: string;
+  scoutNodeId?: string;
+  scoutNote?: string;
+}
+
+export interface SceneMapDelta {
+  moveToNodeId?: string;
+  discoverNodes?: Array<{
+    id: string;
+    label: string;
+    kind: MapNodeKind;
+    status?: 'discovered' | 'hinted';
+    connectFromNodeId?: string;
+    imageKey?: string;
+    description?: string;
+  }>;
+  blockEdge?: {
+    from: string;
+    to: string;
+    blocked: boolean;
+  };
+  upsertItems?: Array<{
+    id: string;
+    name: string;
+    nodeId?: string;
+    status: MapItemStatus;
+    hint?: string;
+  }>;
+  threatNodeId?: string | null;
+  scoutNodeId?: string | null;
+  scoutNote?: string | null;
 }
 
 export interface NarrationSegment {
@@ -113,6 +193,7 @@ export interface WorldState {
   minutesLeft: number;
   narrativeFrame?: NarrativeFrame;
   offScript?: OffScriptState;
+  sceneMap?: SceneMapState;
 }
 
 export interface GameState {
@@ -213,6 +294,8 @@ export interface StoryBlueprint {
   openingSummary?: string;
   ambience?: AmbientProfile;
   backgroundImage?: string;
+  companionMode?: CompanionConfig;
+  locationImages?: Record<string, string>;
   truthSheet: string;
   initialWorldState: WorldState;
   cast: Record<SpeakerId, CastMember>;

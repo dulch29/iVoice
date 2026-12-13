@@ -22,7 +22,12 @@ import { normalizeVoiceActionText } from '@/lib/story/action-normalizer';
 import { applyMapDelta } from '@/lib/story/scene-map';
 import {
   applyRubberSceneRules,
+  cleanRubberText,
+  hasBanishItems,
+  isBanishEnding,
   mustReachBedroomFirst,
+  paimonGagDirective,
+  polishPaimonLine,
 } from '@/stories/rubber-plantation-rules';
 import {
   getGeminiKeyCount,
@@ -1901,9 +1906,11 @@ export async function generateNextTurn(
       ? formatSceneMapPromptBlock(currentWorld.sceneMap, blueprint.locationImages)
       : '';
 
+    const gagLine = blueprint.id === 'rubber-plantation' ? paimonGagDirective(state.turnCount) : '';
+
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - กรอบการเล่น: ${currentFrame === 'diverged' ? 'กรอบนอก (diverged — ไล่ล่า/เอาตัวรอดเฉพาะหน้า)' : 'กรอบใน (storyline — เส้นเรื่องหลัก)'}
-- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -2027,11 +2034,22 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       parsed.endingTitle
     );
     const isRubber = blueprint.id === 'rubber-plantation';
+    // Banishing the widow is earned by the two holy items and the bedroom, not by clue count
+    const rubberBanish = isRubber && parsed.ended && isBanishEnding(parsed.endingId);
     const needsBedroom =
-      isRubber &&
-      parsed.ended &&
-      mustReachBedroomFirst(parsed.endingId, nextWorld.sceneMap, nextWorld.minutesLeft);
+      rubberBanish &&
+      mustReachBedroomFirst(
+        parsed.endingId,
+        nextWorld.sceneMap,
+        nextWorld.minutesLeft,
+        currentWorld.sceneMap?.currentNodeId
+      );
+    const missingBanishItems =
+      rubberBanish &&
+      nextWorld.minutesLeft > 0 &&
+      !hasBanishItems([...currentWorld.inventory, ...nextWorld.inventory]);
     const genericVictoryBlocked =
+      !rubberBanish &&
       parsed.ended &&
       nextWorld.minutesLeft > 0 &&
       !earnedDivergedEscape &&
@@ -2041,7 +2059,8 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
           ((nextWorld.offScript?.escapeProgress ?? 0) < 100 ||
             state.turnCount < 2)
         : protectedEndingAttempt && (state.turnCount < 4 || totalClues < 2));
-    const prematureVictoryBlocked = genericVictoryBlocked || needsBedroom;
+    const prematureVictoryBlocked =
+      genericVictoryBlocked || needsBedroom || missingBanishItems;
 
     const shouldEnd =
       !prematureVictoryBlocked && (parsed.ended || nextWorld.minutesLeft <= 0);
@@ -2083,6 +2102,24 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         { id: 'c1', label: 'สาดน้ำมนต์แล้วแปะแผ่นยันต์ใส่ผีแม่ม่ายตรงหน้า' },
         { id: 'c2', label: 'ยกของขลังกันไว้แล้วลองคุยกับผีแม่ม่าย' },
         { id: 'c3', label: 'ถอยลงบันไดแล้วหนีกลับไปที่เรือ' },
+      ];
+    } else if (missingBanishItems) {
+      sanitizedSegments = [
+        {
+          speaker: 'narrator',
+          mood: 'panic',
+          deliveryNote: 'กระซิบตื่นตระหนกแบบไพม่อน',
+          text: 'ยังไม่อยู่หมัด! ไพม่อนจำได้ว่าต้องมีครบทั้งแผ่นยันต์กับขันน้ำมนต์ ขาดอย่างเดียวผีแม่ม่ายก็ลุกขึ้นมาใหม่!',
+          spokenText:
+            '[gasps] ยังไม่อยู่หมัด! ไพม่อนจำได้ว่าต้องมีครบทั้งแผ่นยันต์กับขันน้ำมนต์... ขาดอย่างเดียวผีแม่ม่ายก็ลุกขึ้นมาใหม่!',
+          pauseMs: 500,
+          sfx: 'wood_creak',
+        },
+      ];
+      safeChoices = [
+        { id: 'c1', label: 'ถอยลงไปหาของที่ขาดในห้องพระชั้นหนึ่ง' },
+        { id: 'c2', label: 'ยกของที่มีกันไว้แล้วถ่วงเวลาผีแม่ม่าย' },
+        { id: 'c3', label: 'หนีกลับไปที่เรือ' },
       ];
     } else if (prematureVictoryBlocked) {
       const interruption = buildPrematureEndingInterruption(blueprint, nextWorld);
@@ -2182,6 +2219,22 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         nextWorld.location = zone.id;
         nextWorld.locationLabel = zone.label;
       }
+    }
+
+    if (isRubber) {
+      sanitizedSegments = sanitizedSegments.map((seg) => {
+        // The narrator of this episode is Paimon
+        const clean = (value: string) =>
+          seg.speaker === 'narrator'
+            ? polishPaimonLine(cleanRubberText(value))
+            : cleanRubberText(value);
+        return {
+          ...seg,
+          text: clean(seg.text),
+          ...(seg.spokenText ? { spokenText: clean(seg.spokenText) } : {}),
+        };
+      });
+      safeChoices = safeChoices.map((c) => ({ ...c, label: cleanRubberText(c.label) }));
     }
 
     logDirectorTelemetry({

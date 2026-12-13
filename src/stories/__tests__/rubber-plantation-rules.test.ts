@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { RUBBER_PLANTATION_BLUEPRINT } from '@/stories/rubber-plantation';
-import { applyRubberSceneRules, mustReachBedroomFirst } from '@/stories/rubber-plantation-rules';
+import {
+  applyRubberSceneRules,
+  cleanRubberText,
+  hasBanishItems,
+  mustReachBedroomFirst,
+  polishPaimonLine,
+} from '@/stories/rubber-plantation-rules';
 import type { SceneMapState } from '@/stories/types';
 
 const at = (id: string, imageKey = id): SceneMapState => ({
@@ -30,6 +36,29 @@ describe('rubber plantation scene rules', () => {
       inventory: [],
     });
     expect(map.currentNodeId).toBe('floor2_hall');
+  });
+
+  it('requires both holy items and counts a winning turn that leaves the bedroom', () => {
+    expect(hasBanishItems(['แผ่นยันต์'])).toBe(false);
+    expect(hasBanishItems(['แผ่นยันต์', 'ขันน้ำมนต์'])).toBe(true);
+    expect(
+      mustReachBedroomFirst('banish_widow_true', at('canal_return'), 5, 'floor2_widow')
+    ).toBe(false);
+  });
+
+  it('removes swearing and stray glyphs without touching normal Thai', () => {
+    expect(cleanRubberText('เหี้ยเอ้ย! กูบอกมึงแล้ว')).toBe('เฮ้ย! เราบอกแกแล้ว');
+    expect(cleanRubberText('สะذورรากยาง')).toBe('สะรากยาง');
+    const plain = '[gasps] กู้ภัยอยู่ไหน... ไพม่อนหิวแล้ว! “ขันน้ำมนต์”';
+    expect(cleanRubberText(plain)).toBe(plain);
+  });
+
+  it('drops the scolding opener and keeps Paimon naming herself', () => {
+    expect(polishPaimonLine('แกบ้าไปแล้วเหรอ! ไปขอผีแต่งงานเนี่ยนะ')).toBe('ไปขอผีแต่งงานเนี่ยนะ');
+    expect(polishPaimonLine('[gasps] เฮ้ย แกจะบ้าเหรอ โยนฉันมาทำไม')).toBe(
+      '[gasps] เฮ้ย โยนไพม่อนมาทำไม'
+    );
+    expect(polishPaimonLine('แกบ้าไปแล้วเหรอ!')).toBe('แกบ้าไปแล้วเหรอ!');
   });
 
   it('only allows banishing from the bedroom and then leaves by boat', () => {

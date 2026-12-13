@@ -5,7 +5,7 @@ import { RUBBER_PLANTATION_BLUEPRINT } from './rubber-plantation';
 import { VAULT_B2_BLUEPRINT } from './vault-b2';
 import type { SceneMapState, StoryBlueprint, StoryTheme } from './types';
 
-export const DEFAULT_STORY_ID = CLUBROOM_404_BLUEPRINT.id;
+export const DEFAULT_STORY_ID = RUBBER_PLANTATION_BLUEPRINT.id;
 
 export const STORIES: Record<string, StoryBlueprint> = {
   [RUBBER_PLANTATION_BLUEPRINT.id]: RUBBER_PLANTATION_BLUEPRINT,
@@ -40,7 +40,7 @@ export function getStoryOrDefault(id?: string): StoryBlueprint {
     const found = getStoryById(id);
     if (found) return found;
   }
-  return CLUBROOM_404_BLUEPRINT;
+  return RUBBER_PLANTATION_BLUEPRINT;
 }
 
 export const DEFAULT_MENU_BACKGROUND = '/images/menu-bg.jpg';

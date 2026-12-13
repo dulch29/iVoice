@@ -55,10 +55,7 @@ import {
   type SavedRun,
   type TranscriptItem,
 } from '@/lib/storage/progress';
-import {
-  CLUBROOM_404_BLUEPRINT,
-  createInitialGameState,
-} from '@/stories/clubroom-404';
+import { RUBBER_PLANTATION_BLUEPRINT } from '@/stories/rubber-plantation';
 import { getSceneBackgroundImage, getStoryById } from '@/stories/registry';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
@@ -87,11 +84,13 @@ export function GameStage() {
     playerId: string;
   } | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<StoryBlueprint>(
-    CLUBROOM_404_BLUEPRINT
+    RUBBER_PLANTATION_BLUEPRINT
   );
-  const [gameState, setGameState] = useState<GameState>(createInitialGameState);
+  const [gameState, setGameState] = useState<GameState>(() =>
+    createGameState(RUBBER_PLANTATION_BLUEPRINT)
+  );
   const [currentTurn, setCurrentTurn] = useState<DirectorTurnResponse>(
-    CLUBROOM_404_BLUEPRINT.openingTurn
+    RUBBER_PLANTATION_BLUEPRINT.openingTurn
   );
   const [isLoadingTurn, setIsLoadingTurn] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -117,7 +116,9 @@ export function GameStage() {
   const gameOptions = useGameOptions();
 
   const blueprint =
-    getStoryById(gameState.storyId) ?? activeBlueprint ?? CLUBROOM_404_BLUEPRINT;
+    getStoryById(gameState.storyId) ??
+    activeBlueprint ??
+    RUBBER_PLANTATION_BLUEPRINT;
 
   const engineRef = useRef<HorrorAudioEngine | null>(null);
   // Bumped when a game starts/resumes/exits so late turn responses can be ignored

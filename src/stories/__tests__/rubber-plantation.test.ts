@@ -3,9 +3,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { StoryBlueprintSchema } from '@/lib/ai/story-schema';
 import {
+  DEFAULT_STORY_ID,
   getSceneBackgroundImage,
   getStoryBackgroundImage,
   getStoryById,
+  getStoryOrDefault,
   listStorySummaries,
 } from '@/stories/registry';
 import { RUBBER_PLANTATION_BLUEPRINT } from '@/stories/rubber-plantation';
@@ -40,7 +42,9 @@ describe('RUBBER_PLANTATION_BLUEPRINT & registry helpers', () => {
     }
   });
 
-  it('registers rubber-plantation first while preserving existing episodes', () => {
+  it('registers rubber-plantation as default and first while preserving existing episodes', () => {
+    expect(DEFAULT_STORY_ID).toBe('rubber-plantation');
+    expect(getStoryOrDefault()).toBe(RUBBER_PLANTATION_BLUEPRINT);
     expect(getStoryById('rubber-plantation')).toBe(RUBBER_PLANTATION_BLUEPRINT);
     const summaries = listStorySummaries();
     expect(summaries[0].id).toBe('rubber-plantation');

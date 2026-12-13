@@ -750,8 +750,12 @@ describe('AI Director pure helpers and guardrails', () => {
     ).toBe('floor2_widow');
     expect(t4.worldState?.sceneMap?.threatNodeId).toBe('floor2_widow');
 
-    // Turn 6: talisman ending leaves by boat
-    state = { ...state, turnCount: 6, worldState: t4.worldState! };
+    // Turn 6: both holy items banish the widow and the party leaves by boat
+    state = {
+      ...state,
+      turnCount: 6,
+      worldState: { ...t4.worldState!, inventory: [...t4.worldState!.inventory, 'ขันน้ำมนต์'] },
+    };
     const end = await generateNextTurn(rubberBlueprint, state, 'ชูแผ่นยันต์');
     expect(end.ended).toBe(true);
     expect(end.worldState?.sceneMap?.currentNodeId).toBe('canal_return');
@@ -761,6 +765,40 @@ describe('AI Director pure helpers and guardrails', () => {
     const fled = await generateNextTurn(rubberBlueprint, state, 'วิ่งลงบันไดกลับไปพลิกเรือแล้วพายหนี');
     expect(fled.ended).toBe(true);
     expect(fled.worldState?.sceneMap?.currentNodeId).toBe('canal_return');
+  });
+
+  it('fallback route: lantern from the shed, holy water from the back, then banish', async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEYS;
+    delete process.env.IVOICE_OPENAI_BASE_URL;
+
+    const fixture = createRubberPlantationFixture();
+    const blueprint = {
+      ...fixture,
+      initialWorldState: { ...fixture.initialWorldState, inventory: [] },
+    };
+    let state = createGameState(blueprint);
+    const play = async (input: string) => {
+      const turn = await generateNextTurn(blueprint, state, input);
+      state = { ...state, turnCount: state.turnCount + 1, worldState: turn.worldState! };
+      return turn;
+    };
+
+    await play('ขึ้นฝั่ง');
+    const shed = await play('แวะโรงเก็บน้ำยางข้างทางก่อน');
+    expect(shed.worldState?.sceneMap?.currentNodeId).toBe('latex_shed');
+    expect(shed.worldState?.inventory.some((i) => i.includes('ตะเกียง'))).toBe(true);
+    const back = await play('อ้อมไปดูหลังบ้าน');
+    expect(back.worldState?.sceneMap?.currentNodeId).toBe('house_back');
+    expect(back.worldState?.inventory).toContain('ขันน้ำมนต์');
+    const shrine = await play('ปีนบันไดลิงขึ้นไป');
+    expect(shrine.worldState?.inventory).toContain('แผ่นยันต์');
+    await play('ขึ้นบันได');
+    await play('เข้าห้องนอน');
+    const end = await play('สาดน้ำมนต์แล้วแปะยันต์');
+    expect(end.ended).toBe(true);
+    expect(end.endingId).toBe(blueprint.endings[0].id);
+    expect(end.worldState?.mistakes ?? 0).toBe(0);
   });
 
   it('shows the drifted flashlight on the riverbank only when the player left it', async () => {

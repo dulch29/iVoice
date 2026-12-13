@@ -1036,7 +1036,7 @@ export function GameStage() {
           <div
             data-testid="stage-scene-bg"
             className={`absolute inset-0 bg-cover bg-center transition-opacity duration-300 ${
-              lightsOut ? 'opacity-20' : 'opacity-30'
+              lightsOut ? 'opacity-70' : 'opacity-90'
             }`}
             style={{ backgroundImage: `url(${backdropUrl})` }}
           />
@@ -1046,7 +1046,7 @@ export function GameStage() {
             className="absolute inset-0"
             style={{
               background:
-                'radial-gradient(ellipse at center, rgba(9,9,11,0.55) 0%, rgba(9,9,11,0.92) 72%, rgba(9,9,11,0.98) 100%)',
+                'radial-gradient(ellipse at center, rgba(9,9,11,0.25) 0%, rgba(9,9,11,0.55) 72%, rgba(9,9,11,0.8) 100%)',
             }}
           />
         )}

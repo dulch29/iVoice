@@ -21,6 +21,10 @@ import type {
 import { normalizeVoiceActionText } from '@/lib/story/action-normalizer';
 import { applyMapDelta } from '@/lib/story/scene-map';
 import {
+  applyRubberSceneRules,
+  mustReachBedroomFirst,
+} from '@/stories/rubber-plantation-rules';
+import {
   getGeminiKeyCount,
   runWithGeminiKeyFailover,
 } from './gemini-keys';
@@ -2022,7 +2026,12 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       parsed.endingId,
       parsed.endingTitle
     );
-    const prematureVictoryBlocked =
+    const isRubber = blueprint.id === 'rubber-plantation';
+    const needsBedroom =
+      isRubber &&
+      parsed.ended &&
+      mustReachBedroomFirst(parsed.endingId, nextWorld.sceneMap, nextWorld.minutesLeft);
+    const genericVictoryBlocked =
       parsed.ended &&
       nextWorld.minutesLeft > 0 &&
       !earnedDivergedEscape &&
@@ -2032,6 +2041,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
           ((nextWorld.offScript?.escapeProgress ?? 0) < 100 ||
             state.turnCount < 2)
         : protectedEndingAttempt && (state.turnCount < 4 || totalClues < 2));
+    const prematureVictoryBlocked = genericVictoryBlocked || needsBedroom;
 
     const shouldEnd =
       !prematureVictoryBlocked && (parsed.ended || nextWorld.minutesLeft <= 0);
@@ -2056,7 +2066,25 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     let sanitizedSegments: NarrationSegment[];
     let safeChoices: StoryChoice[];
 
-    if (prematureVictoryBlocked) {
+    if (needsBedroom) {
+      sanitizedSegments = [
+        {
+          speaker: 'narrator',
+          mood: 'panic',
+          deliveryNote: 'กระซิบตื่นตระหนกแบบไพม่อน',
+          text: 'ยังไม่จบนะ! ผีแม่ม่ายถอยพรวดเข้าไปในห้องนอนแล้ว ต้องตามเข้าไปสะกดต่อหน้า ไม่งั้นเขากลับมาอีกแน่!',
+          spokenText:
+            '[gasps] ยังไม่จบนะ! ผีแม่ม่ายถอยพรวดเข้าไปในห้องนอนแล้ว... ต้องตามเข้าไปสะกดต่อหน้า ไม่งั้นเขากลับมาอีกแน่!',
+          pauseMs: 500,
+          sfx: 'wood_creak',
+        },
+      ];
+      safeChoices = [
+        { id: 'c1', label: 'สาดน้ำมนต์แล้วแปะแผ่นยันต์ใส่ผีแม่ม่ายตรงหน้า' },
+        { id: 'c2', label: 'ยกของขลังกันไว้แล้วลองคุยกับผีแม่ม่าย' },
+        { id: 'c3', label: 'ถอยลงบันไดแล้วหนีกลับไปที่เรือ' },
+      ];
+    } else if (prematureVictoryBlocked) {
       const interruption = buildPrematureEndingInterruption(blueprint, nextWorld);
       sanitizedSegments = interruption.segments;
       safeChoices = interruption.choices;
@@ -2139,6 +2167,22 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
           ? buildFallbackClimaxCrisis(blueprint, nextWorld)
           : undefined))
       : undefined;
+
+    if (isRubber && nextWorld.sceneMap) {
+      nextWorld.sceneMap = applyRubberSceneRules(nextWorld.sceneMap, {
+        previousNodeId: currentWorld.sceneMap?.currentNodeId,
+        inventory: nextWorld.inventory,
+        endingId: shouldEnd ? finalEnding?.id : undefined,
+        forceBedroom: needsBedroom,
+      });
+      const zone = nextWorld.sceneMap.nodes.find(
+        (n) => n.id === nextWorld.sceneMap?.currentNodeId
+      );
+      if (zone && nextWorld.sceneMap.currentNodeId !== currentWorld.sceneMap?.currentNodeId) {
+        nextWorld.location = zone.id;
+        nextWorld.locationLabel = zone.label;
+      }
+    }
 
     logDirectorTelemetry({
       storyId: blueprint.id,

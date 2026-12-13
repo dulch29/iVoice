@@ -93,11 +93,14 @@ export const RUBBER_PLANTATION_BLUEPRINT: StoryBlueprint = {
   ambience: 'forest',
   backgroundImage: '/images/rubber-house/canal-boat.jpg',
   locationImages: {
-    canal_boat: '/images/rubber-house/canal-boat.jpg',
-    riverbank: '/images/rubber-house/riverbank.jpg',
+    canal_boat: '/images/rubber-house/canal-boat-capsized.jpg',
+    canal_return: '/images/rubber-house/canal-boat.jpg',
+    riverbank: '/images/rubber-house/riverbank-clear.jpg',
+    riverbank_flashlight: '/images/rubber-house/riverbank.jpg',
     house_front: '/images/rubber-house/house-front.jpg',
     floor1_shrine: '/images/rubber-house/floor1-shrine.jpg',
-    floor2_widow: '/images/rubber-house/floor2-widow.jpg',
+    floor2_hall: '/images/rubber-house/floor2-widow.jpg',
+    floor2_widow: '/images/rubber-house/floor2-bedroom.jpg',
   },
   companionMode: {
     enabled: true,
@@ -107,12 +110,17 @@ export const RUBBER_PLANTATION_BLUEPRINT: StoryBlueprint = {
     speechStyle:
       'ภาษาไทยพูดธรรมชาติ เป็นกันเอง มีมุกตบรับส่งเวลาผู้เล่นปั่น บรรยายสิ่งที่เห็นตรงหน้าแบบสดๆ และถามจี้ให้ตัดสินใจ',
   },
-  truthSheet: `ความจริงและโครงสร้างฉาก 5 โซน (Truth Sheet — Panic Comedy + Supernatural Survival):
+  truthSheet: `ความจริงและโครงสร้างฉาก 6 โซน (Truth Sheet — Panic Comedy + Supernatural Survival):
 1. โซน canal_boat (คลองมืดกลางป่ายาง, imageKey: "canal_boat"): จุดเริ่มต้น เรือไม้คว่ำ มี "ไม้พายเปียกน้ำ" อยู่ในมือผู้เล่นแล้ว และมี "ไฟฉายกันน้ำ" ลอยอยู่ข้างกราบเรือ ถ้าผู้เล่นไม่เก็บไฟฉาย ทางเดินในป่ายางและชั้นหนึ่งจะมืดและสำรวจยากขึ้น
 2. โซน riverbank (ริมตลิ่งป่ายาง, imageKey: "riverbank"): ตลิ่งโคลนลื่น มีรอยเท้าเก่าและทางเดินตัดผ่านต้นยางมุ่งสู่แสงไฟริบหรี่จากบ้านไม้สองชั้น ไพม่อนสามารถบินล่วงหน้าไปสอดแนมหน้าบ้านให้ได้
 3. โซน house_front (หน้าบ้านร้างกลางป่ายาง, imageKey: "house_front"): บ้านไม้ยกพื้นสองชั้นทรุดโทรม เมื่อเข้าใกล้ฝูงค้างคาวจะบินแตกฮือ (bats_flutter) ประตูไม้หน้าบ้านแง้มอยู่เล็กน้อยและมีเสียงกระซิบกับเสียงไม้ลั่นดังลงมาจากชั้นสอง
 4. โซน floor1_shrine (ห้องพระชั้นหนึ่ง, imageKey: "floor1_shrine"): ห้องโถงชั้นล่างที่มีหิ้งพระเก่าฝุ่นหนา ซ่อนไอเทมสำคัญ 3 ชิ้น ได้แก่ "แผ่นยันต์", "ขันน้ำมนต์" และ "ไม้หน้าสาม" ที่พิงอยู่ข้างบันไดขึ้นชั้นสอง
-5. โซน floor2_widow (ชั้นสองห้องผีแม่ม่าย, imageKey: "floor2_widow"): ที่พำนักของ "ผีแม่ม่าย" เจ้าของบ้านร้างที่หวงแหนบ้านและต้องการหาคนอยู่เป็นเพื่อนชั่วนิรันดร์
+5. โซน floor2_hall (ทางเดินชั้นสอง, imageKey: "floor2_hall"): ขึ้นบันไดแล้วต้องผ่านทางเดินไม้ยาวก่อนเสมอ เห็นเงาผู้หญิงยืนนิ่งอยู่สุดทางเดิน ยังถอยกลับได้
+6. โซน floor2_widow (ห้องนอนผีแม่ม่ายชั้นสอง, imageKey: "floor2_widow"): ที่พำนักของ "ผีแม่ม่าย" เจ้าของบ้านร้างที่หวงแหนบ้านและต้องการหาคนอยู่เป็นเพื่อนชั่วนิรันดร์
+
+กฎภาพฉากตามสถานการณ์ (ส่ง discoverNodes ของโหนดเดิมพร้อม imageKey เพื่อเปลี่ยนภาพ):
+- ริมตลิ่ง: ถ้าผู้เล่นยังไม่ได้เก็บไฟฉาย ไฟฉายจะลอยมาเกยตลิ่ง ใช้ id "riverbank" กับ imageKey "riverbank_flashlight" เมื่อเก็บแล้วใช้ imageKey "riverbank"
+- หนีทางคลอง: ถ้าผู้เล่นพลิกเรือกลับมาได้และพายออกไป (ฉากจบหนีรอดหรือปราบผีสำเร็จ) ให้ย้ายไปโหนด id "canal_return" imageKey "canal_return"
 
 กฎการรับมือและ Inventory-Gated Counterplay:
 - หากผู้เล่นมีทั้ง "แผ่นยันต์" และ "ขันน้ำมนต์" ครบใน inventory จะสามารถสาดน้ำมนต์หยุดการเคลื่อนไหวแล้วแปะแผ่นยันต์สะกดผีแม่ม่ายได้สำเร็จ (นำไปสู่ฉากจบ banish_widow_true)
@@ -211,7 +219,7 @@ export const RUBBER_PLANTATION_BLUEPRINT: StoryBlueprint = {
       id: 'escape_rubber_grove',
       title: 'หนีรอดจากป่ายาง (Survival Ending)',
       conditionSummary:
-        'เอาตัวรอดจากบ้านร้างและฝ่าป่ายางออกไปถึงถนนใหญ่ได้สำเร็จ แม้ผีแม่ม่ายจะยังคงเฝ้าบ้านร้างอยู่เบื้องหลัง',
+        'เอาตัวรอดจากบ้านร้าง ออกไปได้ด้วยการพลิกเรือพายหนีหรือฝ่าป่ายางถึงถนนใหญ่ แม้ผีแม่ม่ายจะยังคงเฝ้าบ้านร้างอยู่เบื้องหลัง',
     },
     {
       id: 'trapped_until_dawn',

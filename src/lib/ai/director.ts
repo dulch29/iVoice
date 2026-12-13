@@ -1318,7 +1318,8 @@ function buildRubberPlantationDemoTurn(
 ): DirectorTurnResponse {
   const currentWorld = state.worldState || blueprint.initialWorldState;
   const companionName = blueprint.companionMode?.name || 'ไพม่อน';
-  const nextMinutesLeft = Math.max(0, currentWorld.minutesLeft - 3);
+  // 2 minutes per turn so the six-zone route fits inside the 15-minute limit
+  const nextMinutesLeft = Math.max(0, currentWorld.minutesLeft - 2);
   const clockTime = formatClockForBlueprint(blueprint, nextMinutesLeft);
   const currentBeat = computeBeatFromMinutesLeft(blueprint, nextMinutesLeft);
   const currentNodeId = currentWorld.sceneMap?.currentNodeId ?? currentWorld.location;
@@ -1332,7 +1333,53 @@ function buildRubberPlantationDemoTurn(
   let endingSummary: string | undefined;
   let endingOutcome: EndingOutcome | undefined;
 
-  if (currentNodeId === 'canal_boat') {
+  const grabbedFlashlight =
+    /(คว้า|เก็บ|หยิบ)[^]*ไฟฉาย|ไฟฉาย[^]*(คว้า|เก็บ|หยิบ)/.test(playerInput) &&
+    !/(ไม่|อย่า)(ต้อง)?(คว้า|เก็บ|หยิบ)/.test(playerInput);
+  const hasFlashlight =
+    grabbedFlashlight || currentWorld.inventory.some((item) => item.includes('ไฟฉาย'));
+  const flashlightPickup: SceneMapDelta['upsertItems'] = grabbedFlashlight
+    ? [{ id: 'item_flashlight', name: 'ไฟฉายกันน้ำ', status: 'carried' }]
+    : undefined;
+  const wantsBoatEscape =
+    /(กลับ|หนี)[^]*เรือ|พายเรือ(หนี|ออก)/.test(playerInput) &&
+    !/(ไม่|อย่า)(เพิ่ง)?(กลับ|หนี)/.test(playerInput);
+  const canalReturnNode = {
+    id: 'canal_return',
+    label: 'คลองขากลับ',
+    kind: 'outdoor' as const,
+    status: 'discovered' as const,
+    connectFromNodeId: 'canal_boat',
+    imageKey: 'canal_return',
+  };
+
+  if (wantsBoatEscape && ['house_front', 'floor1_shrine', 'floor2_hall'].includes(currentNodeId)) {
+    const escape = blueprint.endings.find((e) => e.id === 'escape_rubber_grove');
+    ended = true;
+    endingId = escape?.id ?? 'ending_rubber_demo';
+    endingTitle = escape?.title ?? 'หนีรอดจากป่ายาง';
+    endingOutcome = 'good';
+    endingSummary = `คุณวิ่งกลับมาถึงคลอง พลิกเรือขึ้นมาได้ แล้วพายหนีออกจากสวนยางพร้อม${companionName}`;
+    mapDelta = {
+      discoverNodes: [canalReturnNode],
+      moveToNodeId: 'canal_return',
+      threatNodeId: null,
+      scoutNodeId: null,
+      scoutNote: null,
+    };
+    segments = [
+      {
+        speaker: 'narrator',
+        mood: 'calm',
+        deliveryNote: 'โล่งอก หอบเหนื่อยแต่ดีใจแบบไพม่อน',
+        text: `ฮึบ! เรือพลิกกลับมาแล้ว! พายเลย พายๆๆ... ${companionName}เห็นบ้านหลังนั้นเล็กลงเรื่อยๆ แล้ว เรารอดแล้วนะ!`,
+        spokenText: `[sighs] ฮึบ! เรือพลิกกลับมาแล้ว! พายเลย พายๆๆ... ${companionName}เห็นบ้านหลังนั้นเล็กลงเรื่อยๆ แล้ว เรารอดแล้วนะ!`,
+        pauseMs: 600,
+        sfx: 'ending_sting_relief',
+      },
+    ];
+    choices = [];
+  } else if (currentNodeId === 'canal_boat') {
     mapDelta = {
       discoverNodes: [
         {
@@ -1341,7 +1388,7 @@ function buildRubberPlantationDemoTurn(
           kind: 'outdoor',
           status: 'discovered',
           connectFromNodeId: 'canal_boat',
-          imageKey: 'riverbank',
+          imageKey: hasFlashlight ? 'riverbank' : 'riverbank_flashlight',
         },
         {
           id: 'house_front',
@@ -1353,6 +1400,9 @@ function buildRubberPlantationDemoTurn(
         },
       ],
       moveToNodeId: 'riverbank',
+      upsertItems: hasFlashlight
+        ? flashlightPickup
+        : [{ id: 'item_flashlight', name: 'ไฟฉายกันน้ำ', nodeId: 'riverbank', status: 'spotted' }],
       scoutNodeId: 'house_front',
       scoutNote: `${companionName}บินโฉบไปส่องแล้ว! เห็นบ้านไม้สองชั้นเก่าๆ มีไฟสลัวๆ แปลกๆ อยู่หลังแนวยาง`,
     };
@@ -1361,8 +1411,8 @@ function buildRubberPlantationDemoTurn(
         speaker: 'narrator',
         mood: 'tense',
         deliveryNote: 'ตื่นเต้น สดใสแต่แอบขนลุกแบบไพม่อน',
-        text: `ว้าย! เรือเทียบท่าน้ำร้างแล้วนะ ${companionName}บินขึ้นไปดูข้างหน้าให้แวบหนึ่ง เห็นบ้านไม้สองชั้นเก่าๆ ตั้งทะมึนอยู่หลังแนวยางแน่ะ!`,
-        spokenText: `[nervous] ว้าย! เรือเทียบท่าน้ำร้างแล้วนะ... ${companionName}บินขึ้นไปดูข้างหน้าให้แวบหนึ่ง เห็นบ้านไม้สองชั้นเก่าๆ ตั้งทะมึนอยู่หลังแนวยางแน่ะ!`,
+        text: `ว้าย! ขึ้นฝั่งได้สักที! ${companionName}บินขึ้นไปดูข้างหน้าให้แวบหนึ่ง เห็นบ้านไม้สองชั้นเก่าๆ ตั้งทะมึนอยู่หลังแนวยางแน่ะ!`,
+        spokenText: `[nervous] ว้าย! ขึ้นฝั่งได้สักที!... ${companionName}บินขึ้นไปดูข้างหน้าให้แวบหนึ่ง เห็นบ้านไม้สองชั้นเก่าๆ ตั้งทะมึนอยู่หลังแนวยางแน่ะ!`,
         pauseMs: 450,
         sfx: 'water_splash',
       },
@@ -1378,7 +1428,12 @@ function buildRubberPlantationDemoTurn(
     ];
     choices = [
       { id: 'c1', label: 'เดินตามไพม่อนไปที่ลานหน้าบ้านไม้ร้าง' },
-      { id: 'c2', label: 'ส่องไฟฉายสำรวจรอบท่าน้ำก่อน' },
+      {
+        id: 'c2',
+        label: hasFlashlight
+          ? 'ส่องไฟฉายกวาดดูรอบๆ แล้วเดินเข้าสวนยาง'
+          : 'เก็บไฟฉายที่ลอยมาเกยตลิ่งก่อนแล้วเดินต่อ',
+      },
       { id: 'c3', label: 'ตะโกนเรียกดูว่ามีคนอยู่ในบ้านไหม' },
     ];
   } else if (currentNodeId === 'riverbank') {
@@ -1402,6 +1457,7 @@ function buildRubberPlantationDemoTurn(
         },
       ],
       moveToNodeId: 'house_front',
+      upsertItems: flashlightPickup,
       scoutNodeId: 'floor1_shrine',
       scoutNote: `ข้างในชั้นหนึ่งมีหิ้งพระเก่าๆ ${companionName}เห็นแผ่นยันต์สีเหลืองวางอยู่ด้วย!`,
     };
@@ -1419,7 +1475,7 @@ function buildRubberPlantationDemoTurn(
     choices = [
       { id: 'c1', label: 'เข้าไปที่หิ้งพระชั้นหนึ่งเพื่อเก็บแผ่นยันต์' },
       { id: 'c2', label: 'ให้ไพม่อนบินวนดูหน้าต่างชั้นสองก่อน' },
-      { id: 'c3', label: 'ถอยกลับไปเช็กเรือที่ท่าน้ำ' },
+      { id: 'c3', label: 'ถอยกลับไปพลิกเรือแล้วพายหนีเลย' },
     ];
   } else if (currentNodeId === 'house_front') {
     mapDelta = {
@@ -1481,6 +1537,47 @@ function buildRubberPlantationDemoTurn(
       { id: 'c3', label: 'วิ่งฝ่าออกประตูหน้าบ้านกลับไปที่เรือ' },
     ];
   } else if (currentNodeId === 'floor1_shrine') {
+    mapDelta = {
+      discoverNodes: [
+        {
+          id: 'floor2_hall',
+          label: 'ทางเดินชั้นสอง',
+          kind: 'danger',
+          status: 'discovered',
+          connectFromNodeId: 'floor1_shrine',
+          imageKey: 'floor2_hall',
+        },
+        {
+          id: 'floor2_widow',
+          label: 'ห้องนอนชั้นสอง (ผีแม่ม่าย)',
+          kind: 'danger',
+          status: 'hinted',
+          connectFromNodeId: 'floor2_hall',
+          imageKey: 'floor2_widow',
+        },
+      ],
+      moveToNodeId: 'floor2_hall',
+      threatNodeId: 'floor2_hall',
+      scoutNodeId: 'floor2_widow',
+      scoutNote: `สุดทางเดินเป็นห้องนอน... ${companionName}ไม่กล้าบินเข้าไปคนเดียวแล้ว`,
+    };
+    segments = [
+      {
+        speaker: 'narrator',
+        mood: 'eerie',
+        deliveryNote: 'กระซิบเสียงสั่น ไม่กล้าพูดดัง',
+        text: `ชู่ว... อย่าเพิ่งขยับ สุดทางเดินนั่นมีผู้หญิงยืนอยู่... เขายืนนิ่งๆ หันหน้ามาทางเรา ${companionName}ว่าเขารู้แล้วว่าเราขึ้นมา`,
+        spokenText: `[whispers] ชู่ว... อย่าเพิ่งขยับ สุดทางเดินนั่นมีผู้หญิงยืนอยู่... เขายืนนิ่งๆ หันหน้ามาทางเรา... ${companionName}ว่าเขารู้แล้วว่าเราขึ้นมา`,
+        pauseMs: 700,
+        sfx: 'wood_creak',
+      },
+    ];
+    choices = [
+      { id: 'c1', label: 'กลั้นใจเดินตามทางเดินเข้าไปในห้องนอน' },
+      { id: 'c2', label: 'ย่องเลียบผนังตามเข้าไปดูในห้องนอน' },
+      { id: 'c3', label: 'วิ่งลงบันไดกลับไปพลิกเรือแล้วพายหนี' },
+    ];
+  } else if (currentNodeId === 'floor2_hall') {
     const hasTalisman = currentWorld.inventory.some((item) => item.includes('แผ่นยันต์'));
     mapDelta = {
       discoverNodes: [
@@ -1489,7 +1586,7 @@ function buildRubberPlantationDemoTurn(
           label: 'ห้องนอนชั้นสอง (ผีแม่ม่าย)',
           kind: 'danger',
           status: 'discovered',
-          connectFromNodeId: 'floor1_shrine',
+          connectFromNodeId: 'floor2_hall',
           imageKey: 'floor2_widow',
         },
       ],
@@ -1532,9 +1629,9 @@ function buildRubberPlantationDemoTurn(
     endingSummary = hasTalisman
       ? `คุณใช้แผ่นยันต์ต้านผีแม่ม่ายและพายเรือหนีออกจากสวนยางพร้อม${companionName}ได้อย่างปลอดภัย`
       : `ค่ำคืนในบ้านร้างสวนยางปิดฉากลงท่ามกลางเสียงลมและเงาผีแม่ม่ายที่ไล่ตามมาไม่ลดละ`;
-    mapDelta = {
-      threatNodeId: hasTalisman ? null : 'floor2_widow',
-    };
+    mapDelta = hasTalisman
+      ? { discoverNodes: [canalReturnNode], moveToNodeId: 'canal_return', threatNodeId: null }
+      : { threatNodeId: 'floor2_widow' };
     segments = [
       {
         speaker: 'narrator',

@@ -185,6 +185,7 @@ export const WorldStateSchema = z.object({
   narrativeFrame: NarrativeFrameSchema.optional(),
   offScript: OffScriptStateSchema.optional(),
   sceneMap: SceneMapStateSchema.optional(),
+  mistakes: z.number().int().min(0).max(10).optional(),
 });
 
 export const CastMemberSchema = z.object({

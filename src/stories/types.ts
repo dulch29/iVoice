@@ -194,6 +194,8 @@ export interface WorldState {
   narrativeFrame?: NarrativeFrame;
   offScript?: OffScriptState;
   sceneMap?: SceneMapState;
+  /** Episode-specific failure counter (rubber plantation: wrong moves upstairs) */
+  mistakes?: number;
 }
 
 export interface GameState {

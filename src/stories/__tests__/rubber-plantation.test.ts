@@ -26,7 +26,7 @@ describe('RUBBER_PLANTATION_BLUEPRINT & registry helpers', () => {
     expect(parsed.endings).toHaveLength(4);
   });
 
-  it('has all 8 curated location artwork files on disk in public/', () => {
+  it('has all 10 curated location artwork files on disk in public/', () => {
     const publicDir = join(process.cwd(), 'public');
     const images = RUBBER_PLANTATION_BLUEPRINT.locationImages ?? {};
     expect(Object.keys(images).sort()).toEqual([
@@ -35,7 +35,9 @@ describe('RUBBER_PLANTATION_BLUEPRINT & registry helpers', () => {
       'floor1_shrine',
       'floor2_hall',
       'floor2_widow',
+      'house_back',
       'house_front',
+      'latex_shed',
       'riverbank',
       'riverbank_flashlight',
     ]);

@@ -23,9 +23,13 @@ import { applyMapDelta } from '@/lib/story/scene-map';
 import {
   applyRubberSceneRules,
   cleanRubberText,
+  finalizeRubberTurn,
   hasBanishItems,
   isBanishEnding,
   mustReachBedroomFirst,
+  capPaimonLine,
+  keepFriendlyAddress,
+  polishKongLine,
   paimonGagDirective,
   polishPaimonLine,
 } from '@/stories/rubber-plantation-rules';
@@ -706,6 +710,7 @@ export function applyWorldStateUpdate(
     narrativeFrame: nextFrame,
     ...(nextOffScript ? { offScript: nextOffScript } : {}),
     ...(current.sceneMap ? { sceneMap: current.sceneMap } : {}),
+    ...(current.mistakes !== undefined ? { mistakes: current.mistakes } : {}),
   };
 }
 
@@ -1350,6 +1355,9 @@ function buildRubberPlantationDemoTurn(
   const flashlightPickup: SceneMapDelta['upsertItems'] = grabbedFlashlight
     ? [{ id: 'item_flashlight', name: 'ไฟฉายกันน้ำ', status: 'carried' }]
     : undefined;
+  const hasLightNow = hasFlashlight || currentWorld.inventory.some((item) => item.includes('ตะเกียง'));
+  const wantsShed = /โรงเก็บ|ตะเกียง/.test(playerInput);
+  const wantsBack = /หลังบ้าน|อ้อม|ทางหลัง|บันไดลิง/.test(playerInput);
   const wantsBoatEscape =
     /(กลับ|หนี)[^]*เรือ|พายเรือ(หนี|ออก)/.test(playerInput) &&
     !/(ไม่|อย่า)(เพิ่ง)?(กลับ|หนี)/.test(playerInput);
@@ -1443,9 +1451,89 @@ function buildRubberPlantationDemoTurn(
           ? 'ส่องไฟฉายกวาดดูรอบๆ แล้วเดินเข้าสวนยาง'
           : 'เก็บไฟฉายที่ลอยมาเกยตลิ่งก่อนแล้วเดินต่อ',
       },
-      { id: 'c3', label: 'ตะโกนเรียกดูว่ามีคนอยู่ในบ้านไหม' },
+      {
+        id: 'c3',
+        label: hasFlashlight ? 'อ้อมไปดูหลังบ้าน' : 'แวะโรงเก็บน้ำยางข้างทางก่อน',
+      },
     ];
-  } else if (currentNodeId === 'riverbank') {
+  } else if (currentNodeId === 'riverbank' && wantsShed) {
+    mapDelta = {
+      discoverNodes: [
+        {
+          id: 'latex_shed',
+          label: 'โรงเก็บน้ำยาง',
+          kind: 'room',
+          status: 'discovered',
+          connectFromNodeId: 'riverbank',
+          imageKey: 'latex_shed',
+        },
+      ],
+      moveToNodeId: 'latex_shed',
+      upsertItems: [
+        { id: 'item_lantern', name: 'ตะเกียงเจ้าพายุ', nodeId: 'latex_shed', status: 'carried' },
+      ],
+    };
+    segments = [
+      {
+        speaker: 'narrator',
+        mood: 'tense',
+        deliveryNote: 'ดีใจแต่ยังขนลุกแบบไพม่อน',
+        text: `โรงเก็บน้ำยางกลิ่นแรงชะมัด! แต่ดูนี่ ตะเกียงเจ้าพายุแขวนอยู่ที่เสา มีไม้ขีดด้วย จุดติดแล้ว สว่างกว่าไฟฉายอีก ไพม่อนขอค่าจ้างเป็นขนมนะ!`,
+        spokenText: `[gasps] โรงเก็บน้ำยางกลิ่นแรงชะมัด! แต่ดูนี่... ตะเกียงเจ้าพายุแขวนอยู่ที่เสา มีไม้ขีดด้วย จุดติดแล้ว! ไพม่อนขอค่าจ้างเป็นขนมนะ!`,
+        pauseMs: 450,
+        sfx: 'wood_creak',
+      },
+    ];
+    choices = [
+      { id: 'c1', label: 'เดินไปที่ลานหน้าบ้านไม้ร้าง' },
+      { id: 'c2', label: 'อ้อมไปดูหลังบ้าน' },
+      { id: 'c3', label: 'ส่องตะเกียงดูรอบโรงเก็บยางอีกนิด' },
+    ];
+  } else if ((currentNodeId === 'riverbank' || currentNodeId === 'latex_shed') && wantsBack) {
+    mapDelta = {
+      discoverNodes: [
+        {
+          id: 'house_back',
+          label: 'หลังบ้านร้าง',
+          kind: 'landmark',
+          status: 'discovered',
+          connectFromNodeId: currentNodeId,
+          imageKey: 'house_back',
+        },
+        {
+          id: 'floor1_shrine',
+          label: 'หิ้งพระชั้นหนึ่ง',
+          kind: 'room',
+          status: 'hinted',
+          connectFromNodeId: 'house_back',
+          imageKey: 'floor1_shrine',
+        },
+      ],
+      moveToNodeId: 'house_back',
+      upsertItems: [
+        { id: 'item_holy_water', name: 'ขันน้ำมนต์', nodeId: 'house_back', status: 'carried' },
+        ...(flashlightPickup ?? []),
+      ],
+      scoutNodeId: 'floor1_shrine',
+      scoutNote: `บันไดลิงหลังบ้านขึ้นไปโผล่ห้องพระชั้นหนึ่งพอดี ${companionName}เห็นแผ่นยันต์อยู่บนหิ้ง!`,
+    };
+    segments = [
+      {
+        speaker: 'narrator',
+        mood: 'revelation',
+        deliveryNote: 'กระซิบตื่นเต้นแบบไพม่อน',
+        text: `ชู่ว... หลังบ้านเงียบกว่าข้างหน้าเยอะ! ข้างบันไดลิงมีขันน้ำมนต์วางอยู่บนแท่น ไพม่อนเก็บให้แล้ว แต่ประตูข้างบนมีแสงแดงลอดออกมาแปลกๆ นะ`,
+        spokenText: `[whispers] ชู่ว... หลังบ้านเงียบกว่าข้างหน้าเยอะ! ข้างบันไดลิงมีขันน้ำมนต์วางอยู่บนแท่น... ไพม่อนเก็บให้แล้ว แต่ประตูข้างบนมีแสงแดงลอดออกมาแปลกๆ นะ`,
+        pauseMs: 500,
+        sfx: 'wood_creak',
+      },
+    ];
+    choices = [
+      { id: 'c1', label: 'ปีนบันไดลิงขึ้นไปที่ห้องพระชั้นหนึ่ง' },
+      { id: 'c2', label: 'ให้ไพม่อนบินขึ้นไปดูแสงแดงก่อน' },
+      { id: 'c3', label: 'ถอยกลับไปพลิกเรือแล้วพายหนีเลย' },
+    ];
+  } else if (currentNodeId === 'riverbank' || currentNodeId === 'latex_shed') {
     mapDelta = {
       discoverNodes: [
         {
@@ -1453,7 +1541,7 @@ function buildRubberPlantationDemoTurn(
           label: 'ลานหน้าบ้านไม้ร้าง',
           kind: 'landmark',
           status: 'discovered',
-          connectFromNodeId: 'riverbank',
+          connectFromNodeId: currentNodeId,
           imageKey: 'house_front',
         },
         {
@@ -1486,7 +1574,7 @@ function buildRubberPlantationDemoTurn(
       { id: 'c2', label: 'ให้ไพม่อนบินวนดูหน้าต่างชั้นสองก่อน' },
       { id: 'c3', label: 'ถอยกลับไปพลิกเรือแล้วพายหนีเลย' },
     ];
-  } else if (currentNodeId === 'house_front') {
+  } else if (currentNodeId === 'house_front' || currentNodeId === 'house_back') {
     mapDelta = {
       discoverNodes: [
         {
@@ -1494,7 +1582,7 @@ function buildRubberPlantationDemoTurn(
           label: 'หิ้งพระชั้นหนึ่ง',
           kind: 'room',
           status: 'discovered',
-          connectFromNodeId: 'house_front',
+          connectFromNodeId: currentNodeId,
           imageKey: 'floor1_shrine',
         },
         {
@@ -1512,7 +1600,7 @@ function buildRubberPlantationDemoTurn(
           id: 'talisman',
           name: 'แผ่นยันต์',
           nodeId: 'floor1_shrine',
-          status: 'carried',
+          status: hasLightNow ? 'carried' : 'spotted',
           hint: 'แผ่นยันต์กันผีแม่ม่ายจากหิ้งพระชั้นหนึ่ง',
         },
       ],
@@ -1525,8 +1613,12 @@ function buildRubberPlantationDemoTurn(
         speaker: 'narrator',
         mood: 'revelation',
         deliveryNote: 'ดีใจผสมตกใจเสียงสั่นแบบไพม่อน',
-        text: `เย้! เก็บแผ่นยันต์จากหิ้งพระชั้นหนึ่งมาได้แล้ว! แต่เดี๋ยวก่อน... ฝูงค้างคาวเพิ่งบินแตกฮือลงมาจากบันไดชั้นสองเลย!`,
-        spokenText: `[gasps] เย้! เก็บแผ่นยันต์จากหิ้งพระชั้นหนึ่งมาได้แล้ว! แต่เดี๋ยวก่อน... ฝูงค้างคาวเพิ่งบินแตกฮือลงมาจากบันไดชั้นสองเลย!`,
+        text: hasLightNow
+          ? `เย้! เก็บแผ่นยันต์จากหิ้งพระชั้นหนึ่งมาได้แล้ว! แต่เดี๋ยวก่อน... ฝูงค้างคาวเพิ่งบินแตกฮือลงมาจากบันไดชั้นสองเลย!`
+          : `มืดจนมองไม่เห็นอะไรบนหิ้งเลย! ต้องมีไฟฉายหรือตะเกียงก่อน... แล้วฝูงค้างคาวก็บินแตกฮือลงมาจากบันไดชั้นสองอีก!`,
+        spokenText: hasLightNow
+          ? `[gasps] เย้! เก็บแผ่นยันต์จากหิ้งพระชั้นหนึ่งมาได้แล้ว! แต่เดี๋ยวก่อน... ฝูงค้างคาวเพิ่งบินแตกฮือลงมาจากบันไดชั้นสองเลย!`
+          : `[gasps] มืดจนมองไม่เห็นอะไรบนหิ้งเลย! ต้องมีไฟฉายหรือตะเกียงก่อน... แล้วฝูงค้างคาวก็บินแตกฮือลงมาจากบันไดชั้นสองอีก!`,
         pauseMs: 450,
         sfx: 'bats_flutter',
       },
@@ -1627,7 +1719,7 @@ function buildRubberPlantationDemoTurn(
           { id: 'c3', label: 'พยายามเจรจากับผีแม่ม่าย' },
         ];
   } else {
-    const hasTalisman = currentWorld.inventory.some((item) => item.includes('แผ่นยันต์'));
+    const hasTalisman = hasBanishItems(currentWorld.inventory);
     ended = true;
     const chosenEnding = hasTalisman
       ? blueprint.endings[0]
@@ -1636,7 +1728,7 @@ function buildRubberPlantationDemoTurn(
     endingTitle = chosenEnding?.title ?? 'ฝ่าคืนหลอนสวนยาง';
     endingOutcome = hasTalisman ? 'good' : 'bad';
     endingSummary = hasTalisman
-      ? `คุณใช้แผ่นยันต์ต้านผีแม่ม่ายและพายเรือหนีออกจากสวนยางพร้อม${companionName}ได้อย่างปลอดภัย`
+      ? `คุณสาดน้ำมนต์แล้วแปะแผ่นยันต์สะกดผีแม่ม่าย และพายเรือออกจากสวนยางพร้อม${companionName}ได้อย่างปลอดภัย`
       : `ค่ำคืนในบ้านร้างสวนยางปิดฉากลงท่ามกลางเสียงลมและเงาผีแม่ม่ายที่ไล่ตามมาไม่ลดละ`;
     mapDelta = hasTalisman
       ? { discoverNodes: [canalReturnNode], moveToNodeId: 'canal_return', threatNodeId: null }
@@ -1722,7 +1814,11 @@ function runDemoFallback(
   const currentWorld = state.worldState || blueprint.initialWorldState;
 
   if (blueprint.id === 'rubber-plantation') {
-    return buildRubberPlantationDemoTurn(blueprint, state, playerInput);
+    return finalizeRubberTurn(buildRubberPlantationDemoTurn(blueprint, state, playerInput), {
+      prevWorld: currentWorld,
+      playerInput,
+      endings: blueprint.endings,
+    });
   }
 
   if (
@@ -1906,7 +2002,10 @@ export async function generateNextTurn(
       ? formatSceneMapPromptBlock(currentWorld.sceneMap, blueprint.locationImages)
       : '';
 
-    const gagLine = blueprint.id === 'rubber-plantation' ? paimonGagDirective(state.turnCount) : '';
+    const gagLine =
+      blueprint.id === 'rubber-plantation'
+        ? paimonGagDirective(state.turnCount, currentWorld.sceneMap?.currentNodeId, playerInput)
+        : '';
 
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - กรอบการเล่น: ${currentFrame === 'diverged' ? 'กรอบนอก (diverged — ไล่ล่า/เอาตัวรอดเฉพาะหน้า)' : 'กรอบใน (storyline — เส้นเรื่องหลัก)'}
@@ -2223,15 +2322,19 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
 
     if (isRubber) {
       sanitizedSegments = sanitizedSegments.map((seg) => {
-        // The narrator of this episode is Paimon
-        const clean = (value: string) =>
-          seg.speaker === 'narrator'
-            ? polishPaimonLine(cleanRubberText(value))
-            : cleanRubberText(value);
+        // The narrator of this episode is Paimon; Kong is the mint slot
+        const clean = (value: string) => {
+          const base = cleanRubberText(value);
+          if (seg.speaker === 'narrator') return keepFriendlyAddress(polishPaimonLine(base));
+          if (seg.speaker === 'mint') return keepFriendlyAddress(polishKongLine(base));
+          return base;
+        };
+        const lines = { text: clean(seg.text), spokenText: seg.spokenText ? clean(seg.spokenText) : undefined };
+        const kept = seg.speaker === 'narrator' ? capPaimonLine(lines.text, lines.spokenText) : lines;
         return {
           ...seg,
-          text: clean(seg.text),
-          ...(seg.spokenText ? { spokenText: clean(seg.spokenText) } : {}),
+          text: kept.text,
+          ...(kept.spokenText ? { spokenText: kept.spokenText } : {}),
         };
       });
       safeChoices = safeChoices.map((c) => ({ ...c, label: cleanRubberText(c.label) }));
@@ -2268,7 +2371,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
             : undefined)
       : undefined;
 
-    return {
+    const aiTurn: DirectorTurnResponse = {
       clockTime,
       currentBeat,
       tensionDelta: effectiveTensionDelta,
@@ -2295,6 +2398,9 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       endingOutcome: resolvedEndingOutcome,
       mode: 'gemini',
     };
+    return isRubber
+      ? finalizeRubberTurn(aiTurn, { prevWorld: currentWorld, playerInput, endings: blueprint.endings })
+      : aiTurn;
   } catch (error) {
     console.warn('[iVoice Director] Game Master fallback to demo:', error);
     const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);

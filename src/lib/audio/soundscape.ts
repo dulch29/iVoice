@@ -25,6 +25,11 @@ const SFX_URLS: Partial<Record<Exclude<SfxCue, 'none'>, string>> = {
   radio_static: '/audio/sfx/radio_static.mp3',
   car_horn_distant: '/audio/sfx/car_horn_distant.mp3',
   brakes_screech: '/audio/sfx/brakes_screech.mp3',
+  // Forest cues: CC0 recordings from freesound.org (553563, 352899, 590171, 37873)
+  water_splash: '/audio/sfx/water_splash.wav',
+  bats_flutter: '/audio/sfx/bats_flutter.wav',
+  wood_creak: '/audio/sfx/wood_creak.wav',
+  jungle_wind: '/audio/sfx/jungle_wind.mp3',
 };
 
 const SFX_GAIN_SCALE: Record<Exclude<SfxCue, 'none'>, number> = {

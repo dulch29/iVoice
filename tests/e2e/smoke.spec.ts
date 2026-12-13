@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { CLUBROOM_404_BLUEPRINT, createInitialGameState } from '../../src/stories/clubroom-404';
+import { RUBBER_PLANTATION_BLUEPRINT } from '../../src/stories/rubber-plantation';
 import type { RoomPublicView } from '../../src/lib/multiplayer/types';
 import type { DirectorTurnResponse } from '../../src/stories/types';
 
@@ -154,7 +155,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
     await startBtn.click();
 
     // Wait for opening turn choice buttons to appear
-    const firstChoiceLabel = CLUBROOM_404_BLUEPRINT.openingTurn.choices[0].label;
+    const firstChoiceLabel = RUBBER_PLANTATION_BLUEPRINT.openingTurn.choices[0].label;
     await expect(
       page.getByRole('button', { name: firstChoiceLabel })
     ).toBeVisible();
@@ -168,7 +169,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
     expect(stageOverflow).toBeLessThanOrEqual(390);
 
     // Measure every rendered choice button height >= 44px
-    for (const choice of CLUBROOM_404_BLUEPRINT.openingTurn.choices) {
+    for (const choice of RUBBER_PLANTATION_BLUEPRINT.openingTurn.choices) {
       const btn = page.getByRole('button', { name: choice.label });
       await expect(btn).toBeVisible();
       const box = await btn.boundingBox();

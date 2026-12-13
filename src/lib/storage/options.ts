@@ -4,11 +4,14 @@ import { useSyncExternalStore } from 'react';
 
 const OPTIONS_KEY = 'ivoice:options:v1';
 
+export type VisualMode = 'audio-only' | 'visual-minimap';
+
 export interface GameOptions {
   masterVolume: number; // 0 to 1
   vhsEffects: boolean;
   defaultDrivingMode: boolean;
   menuAmbience: boolean;
+  visualMode: VisualMode;
 }
 
 const DEFAULT_OPTIONS: GameOptions = {
@@ -16,6 +19,7 @@ const DEFAULT_OPTIONS: GameOptions = {
   vhsEffects: true,
   defaultDrivingMode: false,
   menuAmbience: true,
+  visualMode: 'visual-minimap',
 };
 
 let cachedRaw: string | null | undefined = undefined;
@@ -57,6 +61,11 @@ export function getGameOptions(): GameOptions {
         typeof parsed.menuAmbience === 'boolean'
           ? parsed.menuAmbience
           : DEFAULT_OPTIONS.menuAmbience,
+      visualMode:
+        parsed.visualMode === 'audio-only' ||
+        parsed.visualMode === 'visual-minimap'
+          ? parsed.visualMode
+          : DEFAULT_OPTIONS.visualMode,
     };
     return cachedOptions;
   } catch {

@@ -34,6 +34,10 @@ export const SfxCueSchema = z.enum([
   'ending_sting_dark',
   'ending_sting_relief',
   'crisis_alarm',
+  'water_splash',
+  'bats_flutter',
+  'wood_creak',
+  'jungle_wind',
 ]);
 
 export const VoiceDspProfileSchema = z.enum([
@@ -53,7 +57,7 @@ export const CastRegisterSchema = z.enum([
   'narrator',
 ]);
 
-export const AmbientProfileSchema = z.enum(['room', 'car', 'condo']);
+export const AmbientProfileSchema = z.enum(['room', 'car', 'condo', 'forest']);
 
 const SAFE_AUDIO_URL_REGEX = /^\/audio\/[a-zA-Z0-9/_-]+\.(mp3|wav|ogg|opus)$/;
 const SAFE_IMAGE_URL_REGEX = /^\/images\/[a-zA-Z0-9/_-]+\.(jpg|jpeg|png|webp)$/;
@@ -81,6 +85,92 @@ export const OffScriptStateSchema = z.object({
   stakes: z.string().min(1).max(240),
 });
 
+export const CompanionConfigSchema = z.object({
+  enabled: z.boolean(),
+  name: z.string().min(1).max(80),
+  personality: z.string().min(1).max(300),
+  speechStyle: z.string().min(1).max(300),
+});
+
+export const MapNodeKindSchema = z.enum(['outdoor', 'room', 'danger', 'landmark']);
+
+export const MapNodeStatusSchema = z.enum(['visited', 'discovered', 'hinted']);
+
+export const MapItemStatusSchema = z.enum(['spotted', 'carried', 'used', 'lost']);
+
+export const SceneMapNodeSchema = z.object({
+  id: z.string().min(1).max(80),
+  label: z.string().min(1).max(120),
+  kind: MapNodeKindSchema,
+  status: MapNodeStatusSchema,
+  gridX: z.number().int(),
+  gridY: z.number().int(),
+  imageKey: z.string().max(120).optional(),
+  description: z.string().max(300).optional(),
+});
+
+export const SceneMapEdgeSchema = z.object({
+  from: z.string().min(1).max(80),
+  to: z.string().min(1).max(80),
+  blocked: z.boolean().optional(),
+});
+
+export const SceneMapItemSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+  nodeId: z.string().min(1).max(80),
+  status: MapItemStatusSchema,
+  hint: z.string().max(240).optional(),
+});
+
+export const SceneMapStateSchema = z.object({
+  currentNodeId: z.string().min(1).max(80),
+  nodes: z.array(SceneMapNodeSchema).max(16),
+  edges: z.array(SceneMapEdgeSchema),
+  items: z.array(SceneMapItemSchema),
+  threatNodeId: z.string().min(1).max(80).optional(),
+  scoutNodeId: z.string().min(1).max(80).optional(),
+  scoutNote: z.string().max(240).optional(),
+});
+
+export const SceneMapDeltaSchema = z.object({
+  moveToNodeId: z.string().min(1).max(80).optional(),
+  discoverNodes: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        label: z.string().min(1).max(120),
+        kind: MapNodeKindSchema,
+        status: z.enum(['discovered', 'hinted']).optional(),
+        connectFromNodeId: z.string().min(1).max(80).optional(),
+        imageKey: z.string().max(120).optional(),
+        description: z.string().max(300).optional(),
+      })
+    )
+    .optional(),
+  blockEdge: z
+    .object({
+      from: z.string().min(1).max(80),
+      to: z.string().min(1).max(80),
+      blocked: z.boolean(),
+    })
+    .optional(),
+  upsertItems: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        name: z.string().min(1).max(120),
+        nodeId: z.string().min(1).max(80).optional(),
+        status: MapItemStatusSchema,
+        hint: z.string().max(240).optional(),
+      })
+    )
+    .optional(),
+  threatNodeId: z.string().min(1).max(80).nullable().optional(),
+  scoutNodeId: z.string().min(1).max(80).nullable().optional(),
+  scoutNote: z.string().max(240).nullable().optional(),
+});
+
 export const WorldStateSchema = z.object({
   location: z.string().max(120),
   locationLabel: z.string().max(120),
@@ -94,6 +184,7 @@ export const WorldStateSchema = z.object({
   minutesLeft: z.number(),
   narrativeFrame: NarrativeFrameSchema.optional(),
   offScript: OffScriptStateSchema.optional(),
+  sceneMap: SceneMapStateSchema.optional(),
 });
 
 export const CastMemberSchema = z.object({
@@ -179,6 +270,8 @@ export const StoryBlueprintSchema = z.object({
   openingSummary: z.string().max(500).optional(),
   ambience: AmbientProfileSchema.optional(),
   backgroundImage: z.string().max(300).regex(SAFE_IMAGE_URL_REGEX).optional(),
+  companionMode: CompanionConfigSchema.optional(),
+  locationImages: z.record(z.string(), z.string().regex(SAFE_IMAGE_URL_REGEX)).optional(),
   truthSheet: z.string().min(1).max(4000),
   initialWorldState: WorldStateSchema,
   cast: z.object({

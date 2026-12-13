@@ -13,6 +13,7 @@ import {
   countKeyCluesFound,
 } from '@/components/CaseTapeSummary';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
+import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
 import { StageNotesDrawer } from '@/components/stage/StageNotesDrawer';
@@ -41,7 +42,7 @@ import {
   useGameOptions,
 } from '@/lib/storage/options';
 import { unlockEnding } from '@/lib/storage/progress';
-import { getStoryBackgroundImage } from '@/stories/registry';
+import { getSceneBackgroundImage } from '@/stories/registry';
 import type { StoryChoice } from '@/stories/types';
 
 const MAX_INPUT_LENGTH = 500;
@@ -875,7 +876,10 @@ export function MultiplayerStage({
   const lightsOut = !gameState.worldState.lightsOn;
   const darkness = 0.3 + (gameState.tension / 100) * 0.2;
   const flickers = lightsOut && gameState.tension >= 50 && gameOptions.vhsEffects;
-  const backdropUrl = getStoryBackgroundImage(blueprint);
+  const isVisualMinimap = gameOptions.visualMode === 'visual-minimap';
+  const backdropUrl = isVisualMinimap
+    ? getSceneBackgroundImage(blueprint, gameState.worldState.sceneMap)
+    : null;
   const channelStatus = isResolving
     ? 'กำลังประมวลผล'
     : isListening
@@ -898,21 +902,24 @@ export function MultiplayerStage({
     >
       {/* Living Scene Backdrop */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
-        {backdropUrl && (
+        {isVisualMinimap && backdropUrl && (
           <div
-            className={`absolute inset-0 bg-cover bg-center transition-opacity duration-700 ${
-              lightsOut ? 'opacity-0' : 'opacity-15'
+            data-testid="stage-scene-bg"
+            className={`absolute inset-0 bg-cover bg-center transition-opacity duration-300 ${
+              lightsOut ? 'opacity-20' : 'opacity-30'
             }`}
             style={{ backgroundImage: `url(${backdropUrl})` }}
           />
         )}
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(ellipse at center, rgba(9,9,11,0.55) 0%, rgba(9,9,11,0.92) 72%, rgba(9,9,11,0.98) 100%)',
-          }}
-        />
+        {isVisualMinimap && (
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse at center, rgba(9,9,11,0.55) 0%, rgba(9,9,11,0.92) 72%, rgba(9,9,11,0.98) 100%)',
+            }}
+          />
+        )}
         {gameState.tension >= 70 && (
           <div
             className="absolute inset-0 transition-opacity duration-700"
@@ -985,6 +992,15 @@ export function MultiplayerStage({
         threatStatus={gameState.worldState.offScript?.threatStatus}
         masterVolume={gameOptions.masterVolume}
         onVolumeChange={handleVolumeChange}
+        visualMode={gameOptions.visualMode}
+        onToggleVisualMode={() =>
+          updateGameOptions({
+            visualMode:
+              gameOptions.visualMode === 'audio-only'
+                ? 'visual-minimap'
+                : 'audio-only',
+          })
+        }
         roomCode={room.code}
         players={room.players}
         readyCount={room.readyCount}
@@ -1103,6 +1119,24 @@ export function MultiplayerStage({
                 );
               })}
           </div>
+        </div>
+      )}
+
+      {isVisualMinimap && gameState.worldState.sceneMap && !gameState.ended && (
+        <div className="relative z-20 mt-2">
+          <MinimalMinimap
+            sceneMap={gameState.worldState.sceneMap}
+            companionName={blueprint.companionMode?.name}
+            disabled={
+              isSubmittingAction ||
+              isResolving ||
+              room.selfHasSubmitted ||
+              gameState.ended
+            }
+            defaultExpanded
+            onSelectNode={(node) => setCustomInput(`เดินไปที่${node.label}`)}
+            onSelectItem={(item) => setCustomInput(`เก็บ${item.name}`)}
+          />
         </div>
       )}
 

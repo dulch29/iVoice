@@ -885,9 +885,13 @@ describe('HorrorAudioEngine', () => {
       'ending_sting_dark',
       'ending_sting_relief',
       'crisis_alarm',
+      'water_splash',
+      'bats_flutter',
+      'wood_creak',
+      'jungle_wind',
     ];
 
-    it('provides procedural foley fallbacks for ALL 21 SFX cues when buffers are absent', async () => {
+    it('provides procedural foley fallbacks for ALL 25 SFX cues when buffers are absent', async () => {
       const engine = new HorrorAudioEngine();
       await engine.init();
 
@@ -902,6 +906,33 @@ describe('HorrorAudioEngine', () => {
         expect(createdNodes, `cue "${cue}" should produce procedural audio`).toBeGreaterThan(0);
       }
 
+      engine.dispose();
+    });
+
+    it('tracks and cleanly stops water_splash, bats_flutter, wood_creak, and jungle_wind via stopAllSfx', async () => {
+      const engine = new HorrorAudioEngine();
+      await engine.init();
+
+      const oscBefore = activeCtx.oscillators.length;
+      const srcBefore = activeCtx.bufferSources.length;
+
+      engine.playSfx('water_splash');
+      engine.playSfx('bats_flutter');
+      engine.playSfx('wood_creak');
+      engine.playSfx('jungle_wind');
+
+      const newOscs = activeCtx.oscillators.slice(oscBefore);
+      const newSrcs = activeCtx.bufferSources.slice(srcBefore);
+      expect(newOscs.length).toBeGreaterThanOrEqual(7);
+      expect(newSrcs.length).toBeGreaterThanOrEqual(4);
+
+      engine.stopAllSfx(80);
+      for (const osc of newOscs) {
+        expect(osc.stopped).toBe(true);
+      }
+      for (const src of newSrcs) {
+        expect(src.stopped).toBe(true);
+      }
       engine.dispose();
     });
 
@@ -1015,6 +1046,41 @@ describe('HorrorAudioEngine', () => {
       const fetchedUrls = fetchMock.mock.calls.map((c) => String(c[0]));
       expect(fetchedUrls).not.toContain('/audio/ambient/condo_night_loop.mp3');
       engine.dispose();
+    });
+
+    it('supports forest ambient profile procedurally without external forest audio fetches', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        arrayBuffer: async () => new ArrayBuffer(0),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const engine = new HorrorAudioEngine();
+      engine.setAmbientProfile('forest');
+      await engine.init();
+      await vi.advanceTimersByTimeAsync(20);
+
+      // Should build soft breeze + cricket shimmer filters without fetching external forest MP3s
+      const fetchedUrls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(fetchedUrls.some((u) => u.includes('forest'))).toBe(false);
+
+      const breezeFilter = activeCtx.filters.find(
+        (f) => f.type === 'lowpass' && f.frequency.value >= 350 && f.frequency.value <= 600
+      );
+      const cricketFilter = activeCtx.filters.find(
+        (f) => f.type === 'bandpass' && f.frequency.value >= 3800 && f.frequency.value <= 4500
+      );
+      expect(breezeFilter).toBeDefined();
+      expect(cricketFilter).toBeDefined();
+
+      // Switching away or disposing stops all forest procedural sources
+      const forestSources = activeCtx.bufferSources.filter((s) => s.loop);
+      expect(forestSources.length).toBeGreaterThanOrEqual(2);
+      engine.dispose();
+      for (const src of forestSources) {
+        expect(src.stopped).toBe(true);
+      }
     });
   });
 });

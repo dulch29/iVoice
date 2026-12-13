@@ -2,12 +2,18 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MultiplayerLobby } from '@/components/MultiplayerLobby';
 import { MultiplayerStage } from '@/components/MultiplayerStage';
+import { StartScreen } from '@/components/StartScreen';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
+import { formatSpeakerLabel } from '@/components/stage/useVoicePlayback';
 import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
+import { getGameOptions, updateGameOptions } from '@/lib/storage/options';
 import { CLUBROOM_404_BLUEPRINT, createInitialGameState } from '@/stories/clubroom-404';
+import { RUBBER_PLANTATION_BLUEPRINT } from '@/stories/rubber-plantation';
+import { createGameState } from '@/stories/state';
 import type { DirectorTurnResponse } from '@/stories/types';
 
 function makeTurn(overrides?: Partial<DirectorTurnResponse>): DirectorTurnResponse {
@@ -672,5 +678,170 @@ describe('Phase C Stage Regression Tests', () => {
     });
     fireEvent.click(flashlightBtn);
     expect(onUseItem).toHaveBeenCalledWith('ไฟฉายพวงกุญแจ');
+  });
+
+  it('hides stage-scene-bg and MinimalMinimap when visualMode is audio-only', async () => {
+    updateGameOptions({ visualMode: 'audio-only' });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+
+    const mockEngine = createMockEngine();
+    const engineRef = { current: mockEngine };
+    const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+
+    const rubberRoom = makeRoom({
+      storyId: RUBBER_PLANTATION_BLUEPRINT.id,
+      storyTitle: RUBBER_PLANTATION_BLUEPRINT.title,
+      storySubtitle: RUBBER_PLANTATION_BLUEPRINT.subtitle,
+      blueprint: RUBBER_PLANTATION_BLUEPRINT,
+      gameState: createGameState(RUBBER_PLANTATION_BLUEPRINT),
+      currentTurn: RUBBER_PLANTATION_BLUEPRINT.openingTurn,
+    });
+
+    render(
+      <MultiplayerStage
+        initialRoom={rubberRoom}
+        playerId="player-secret-12345678"
+        ensureEngine={ensureEngine}
+        engineRef={engineRef}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    expect(screen.queryByTestId('stage-scene-bg')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'แผนที่ย่อ' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders stage-scene-bg and MinimalMinimap in visual-minimap mode and toggles via StageHeader', async () => {
+    updateGameOptions({ visualMode: 'visual-minimap' });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+
+    const mockEngine = createMockEngine();
+    const engineRef = { current: mockEngine };
+    const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+
+    const rubberRoom = makeRoom({
+      storyId: RUBBER_PLANTATION_BLUEPRINT.id,
+      storyTitle: RUBBER_PLANTATION_BLUEPRINT.title,
+      storySubtitle: RUBBER_PLANTATION_BLUEPRINT.subtitle,
+      blueprint: RUBBER_PLANTATION_BLUEPRINT,
+      gameState: createGameState(RUBBER_PLANTATION_BLUEPRINT),
+      currentTurn: RUBBER_PLANTATION_BLUEPRINT.openingTurn,
+    });
+
+    render(
+      <MultiplayerStage
+        initialRoom={rubberRoom}
+        playerId="player-secret-12345678"
+        ensureEngine={ensureEngine}
+        engineRef={engineRef}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    expect(screen.getByTestId('stage-scene-bg')).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: 'แผนที่ย่อ' })
+    ).toBeInTheDocument();
+
+    // Toggling visualMode via StageHeader hides both immediately without resetting stage
+    const toggleBtn = screen.getByRole('button', {
+      name: /โหมดแสดงผล: ภาพ\+แมพ/,
+    });
+    fireEvent.click(toggleBtn);
+
+    expect(getGameOptions().visualMode).toBe('audio-only');
+    expect(screen.queryByTestId('stage-scene-bg')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'แผนที่ย่อ' })
+    ).not.toBeInTheDocument();
+
+    // Toggling back restores both immediately
+    fireEvent.click(
+      screen.getByRole('button', { name: /โหมดแสดงผล: เสียงล้วน/ })
+    );
+    expect(getGameOptions().visualMode).toBe('visual-minimap');
+    expect(screen.getByTestId('stage-scene-bg')).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: 'แผนที่ย่อ' })
+    ).toBeInTheDocument();
+  });
+
+  it('renders visualMode segmented selector in StartScreen and MultiplayerLobby', () => {
+    updateGameOptions({ visualMode: 'visual-minimap' });
+
+    const { unmount } = render(
+      <StartScreen
+        initialStoryId={RUBBER_PLANTATION_BLUEPRINT.id}
+        onNewGame={vi.fn()}
+        onResume={vi.fn()}
+      />
+    );
+
+    const startGroup = screen.getByRole('group', { name: 'โหมดการแสดงผล' });
+    expect(startGroup).toBeInTheDocument();
+
+    const audioBtn = screen.getByRole('button', { name: 'เสียงล้วน' });
+    const visualBtn = screen.getByRole('button', { name: 'ภาพ + แผนที่' });
+    expect(visualBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(audioBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(audioBtn);
+    expect(getGameOptions().visualMode).toBe('audio-only');
+    expect(audioBtn).toHaveAttribute('aria-pressed', 'true');
+
+    unmount();
+
+    render(
+      <MultiplayerLobby
+        initialStoryId={RUBBER_PLANTATION_BLUEPRINT.id}
+        onBack={vi.fn()}
+        onUnlockAudio={vi.fn().mockResolvedValue(undefined)}
+        onEnterStage={vi.fn()}
+      />
+    );
+
+    expect(
+      screen.getByRole('group', { name: 'โหมดการแสดงผล' })
+    ).toBeInTheDocument();
+    const lobbyVisualBtn = screen.getByRole('button', { name: 'ภาพ + แผนที่' });
+    fireEvent.click(lobbyVisualBtn);
+    expect(getGameOptions().visualMode).toBe('visual-minimap');
+    expect(lobbyVisualBtn).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('uses companionMode.name for narrator in formatSpeakerLabel when enabled', () => {
+    expect(formatSpeakerLabel(RUBBER_PLANTATION_BLUEPRINT, 'narrator')).toBe(
+      'ไพม่อน'
+    );
+    const customCompanionBlueprint = {
+      ...CLUBROOM_404_BLUEPRINT,
+      companionMode: {
+        enabled: true,
+        name: 'ไพม่อนตัวจิ๋ว',
+        personality: 'ร่าเริง',
+        speechStyle: 'กันเอง',
+      },
+    };
+    expect(formatSpeakerLabel(customCompanionBlueprint, 'narrator')).toBe(
+      'ไพม่อนตัวจิ๋ว'
+    );
   });
 });

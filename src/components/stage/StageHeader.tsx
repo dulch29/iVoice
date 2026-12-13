@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Car,
+  Headphones,
+  Map,
   ScrollText,
   SlidersHorizontal,
   Volume2,
@@ -12,6 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { RoomPublicPlayer } from '@/lib/multiplayer/types';
+import type { VisualMode } from '@/lib/storage/options';
 
 export function formatCompactLocation(
   episodeTitle: string,
@@ -60,6 +63,8 @@ export interface StageHeaderProps {
   showDrivingMode?: boolean;
   drivingMode?: boolean;
   onToggleDrivingMode?: () => void;
+  visualMode?: VisualMode;
+  onToggleVisualMode?: () => void;
   // Co-op optional props
   roomCode?: string;
   players?: RoomPublicPlayer[];
@@ -94,6 +99,8 @@ export function StageHeader({
   showDrivingMode = false,
   drivingMode = false,
   onToggleDrivingMode,
+  visualMode,
+  onToggleVisualMode,
   roomCode,
   players,
   readyCount,
@@ -211,6 +218,38 @@ export function StageHeader({
             >
               <Car className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">โหมดขับรถ</span>
+            </Button>
+          )}
+
+          {visualMode && onToggleVisualMode && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onToggleVisualMode}
+              aria-pressed={visualMode === 'visual-minimap'}
+              aria-label={
+                visualMode === 'visual-minimap'
+                  ? 'โหมดแสดงผล: ภาพ+แมพ (แตะเพื่อสลับเป็นเสียงล้วน)'
+                  : 'โหมดแสดงผล: เสียงล้วน (แตะเพื่อสลับเป็นภาพ+แมพ)'
+              }
+              className={`min-h-[44px] min-w-[44px] px-2 text-xs ${
+                visualMode === 'visual-minimap'
+                  ? 'text-zinc-200'
+                  : 'text-muted-foreground'
+              }`}
+            >
+              {visualMode === 'audio-only' ? (
+                <>
+                  <Headphones className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">เสียงล้วน</span>
+                </>
+              ) : (
+                <>
+                  <Map className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">ภาพ+แมพ</span>
+                </>
+              )}
             </Button>
           )}
 

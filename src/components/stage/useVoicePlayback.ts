@@ -37,6 +37,13 @@ export function formatSpeakerLabel(
   blueprint: StoryBlueprint,
   speaker: SpeakerId
 ): string {
+  if (
+    speaker === 'narrator' &&
+    blueprint.companionMode?.enabled &&
+    blueprint.companionMode.name.trim()
+  ) {
+    return blueprint.companionMode.name.trim();
+  }
   return blueprint.cast[speaker].name.replace(/\s*\((.+)\)$/, ' · $1');
 }
 
@@ -57,7 +64,7 @@ export function resolveEndingSfx(
 ): 'ending_sting_relief' | 'ending_sting_dark' {
   if (
     endingId &&
-    /(release|truth|dawn|escape|survive|safe|saved|relief|free|good|clean)/i.test(
+    /(release|truth|dawn|escape|survive|safe|saved|relief|free|good|clean|true|banish)/i.test(
       endingId
     )
   ) {

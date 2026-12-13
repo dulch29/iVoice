@@ -17,6 +17,7 @@ import { APARTMENT_904_BLUEPRINT } from '@/stories/apartment-904';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { HIGHWAY_2AM_BLUEPRINT } from '@/stories/highway-2am';
 import { createGameState } from '@/stories/state';
+import type { SceneMapState, StoryBlueprint } from '@/stories/types';
 
 const generateContentMock = vi.fn();
 
@@ -533,5 +534,341 @@ describe('AI Director pure helpers and guardrails', () => {
     for (const c of result) {
       expect('scenarioTier' in c).toBe(false);
     }
+  });
+
+  function createRubberPlantationFixture(): StoryBlueprint {
+    const initialSceneMap: SceneMapState = {
+      currentNodeId: 'canal_boat',
+      nodes: [
+        {
+          id: 'canal_boat',
+          label: 'เรือหางยาวกลางคลองสวนยาง',
+          kind: 'outdoor',
+          status: 'visited',
+          gridX: 0,
+          gridY: 0,
+        },
+        {
+          id: 'riverbank',
+          label: 'ท่าน้ำร้างริมคลอง',
+          kind: 'outdoor',
+          status: 'discovered',
+          gridX: 0,
+          gridY: -1,
+        },
+      ],
+      edges: [{ from: 'canal_boat', to: 'riverbank' }],
+      items: [],
+    };
+
+    return {
+      ...CLUBROOM_404_BLUEPRINT,
+      id: 'rubber-plantation',
+      title: 'บ้านร้างสวนยาง (ผีแม่ม่าย)',
+      subtitle: 'ผจญภัยคืนมืดกับไพม่อน',
+      ambience: 'forest',
+      locationImages: {
+        canal_boat: '/images/rubber-house/canal-boat.jpg',
+        riverbank: '/images/rubber-house/riverbank.jpg',
+        house_front: '/images/rubber-house/house-front.jpg',
+        floor1_shrine: '/images/rubber-house/floor1-shrine.jpg',
+        floor2_widow: '/images/rubber-house/floor2-widow.jpg',
+      },
+      companionMode: {
+        enabled: true,
+        name: 'ไพม่อน',
+        personality: 'ขี้เล่น ขี้กลัวแต่ปากดี ชอบลอยบินสอดส่องนำหน้าและคอยเตือนผู้เล่น',
+        speechStyle: 'แทนตัวเองว่า "ไพม่อน" พูดไว สดใส ตกใจง่าย ชอบแทรกมุกแก้เครียดแต่ไม่ทิ้งจังหวะหลอน',
+      },
+      initialWorldState: {
+        ...CLUBROOM_404_BLUEPRINT.initialWorldState,
+        location: 'canal_boat',
+        locationLabel: 'เรือหางยาวกลางคลองสวนยาง',
+        inventory: ['ไฟฉายกันน้ำ'],
+        sceneMap: initialSceneMap,
+      },
+    };
+  }
+
+  it('injects Paimon companion mode prompt block with eye-witness role, scout mechanic, and inventory-gated encounter rule', () => {
+    const rubberBlueprint = createRubberPlantationFixture();
+    const prompt = buildDirectorSystemPrompt(rubberBlueprint, undefined, 1);
+
+    expect(prompt).toContain('ไพม่อน');
+    expect(prompt).toMatch(/COMPANION MODE|คู่หู/);
+    expect(prompt).toContain('scoutNodeId');
+    expect(prompt).toContain('scoutNote');
+    expect(prompt).toMatch(/Inventory-Gated|ไอเทมแก้ทาง|ของติดตัว/);
+    expect(prompt).toContain(rubberBlueprint.companionMode!.personality);
+    expect(prompt).toContain(rubberBlueprint.companionMode!.speechStyle);
+    // Rule 1 must not contradict companion mode by capping narrator to 1 short segment
+    expect(prompt).not.toContain('ใช้ `narrator` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์น');
+
+    // Backwards compatibility: episodes without companionMode must NOT get companion block
+    const clubroomPrompt = buildDirectorSystemPrompt(CLUBROOM_404_BLUEPRINT, undefined, 1);
+    expect(clubroomPrompt).not.toContain('COMPANION MODE');
+    expect(clubroomPrompt).toContain('ใช้ `narrator` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์น');
+  });
+
+  it('applies mapDelta from single Gemini call, updates worldState.sceneMap, syncs inventory, and passes spatial summary in userPrompt', async () => {
+    const rubberBlueprint = createRubberPlantationFixture();
+    const state = {
+      ...createGameState(rubberBlueprint),
+      turnCount: 2,
+    };
+
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: {
+          minutesSpent: 2,
+          tensionDelta: 10,
+        },
+        mapDelta: {
+          discoverNodes: [
+            {
+              id: 'house_front',
+              label: 'ลานหน้าบ้านไม้ร้าง',
+              kind: 'landmark',
+              status: 'discovered',
+              connectFromNodeId: 'riverbank',
+            },
+            {
+              id: 'floor1_shrine',
+              label: 'หิ้งพระชั้นหนึ่ง',
+              kind: 'room',
+              status: 'hinted',
+              connectFromNodeId: 'house_front',
+            },
+          ],
+          moveToNodeId: 'house_front',
+          upsertItems: [
+            {
+              id: 'talisman',
+              name: 'แผ่นยันต์',
+              nodeId: 'house_front',
+              status: 'carried',
+              hint: 'แผ่นยันต์สีเหลืองเก่าๆ สำหรับกันผีแม่ม่าย',
+            },
+          ],
+          scoutNodeId: 'floor1_shrine',
+          scoutNote: 'ไพม่อนบินโฉบไปดูตรงหิ้งพระแล้ว เห็นธูปเพิ่งดับสดๆ ร้อนๆ เลย!',
+          threatNodeId: 'floor1_shrine',
+        },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'tense',
+            deliveryNote: 'ตื่นเต้น กระซิบเร็วแบบไพม่อน',
+            text: 'เฮ้ย! ไพม่อนเจอแผ่นยันต์ตกอยู่หน้าบ้าน เก็บไว้ก่อนเลยนะ!',
+            spokenText: '[nervous] เฮ้ย! ไพม่อนเจอแผ่นยันต์ตกอยู่หน้าบ้าน เก็บไว้ก่อนเลยนะ!',
+            pauseMs: 400,
+            sfx: 'wood_creak',
+          },
+        ],
+        choices: [
+          { id: 'c1', label: 'เดินเข้าหิ้งพระชั้นหนึ่ง', scenarioTier: 'best' },
+          { id: 'c2', label: 'ส่องไฟฉายรอบบ้าน', scenarioTier: 'mid' },
+          { id: 'c3', label: 'ตะโกนเรียกคนในบ้าน', scenarioTier: 'worst' },
+        ],
+        ended: false,
+      }),
+    });
+
+    const res = await generateNextTurn(
+      rubberBlueprint,
+      state,
+      'ขึ้นฝั่งเดินไปหน้าบ้านร้างแล้วหยิบแผ่นยันต์'
+    );
+
+    expect(res.mode).toBe('gemini');
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+    const callArgs = generateContentMock.mock.calls[0][0] as { contents: string };
+    expect(callArgs.contents).toContain('canal_boat');
+    expect(callArgs.contents).toContain('riverbank');
+    expect(callArgs.contents).toContain('mapDelta');
+    expect(callArgs.contents).toContain('imageKey');
+    expect(callArgs.contents).toContain('house_front');
+    expect(callArgs.contents).toContain('floor1_shrine');
+    expect(callArgs.contents).toContain('floor2_widow');
+
+    expect(res.worldState?.sceneMap?.currentNodeId).toBe('house_front');
+    expect(res.worldState?.sceneMap?.nodes.some((n) => n.id === 'house_front' && n.status === 'visited')).toBe(true);
+    expect(res.worldState?.sceneMap?.nodes.some((n) => n.id === 'floor1_shrine')).toBe(true);
+    expect(res.worldState?.sceneMap?.scoutNodeId).toBe('floor1_shrine');
+    expect(res.worldState?.sceneMap?.threatNodeId).toBe('floor1_shrine');
+    expect(res.worldState?.inventory).toContain('แผ่นยันต์');
+    expect(res.worldState?.location).toBe('house_front');
+    expect(res.worldState?.locationLabel).toBe('ลานหน้าบ้านไม้ร้าง');
+  });
+
+  it('progresses rubber-plantation demo fallback with Paimon narration, valid sceneMap transitions, and talisman inventory sync', async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEYS;
+    delete process.env.IVOICE_OPENAI_BASE_URL;
+
+    const rubberBlueprint = createRubberPlantationFixture();
+    let state = createGameState(rubberBlueprint);
+
+    // Turn 1: canal_boat -> riverbank
+    const t1 = await generateNextTurn(rubberBlueprint, state, 'พายเรือเข้าฝั่ง');
+    expect(t1.mode).toBe('demo');
+    expect(t1.segments.some((s) => s.speaker === 'narrator' && s.text.includes('ไพม่อน'))).toBe(true);
+    expect(t1.worldState?.sceneMap?.currentNodeId).toBe('riverbank');
+
+    // Turn 2: riverbank -> house_front
+    state = { ...state, turnCount: 2, worldState: t1.worldState! };
+    const t2 = await generateNextTurn(rubberBlueprint, state, 'เดินไปหน้าบ้าน');
+    expect(t2.mode).toBe('demo');
+    expect(t2.worldState?.sceneMap?.currentNodeId).toBe('house_front');
+    expect(
+      t2.worldState?.sceneMap?.nodes.find((n) => n.id === 'house_front')?.imageKey
+    ).toBe('house_front');
+
+    // Turn 3: house_front -> floor1_shrine + แผ่นยันต์
+    state = { ...state, turnCount: 3, worldState: t2.worldState! };
+    const t3 = await generateNextTurn(rubberBlueprint, state, 'เข้าไปดูหิ้งพระชั้นหนึ่ง');
+    expect(t3.mode).toBe('demo');
+    expect(t3.worldState?.sceneMap?.currentNodeId).toBe('floor1_shrine');
+    expect(
+      t3.worldState?.sceneMap?.nodes.find((n) => n.id === 'floor1_shrine')?.imageKey
+    ).toBe('floor1_shrine');
+    expect(t3.worldState?.inventory).toContain('แผ่นยันต์');
+
+    // Turn 4: floor1_shrine -> floor2_widow
+    state = { ...state, turnCount: 4, worldState: t3.worldState! };
+    const t4 = await generateNextTurn(rubberBlueprint, state, 'ขึ้นไปชั้นสอง');
+    expect(t4.mode).toBe('demo');
+    expect(t4.worldState?.sceneMap?.currentNodeId).toBe('floor2_widow');
+    expect(
+      t4.worldState?.sceneMap?.nodes.find((n) => n.id === 'floor2_widow')?.imageKey
+    ).toBe('floor2_widow');
+    expect(t4.worldState?.sceneMap?.threatNodeId).toBe('floor2_widow');
+  });
+
+  it('sanitizes malformed mapDelta subfields without dropping valid entries and preserves explicit null clears', () => {
+    const raw = JSON.stringify({
+      worldStateUpdate: { minutesSpent: 2 },
+      mapDelta: {
+        moveToNodeId: '',
+        blockEdge: null,
+        discoverNodes: [
+          {
+            id: 'house_front',
+            label: 'ก'.repeat(140),
+            kind: 'landmark',
+            status: 'visited',
+            connectFromNodeId: null,
+            imageKey: '',
+            description: 'ข'.repeat(350),
+          },
+          { id: '', label: 'bad node', kind: 'room' },
+          { id: 'bad_kind', label: 'bad kind', kind: 'invalid_kind' },
+        ],
+        upsertItems: [
+          {
+            id: 'talisman',
+            name: 'ค'.repeat(140),
+            nodeId: '',
+            status: 'spotted',
+            hint: 'ง'.repeat(280),
+          },
+          { id: 'bad_item', name: 'broken', status: 'unknown_status' },
+        ],
+        threatNodeId: null,
+        scoutNodeId: null,
+        scoutNote: null,
+      },
+      segments: [
+        {
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'ตื่นเต้น',
+          text: 'ไพม่อนเจอทางเข้าหน้าบ้านแล้ว!',
+          spokenText: 'ไพม่อนเจอทางเข้าหน้าบ้านแล้ว!',
+          pauseMs: 400,
+        },
+      ],
+      choices: [{ id: 'c1', label: 'เดินต่อ' }],
+      ended: false,
+    });
+
+    const sanitized = sanitizeDirectorRawOutput(raw) as {
+      mapDelta?: {
+        moveToNodeId?: string;
+        blockEdge?: unknown;
+        discoverNodes?: Array<{
+          id: string;
+          label: string;
+          status?: string;
+          connectFromNodeId?: string;
+          imageKey?: string;
+          description?: string;
+        }>;
+        upsertItems?: Array<{
+          id: string;
+          name: string;
+          nodeId?: string;
+          hint?: string;
+        }>;
+        threatNodeId?: string | null;
+        scoutNodeId?: string | null;
+        scoutNote?: string | null;
+      };
+    };
+
+    expect(sanitized.mapDelta).toBeDefined();
+    expect(sanitized.mapDelta!.moveToNodeId).toBeUndefined();
+    expect(sanitized.mapDelta!.blockEdge).toBeUndefined();
+    expect(sanitized.mapDelta!.discoverNodes).toHaveLength(1);
+    expect(sanitized.mapDelta!.discoverNodes![0].status).toBe('discovered');
+    expect(sanitized.mapDelta!.discoverNodes![0].label).toHaveLength(120);
+    expect(sanitized.mapDelta!.discoverNodes![0].description).toHaveLength(300);
+    expect(sanitized.mapDelta!.discoverNodes![0].connectFromNodeId).toBeUndefined();
+    expect(sanitized.mapDelta!.discoverNodes![0].imageKey).toBeUndefined();
+    expect(sanitized.mapDelta!.upsertItems).toHaveLength(1);
+    expect(sanitized.mapDelta!.upsertItems![0].name).toHaveLength(120);
+    expect(sanitized.mapDelta!.upsertItems![0].hint).toHaveLength(240);
+    expect(sanitized.mapDelta!.upsertItems![0].nodeId).toBeUndefined();
+    expect(sanitized.mapDelta!.threatNodeId).toBeNull();
+    expect(sanitized.mapDelta!.scoutNodeId).toBeNull();
+    expect(sanitized.mapDelta!.scoutNote).toBeNull();
+  });
+
+  it('does not overwrite worldState.location when mapDelta.moveToNodeId is unknown and ignored by applyMapDelta', async () => {
+    const rubberBlueprint = createRubberPlantationFixture();
+    const state = {
+      ...createGameState(rubberBlueprint),
+      turnCount: 2,
+      worldState: {
+        ...rubberBlueprint.initialWorldState,
+        location: 'custom_spot',
+        locationLabel: 'จุดพักชั่วคราว',
+      },
+    };
+
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 2 },
+        mapDelta: { moveToNodeId: 'unknown_phantom_node' },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'tense',
+            deliveryNote: 'ระวังตัว',
+            text: 'ไพม่อนลองมองหาทางแต่ยังไม่เจอทางไปต่อ',
+            spokenText: 'ไพม่อนลองมองหาทางแต่ยังไม่เจอทางไปต่อ',
+            pauseMs: 400,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'สำรวจต่อ' }],
+        ended: false,
+      }),
+    });
+
+    const res = await generateNextTurn(rubberBlueprint, state, 'เดินไปห้องลับ');
+    expect(res.mode).toBe('gemini');
+    expect(res.worldState?.sceneMap?.currentNodeId).toBe('canal_boat');
+    expect(res.worldState?.location).toBe('custom_spot');
+    expect(res.worldState?.locationLabel).toBe('จุดพักชั่วคราว');
   });
 });

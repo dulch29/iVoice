@@ -137,5 +137,38 @@ export function diffTurnConsequences(
     }
   }
 
+  // 4. Realtime sceneMap discoveries (new areas & spotted items)
+  const nextMap = nextState.worldState.sceneMap;
+  if (nextMap) {
+    const prevMap = prevState.worldState.sceneMap;
+    const prevNodeIds = new Set((prevMap?.nodes ?? []).map((node) => node.id));
+    for (const node of nextMap.nodes) {
+      if (!prevNodeIds.has(node.id)) {
+        items.push({
+          id: `map-node-${node.id}`,
+          label: `พื้นที่ใหม่: ${node.label}`,
+          tone: 'neutral',
+        });
+        break;
+      }
+    }
+
+    const prevKnownItemIds = new Set(
+      (prevMap?.items ?? [])
+        .filter((item) => item.status === 'spotted' || item.status === 'carried')
+        .map((item) => item.id)
+    );
+    for (const item of nextMap.items) {
+      if (item.status === 'spotted' && !prevKnownItemIds.has(item.id)) {
+        items.push({
+          id: `map-item-${item.id}`,
+          label: `พบไอเท็ม: ${item.name}`,
+          tone: 'positive',
+        });
+        break;
+      }
+    }
+  }
+
   return items.slice(0, MAX_CONSEQUENCES_PER_TURN);
 }

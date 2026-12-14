@@ -25,7 +25,11 @@ import {
   resolveEndingSfx,
   useVoicePlayback,
 } from '@/components/stage/useVoicePlayback';
-import { TurnProcessingBeat } from '@/components/TurnProcessingBeat';
+import {
+  buildIdleNudgeLine,
+  IDLE_NUDGE_DELAY_MS,
+  TurnProcessingBeat,
+} from '@/components/TurnProcessingBeat';
 import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -129,6 +133,7 @@ export function MultiplayerStage({
   const [inputFocusSignal, setInputFocusSignal] = useState(0);
   const [rematchEpoch, setRematchEpoch] = useState(0);
   const [dismissedRoleKey, setDismissedRoleKey] = useState<string | null>(null);
+  const [idleNudge, setIdleNudge] = useState<string | null>(null);
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
@@ -141,6 +146,7 @@ export function MultiplayerStage({
   const prevClueCountRef = useRef(initialRoom.gameState.cluesFound.length);
   const prevTurnCountForRoleRef = useRef(initialRoom.gameState.turnCount);
   const lastWhisperRef = useRef<string | null>(null);
+  const nudgedTurnVersionRef = useRef<number | null>(null);
   const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clueToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -781,6 +787,48 @@ export function MultiplayerStage({
     toggleListening,
   } = voiceInput;
 
+  // Diegetic idle nudge if the player sits silent >14s after audio finishes
+  const isIdleNudgeEligible =
+    !gameState.ended &&
+    !isResolving &&
+    !isSubmittingAction &&
+    !room.selfHasSubmitted &&
+    !isPlayingQueue &&
+    !isBuffering &&
+    !isListening &&
+    !isRoleRevealOpen &&
+    crisisSecondsLeft === null &&
+    customInput.trim().length === 0;
+
+  useEffect(() => {
+    if (!isIdleNudgeEligible) {
+      setIdleNudge(null);
+      return;
+    }
+    if (nudgedTurnVersionRef.current === room.turnVersion) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      nudgedTurnVersionRef.current = room.turnVersion;
+      setIdleNudge(
+        buildIdleNudgeLine(
+          blueprint.companionMode?.enabled
+            ? blueprint.companionMode.name
+            : undefined,
+          gameState.worldState.locationLabel,
+          room.turnVersion
+        )
+      );
+    }, IDLE_NUDGE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    isIdleNudgeEligible,
+    room.turnVersion,
+    gameState.worldState.locationLabel,
+    blueprint.companionMode?.enabled,
+    blueprint.companionMode?.name,
+  ]);
+
   const handleLeaveRoom = async () => {
     clearMultiplayerSession();
     interruptQueue();
@@ -1163,6 +1211,12 @@ export function MultiplayerStage({
                 ? room.pendingActionSummaries
                 : undefined
             }
+            companionName={
+              blueprint.companionMode?.enabled
+                ? blueprint.companionMode.name.trim() || undefined
+                : undefined
+            }
+            locationLabel={gameState.worldState.locationLabel}
           />
         ) : activeSegment ? (
           <TypewriterSubtitle
@@ -1410,7 +1464,18 @@ export function MultiplayerStage({
                   กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบนเพื่อตอบโต้ทันที
                 </div>
               ) : (
-                <StageActionBar
+                <>
+                  {idleNudge && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      data-testid="idle-nudge"
+                      className="rounded border border-border bg-[#111114] px-3 py-2 text-left text-xs text-zinc-300"
+                    >
+                      {idleNudge}
+                    </p>
+                  )}
+                  <StageActionBar
                   micSupported={micSupported}
                   isListening={isListening}
                   interimTranscript={interimTranscript}
@@ -1438,6 +1503,7 @@ export function MultiplayerStage({
                   noThaiVoice={noThaiVoice}
                   showFreeformTip={room.turnVersion <= 1}
                 />
+                </>
               )}
 
               {room.isHost && room.readyCount >= 1 && (

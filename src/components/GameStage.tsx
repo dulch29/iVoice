@@ -119,7 +119,10 @@ export function GameStage() {
   const [endingRevealed, setEndingRevealed] = useState(false);
   const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
   const [inputFocusSignal, setInputFocusSignal] = useState(0);
-  const [idleNudge, setIdleNudge] = useState<string | null>(null);
+  const [idleNudge, setIdleNudge] = useState<{
+    turn: number;
+    text: string;
+  } | null>(null);
   const gameOptions = useGameOptions();
 
   const blueprint =
@@ -783,7 +786,6 @@ export function GameStage() {
 
   useEffect(() => {
     if (!isIdleNudgeEligible) {
-      setIdleNudge(null);
       return;
     }
     if (nudgedTurnRef.current === gameState.turnCount) {
@@ -791,17 +793,21 @@ export function GameStage() {
     }
     const timer = window.setTimeout(() => {
       nudgedTurnRef.current = gameState.turnCount;
-      setIdleNudge(
-        buildIdleNudgeLine(
+      setIdleNudge({
+        turn: gameState.turnCount,
+        text: buildIdleNudgeLine(
           blueprint.companionMode?.enabled
             ? blueprint.companionMode.name
             : undefined,
           gameState.worldState.locationLabel,
           gameState.turnCount
-        )
-      );
+        ),
+      });
     }, IDLE_NUDGE_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      setIdleNudge(null);
+    };
   }, [
     isIdleNudgeEligible,
     gameState.turnCount,
@@ -809,6 +815,11 @@ export function GameStage() {
     blueprint.companionMode?.enabled,
     blueprint.companionMode?.name,
   ]);
+
+  const visibleIdleNudge =
+    isIdleNudgeEligible && idleNudge?.turn === gameState.turnCount
+      ? idleNudge.text
+      : null;
 
   useEffect(() => {
     if (
@@ -1302,6 +1313,10 @@ export function GameStage() {
                 value: gameState.trust.knight,
               },
             ]}
+            recapHistory={gameState.history}
+            recapLocationLabels={gameState.worldState.sceneMap?.nodes
+              .filter((n) => n.status === 'visited')
+              .map((n) => n.label)}
             shareCopied={shareCopied}
             onCopyShare={() => void handleCopyShare()}
             onOpenNotes={() => setShowNotes(true)}
@@ -1330,14 +1345,14 @@ export function GameStage() {
             </div>
           ) : (
             <>
-              {idleNudge && (
+              {visibleIdleNudge && (
                 <p
                   role="status"
                   aria-live="polite"
                   data-testid="idle-nudge"
                   className="rounded border border-border bg-[#111114] px-3 py-2 text-left text-xs text-zinc-300"
                 >
-                  {idleNudge}
+                  {visibleIdleNudge}
                 </p>
               )}
               <StageActionBar

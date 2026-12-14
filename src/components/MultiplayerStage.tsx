@@ -133,7 +133,10 @@ export function MultiplayerStage({
   const [inputFocusSignal, setInputFocusSignal] = useState(0);
   const [rematchEpoch, setRematchEpoch] = useState(0);
   const [dismissedRoleKey, setDismissedRoleKey] = useState<string | null>(null);
-  const [idleNudge, setIdleNudge] = useState<string | null>(null);
+  const [idleNudge, setIdleNudge] = useState<{
+    turn: number;
+    text: string;
+  } | null>(null);
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
@@ -802,7 +805,6 @@ export function MultiplayerStage({
 
   useEffect(() => {
     if (!isIdleNudgeEligible) {
-      setIdleNudge(null);
       return;
     }
     if (nudgedTurnVersionRef.current === room.turnVersion) {
@@ -810,17 +812,21 @@ export function MultiplayerStage({
     }
     const timer = window.setTimeout(() => {
       nudgedTurnVersionRef.current = room.turnVersion;
-      setIdleNudge(
-        buildIdleNudgeLine(
+      setIdleNudge({
+        turn: room.turnVersion,
+        text: buildIdleNudgeLine(
           blueprint.companionMode?.enabled
             ? blueprint.companionMode.name
             : undefined,
           gameState.worldState.locationLabel,
           room.turnVersion
-        )
-      );
+        ),
+      });
     }, IDLE_NUDGE_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      setIdleNudge(null);
+    };
   }, [
     isIdleNudgeEligible,
     room.turnVersion,
@@ -828,6 +834,11 @@ export function MultiplayerStage({
     blueprint.companionMode?.enabled,
     blueprint.companionMode?.name,
   ]);
+
+  const visibleIdleNudge =
+    isIdleNudgeEligible && idleNudge?.turn === room.turnVersion
+      ? idleNudge.text
+      : null;
 
   const handleLeaveRoom = async () => {
     clearMultiplayerSession();
@@ -1392,6 +1403,10 @@ export function MultiplayerStage({
             revealedRoles={room.revealedRoles}
             voteVerdict={room.voteVerdict}
             actionTimeline={room.actionTimeline}
+            recapHistory={gameState.history}
+            recapLocationLabels={gameState.worldState.sceneMap?.nodes
+              .filter((n) => n.status === 'visited')
+              .map((n) => n.label)}
             shareCopied={shareCopied}
             onCopyShare={() => void handleCopyShare()}
             onOpenNotes={() => setShowNotes(true)}
@@ -1465,14 +1480,14 @@ export function MultiplayerStage({
                 </div>
               ) : (
                 <>
-                  {idleNudge && (
+                  {visibleIdleNudge && (
                     <p
                       role="status"
                       aria-live="polite"
                       data-testid="idle-nudge"
                       className="rounded border border-border bg-[#111114] px-3 py-2 text-left text-xs text-zinc-300"
                     >
-                      {idleNudge}
+                      {visibleIdleNudge}
                     </p>
                   )}
                   <StageActionBar

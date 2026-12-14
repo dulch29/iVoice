@@ -1,8 +1,11 @@
 'use client';
 
+import { useState } from 'react';
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import type { StoryRecap } from '@/lib/ai/recap-generator';
+import { getApiHeaders } from '@/lib/security/client-auth';
 import type {
   ActionTimelineEntry,
   RevealedPlayerRole,
@@ -61,6 +64,9 @@ export function resolveEndingTier(
   ) {
     return { label: 'Dark Twist', variant: 'crimson' };
   }
+  if (/neutral|trapped_until_dawn|รอดถึงเช้า|ติดแหง็กจนสาง/i.test(combined)) {
+    return { label: 'Neutral Ending', variant: 'default' };
+  }
   if (/escape|survive|รอด|หนี/i.test(combined)) {
     return { label: 'Survival Ending', variant: 'default' };
   }
@@ -85,6 +91,8 @@ export interface CaseTapeSummaryProps {
   revealedRoles?: RevealedPlayerRole[] | null;
   voteVerdict?: VoteVerdict | null;
   actionTimeline?: ActionTimelineEntry[] | null;
+  recapHistory?: Array<{ role: 'user' | 'director'; summary: string }>;
+  recapLocationLabels?: string[];
   shareCopied: boolean;
   onCopyShare: () => void;
   onOpenNotes?: () => void;
@@ -112,6 +120,8 @@ export function CaseTapeSummary({
   revealedRoles,
   voteVerdict,
   actionTimeline,
+  recapHistory,
+  recapLocationLabels,
   shareCopied,
   onCopyShare,
   onOpenNotes,
@@ -131,6 +141,78 @@ export function CaseTapeSummary({
       .filter((r) => r.roleId === 'saboteur')
       .map((r) => r.name)
   );
+
+  const [recap, setRecap] = useState<StoryRecap | null>(null);
+  const [recapExpanded, setRecapExpanded] = useState(false);
+  const [recapLoading, setRecapLoading] = useState(false);
+  const [recapError, setRecapError] = useState<string | null>(null);
+  const [recapCopied, setRecapCopied] = useState(false);
+
+  async function handleGenerateRecap() {
+    if (recap) {
+      setRecapExpanded((prev) => !prev);
+      return;
+    }
+    setRecapLoading(true);
+    setRecapError(null);
+    try {
+      const res = await fetch('/api/story/recap', {
+        method: 'POST',
+        headers: getApiHeaders(),
+        body: JSON.stringify({
+          storyId,
+          storyTitle,
+          clockTime,
+          endingId,
+          endingTitle,
+          endingSummary,
+          cluesCount,
+          peakTension,
+          players,
+          revealedRoles: revealedRoles?.map((r) => ({
+            name: r.name,
+            roleId: r.roleId,
+            roleTitle: r.roleTitle,
+          })),
+          voteVerdict: voteVerdict
+            ? {
+                caughtSaboteur: voteVerdict.caughtSaboteur,
+                summary: voteVerdict.summary,
+              }
+            : null,
+          actionTimeline: actionTimeline ?? undefined,
+          history: recapHistory,
+          locationLabels: recapLocationLabels,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errBody?.error || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as StoryRecap;
+      setRecap(data);
+      setRecapExpanded(true);
+    } catch (err) {
+      setRecapError(
+        err instanceof Error && err.message
+          ? `ไม่สามารถสร้างบทสรุปได้ (${err.message})`
+          : 'ไม่สามารถสร้างบทสรุปได้ในขณะนี้'
+      );
+    } finally {
+      setRecapLoading(false);
+    }
+  }
+
+  async function handleCopyRecap() {
+    if (!recap) return;
+    try {
+      await navigator.clipboard.writeText(recap.shareText);
+      setRecapCopied(true);
+      setTimeout(() => setRecapCopied(false), 2000);
+    } catch {
+      setRecapError('คัดลอกข้อความไม่สำเร็จ ลองเลือกข้อความด้วยตนเอง');
+    }
+  }
 
   return (
     <section
@@ -312,6 +394,112 @@ export function CaseTapeSummary({
           </div>
         </div>
       )}
+
+      <div className="space-y-3 border-t border-zinc-800 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">
+              บทสรุปสไตล์หนังสำหรับแชร์ต่อ
+            </p>
+            <p className="text-xs text-muted-foreground">
+              เรียบเรียงไฮไลต์รอบนี้พร้อมข้อความสำหรับวางใน Discord หรือ LINE
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="min-h-[40px] border border-border"
+            disabled={recapLoading}
+            aria-expanded={recapExpanded}
+            onClick={handleGenerateRecap}
+          >
+            {recapLoading
+              ? 'กำลังเรียบเรียงบทหนัง...'
+              : recap
+                ? recapExpanded
+                  ? 'ซ่อนบทหนังรอบนี้'
+                  : 'แสดงบทหนังรอบนี้'
+                : 'สร้างบทหนัง / สรุปเรื่องรอบนี้'}
+          </Button>
+        </div>
+
+        {recapError && (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            {recapError}
+          </div>
+        )}
+
+        {recap && recapExpanded && (
+          <article
+            aria-label="บทหนังสรุปเรื่องรอบนี้"
+            className="space-y-3 rounded-md border border-border bg-zinc-950/80 p-4 transition-colors duration-150 ease-out"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="crimson">บทหนังรอบนี้</Badge>
+                <Badge variant="default">{recap.mvpTag}</Badge>
+              </div>
+              {recap.mode === 'demo' && (
+                <span className="font-mono text-xs text-muted-foreground">
+                  สรุปอัตโนมัติ
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="text-base font-semibold tracking-tight text-foreground">
+                {recap.headline}
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {recap.logline}
+              </p>
+            </div>
+
+            <p className="text-sm leading-relaxed text-zinc-300">
+              {recap.narrativeRecap}
+            </p>
+
+            {recap.highlights.length > 0 && (
+              <div className="space-y-1.5 border-t border-zinc-800 pt-3">
+                <p className="text-xs font-medium text-muted-foreground">
+                  ฉากพีคประจำรอบ
+                </p>
+                <ul className="space-y-1.5 text-xs text-zinc-300">
+                  {recap.highlights.map((item, idx) => (
+                    <li
+                      key={`${item.moment.slice(0, 24)}-${idx}`}
+                      className="border-l border-zinc-700 pl-2.5 leading-relaxed"
+                    >
+                      {item.actor && (
+                        <span className="font-medium text-foreground">
+                          {item.actor}:{' '}
+                        </span>
+                      )}
+                      {item.moment}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-800 pt-3">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="min-h-[40px] border border-border"
+                onClick={handleCopyRecap}
+              >
+                {recapCopied ? 'คัดลอกสำหรับ Discord / LINE แล้ว' : 'คัดลอกสำหรับ Discord / LINE'}
+              </Button>
+            </div>
+          </article>
+        )}
+      </div>
 
       <div className="flex flex-col gap-3 border-t border-zinc-800 pt-4">
         <div className="flex flex-wrap items-center justify-end gap-2">

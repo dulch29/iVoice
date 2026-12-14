@@ -532,10 +532,17 @@ function randomRoomCode(): string {
   return code;
 }
 
-function formatSpeakerLabel(
+export function formatSpeakerLabel(
   blueprint: StoryBlueprint,
   speaker: SpeakerId
 ): string {
+  if (
+    speaker === 'narrator' &&
+    blueprint.companionMode?.enabled &&
+    blueprint.companionMode.name.trim()
+  ) {
+    return blueprint.companionMode.name.trim();
+  }
   return blueprint.cast[speaker].name.replace(/\s*\((.+)\)$/, ' · $1');
 }
 

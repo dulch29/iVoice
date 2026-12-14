@@ -9,6 +9,7 @@ import { generateNextTurn } from '@/lib/ai/director';
 import {
   castSuspectVote,
   createRoom,
+  formatSpeakerLabel,
   getRoom,
   joinRoom,
   leaveRoom,
@@ -407,6 +408,37 @@ describe('multiplayer/room-store', () => {
       expect(endedRes.room.voteVerdict?.topVoteCount).toBe(2);
       expect(endedRes.room.actionTimeline).toHaveLength(1);
       expect(endedRes.room.actionTimeline![0].actions).toHaveLength(3);
+    });
+  });
+
+  describe('formatSpeakerLabel with companionMode', () => {
+    it('honors blueprint.companionMode.name for narrator speaker and preserves cast names for other speakers', async () => {
+      const created = await createRoom({
+        hostName: 'Host',
+        storyId: 'rubber-plantation',
+      });
+      const bp = created.room.blueprint;
+
+      expect(formatSpeakerLabel(bp, 'narrator')).toBe('ไพม่อน');
+      expect(formatSpeakerLabel(bp, 'mint')).not.toBe('ไพม่อน');
+
+      // When companionMode is disabled, narrator falls back to cast.narrator.name
+      const disabledBp = {
+        ...bp,
+        companionMode: { ...bp.companionMode!, enabled: false },
+      };
+      expect(formatSpeakerLabel(disabledBp, 'narrator')).toBe(
+        bp.cast.narrator.name.replace(/\s*\((.+)\)$/, ' · $1')
+      );
+
+      // Co-op room transcript also uses companion name when narrator speaks
+      await joinRoom(created.code, 'Player2');
+      await startRoom(created.code, created.playerId);
+      const roomView = await getRoom(created.code, created.playerId);
+      const hasCompanionTranscript = roomView!.transcript.some(
+        (entry) => entry.speakerLabel === 'ไพม่อน'
+      );
+      expect(hasCompanionTranscript).toBe(true);
     });
   });
 });

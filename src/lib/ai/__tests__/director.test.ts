@@ -946,4 +946,76 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(res.worldState?.location).toBe('custom_spot');
     expect(res.worldState?.locationLabel).toBe('จุดพักชั่วคราว');
   });
+
+  it('instructs Gemini to emit ElevenLabs eleven_v3 inline acting tags in spokenText while keeping text clean', () => {
+    const prompt = buildDirectorSystemPrompt(CLUBROOM_404_BLUEPRINT, undefined, 2);
+    expect(prompt).toContain('eleven_v3');
+    expect(prompt).toContain('[whispers]');
+    expect(prompt).toContain('[gasps]');
+    expect(prompt).toContain('[nervous]');
+    expect(prompt).toContain('[panicked]');
+    expect(prompt).toContain('[sighs]');
+    expect(prompt).toContain('[laughs]');
+    expect(prompt).toContain('ห้ามมีแท็ก `[...]` อยู่ใน `text` เด็ดขาด');
+  });
+
+  it('synergizes companionMode with Co-op secretRoles without spoiling the saboteur', () => {
+    const rubberBlueprint = createRubberPlantationFixture();
+    const prompt = buildDirectorSystemPrompt(
+      rubberBlueprint,
+      ['มินท์', 'ปอนด์', 'บอส'],
+      2,
+      [
+        { playerName: 'มินท์', roleId: 'survivor', roleTitle: 'ผู้เอาตัวรอด' },
+        { playerName: 'ปอนด์', roleId: 'saboteur', roleTitle: 'หนอนบ่อนไส้' },
+        { playerName: 'บอส', roleId: 'survivor', roleTitle: 'ผู้เอาตัวรอด' },
+      ]
+    );
+
+    expect(prompt).toContain('Companion × Secret Roles');
+    expect(prompt).toContain('ไพม่อน');
+    expect(prompt).toContain('ห้ามหลุดปากสปอยล์หรือเฉลยเด็ดขาดว่า "ปอนด์" เป็นหนอน');
+  });
+
+  it('caps recent history window to 6 entries and passes low-latency Gemini config', async () => {
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 2, tensionDelta: 5 },
+        segments: [
+          {
+            speaker: 'mint',
+            mood: 'tense',
+            deliveryNote: 'กระซิบเร็ว',
+            text: 'ฟังเสียงข้างนอกสิ',
+            spokenText: '[whispers] ฟังเสียงข้างนอกสิ...',
+            pauseMs: 400,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'แนบหูฟังที่ประตู' }],
+        ended: false,
+      }),
+    });
+
+    const longHistory = Array.from({ length: 12 }, (_, idx) => ({
+      role: (idx % 2 === 0 ? 'user' : 'director') as 'user' | 'director',
+      summary: `entry-marker-${idx + 1}`,
+    }));
+    const state = {
+      ...createGameState(CLUBROOM_404_BLUEPRINT),
+      turnCount: 3,
+      history: longHistory,
+    };
+
+    await generateNextTurn(CLUBROOM_404_BLUEPRINT, state, 'เปิดไฟฉาย');
+
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+    const callArg = generateContentMock.mock.calls[0][0] as {
+      contents: string;
+      config: { maxOutputTokens?: number; thinkingConfig?: { thinkingLevel?: string } };
+    };
+    expect(callArg.contents).not.toContain('entry-marker-1\n');
+    expect(callArg.contents).toContain('entry-marker-12');
+    expect(callArg.config.maxOutputTokens).toBe(1400);
+    expect(callArg.config.thinkingConfig?.thinkingLevel).toBe('MINIMAL');
+  });
 });

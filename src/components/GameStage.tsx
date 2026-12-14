@@ -19,6 +19,7 @@ import {
   readMultiplayerSession,
 } from '@/components/MultiplayerStage';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
+import { InventoryPanel } from '@/components/stage/InventoryPanel';
 import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
@@ -113,6 +114,7 @@ export function GameStage() {
   const [peakTension, setPeakTension] = useState(25);
   const [endingRevealed, setEndingRevealed] = useState(false);
   const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
+  const [inputFocusSignal, setInputFocusSignal] = useState(0);
   const gameOptions = useGameOptions();
 
   const blueprint =
@@ -455,6 +457,7 @@ export function GameStage() {
     setEndingRevealed(false);
     setConsequences([]);
     setSkippedCurrent(false);
+    setInputFocusSignal(0);
     setDrivingMode(nextDriving);
     setDrivingPaused(false);
     setStarted(true);
@@ -528,6 +531,7 @@ export function GameStage() {
     setEndingRevealed(run.gameState.ended);
     setConsequences([]);
     setSkippedCurrent(true);
+    setInputFocusSignal(0);
     if (opts?.drivingMode !== undefined) {
       setDrivingMode(micSupported && opts.drivingMode);
     }
@@ -564,15 +568,10 @@ export function GameStage() {
     engineRef.current?.setMasterVolume(volume);
   }, []);
 
-  const handleToggleDrivingMode = () => {
-    if (!micSupported) return;
-    const next = !drivingMode;
-    setDrivingMode(next);
-    setDrivingPaused(false);
-    if (!next) {
-      clearAutoListenDelay();
-    }
-  };
+  const handlePrefillInput = useCallback((text: string) => {
+    setCustomInput(text);
+    setInputFocusSignal((s) => s + 1);
+  }, []);
 
   const handleToggleMic = useCallback(() => {
     setDrivingPaused(false);
@@ -596,6 +595,7 @@ export function GameStage() {
       engineRef.current?.startThinkingLoop();
       setCrisisSecondsLeft(null);
       setTurnError('');
+      setInputFocusSignal(0);
       setPendingActionText(trimmed);
       isLoadingTurnRef.current = true;
       setIsLoadingTurn(true);
@@ -1008,6 +1008,7 @@ export function GameStage() {
   const darkness = 0.3 + (gameState.tension / 100) * 0.2;
   const flickers = lightsOut && gameState.tension >= 50 && gameOptions.vhsEffects;
   const isVisualMinimap = gameOptions.visualMode === 'visual-minimap';
+  const isStoryRunning = isPlayingQueue || isBuffering || isLoadingTurn;
   const backdropUrl = isVisualMinimap
     ? getSceneBackgroundImage(blueprint, gameState.worldState.sceneMap)
     : null;
@@ -1023,12 +1024,298 @@ export function GameStage() {
             ? 'สิ้นสุดเทป'
             : 'ตาคุณโต้ตอบ';
 
+  const goalCard =
+    blueprint.goal && !gameState.ended ? (
+      <button
+        type="button"
+        onClick={() => setShowNotes(true)}
+        aria-label="เปิดดูเป้าหมายและบันทึกเหตุการณ์"
+        className="relative z-20 flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-3 rounded border border-border/70 bg-card/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="line-clamp-2">
+          <span className="font-medium text-zinc-200">เป้าหมาย: </span>
+          {blueprint.goal}
+        </span>
+        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+          ช่วง {Math.min(gameState.currentBeat, blueprint.beats.length)}/
+          {blueprint.beats.length}
+        </span>
+      </button>
+    ) : null;
+
+  const voiceStageSection = (
+    <section className="relative z-20 my-auto flex flex-col items-center gap-6 py-8 text-center">
+      <div className="flex flex-col items-center gap-1">
+        <div className="flex items-center gap-2 text-xs tracking-wide">
+          {isListening && (
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
+              />
+              REC
+            </span>
+          )}
+          <span
+            className={
+              isTapeSpeaking || activeSegment?.mood === 'panic'
+                ? 'font-medium text-red-400'
+                : activeSegment?.mood === 'revelation'
+                  ? 'font-medium text-amber-400'
+                  : 'text-muted-foreground'
+            }
+          >
+            {activeSegment
+              ? formatSpeakerLabel(blueprint, activeSegment.speaker)
+              : 'กำลังรอฟัง...'}
+          </span>
+        </div>
+        <span className="font-mono text-xs text-muted-foreground">
+          {channelStatus}
+        </span>
+      </div>
+
+      <WaveformVisualizer
+        getWaveformData={getWaveformData}
+        isSpeaking={isPlayingQueue && !isBuffering}
+        isListening={isListening}
+        isProcessing={isLoadingTurn}
+        isBuffering={isBuffering}
+        isTape={isTapeSpeaking}
+        tension={gameState.tension}
+      />
+
+      <div className="min-h-20 w-full max-w-lg">
+        {isLoadingTurn ? (
+          <TurnProcessingBeat
+            actions={
+              pendingActionText
+                ? [{ playerName: 'คุณ', text: pendingActionText }]
+                : undefined
+            }
+          />
+        ) : activeSegment ? (
+          <TypewriterSubtitle
+            text={activeSegment.text}
+            isPlaying={isPlayingQueue}
+            mood={activeSegment.mood}
+            instant={skippedCurrent}
+            durationMs={activeDurationMs}
+            isAudioActive={!isBuffering}
+          />
+        ) : isBuffering ? (
+          <TypewriterSubtitle
+            text=""
+            isPlaying={isPlayingQueue}
+            isAudioActive={false}
+          />
+        ) : null}
+      </div>
+
+      {currentTurn.crisis &&
+        crisisSecondsLeft !== null &&
+        !isPlayingQueue &&
+        !isLoadingTurn &&
+        !gameState.ended && (
+          <div
+            role="alert"
+            className="flex w-full max-w-md items-center justify-between gap-4 border-l-2 border-red-700 bg-card px-3 py-2 text-left text-xs"
+          >
+            <span className="text-zinc-200">{currentTurn.crisis.prompt}</span>
+            <span className="shrink-0 font-mono text-red-400">
+              {crisisSecondsLeft}s
+            </span>
+          </div>
+        )}
+
+      {latestClueToast && !gameState.ended && (
+        <p
+          role="status"
+          className="border-l border-zinc-700 pl-3 text-xs text-zinc-300"
+        >
+          เบาะแสใหม่: {latestClueToast}
+        </p>
+      )}
+
+      {consequences.length > 0 && !gameState.ended && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-center gap-2"
+        >
+          {consequences.map((item) => (
+            <span
+              key={item.id}
+              className={`ivoice-popover-enter border-l-2 bg-card/90 px-2.5 py-1 text-xs ${
+                item.tone === 'warning'
+                  ? 'border-red-700 text-red-300'
+                  : item.tone === 'positive'
+                    ? 'border-emerald-600 text-zinc-200'
+                    : 'border-zinc-600 text-muted-foreground'
+              }`}
+            >
+              {item.label}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Dedicated non-nested Driving Mode tap target */}
+      {effectiveDrivingMode && !gameState.ended && (
+        <Button
+          type="button"
+          variant={isListening ? 'default' : 'secondary'}
+          onClick={handleToggleMic}
+          disabled={isLoadingTurn}
+          aria-label="แตะเพื่อพูดหรือแทรกเสียงในโหมดขับรถ"
+          className="min-h-[44px] w-full max-w-md whitespace-normal px-4 py-3 text-xs leading-relaxed"
+        >
+          {drivingPaused
+            ? 'พักโหมดขับรถแล้ว · แตะที่นี่เพื่อฟังต่อ'
+            : 'โหมดขับรถเปิดอยู่ · แตะที่นี่เพื่อพูด (คำสั่ง: "ฟังซ้ำ", "หยุดก่อน", "ขอคำใบ้")'}
+        </Button>
+      )}
+
+      <div className="min-h-[44px] flex items-center justify-center">
+        {isPlayingQueue ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleSkipAudio}
+            aria-label="ข้ามเสียงพากย์ปัจจุบัน"
+            className="min-h-[44px] text-xs text-muted-foreground"
+          >
+            <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+            ข้ามเสียง
+          </Button>
+        ) : (
+          activeSegment &&
+          !isLoadingTurn && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void handleReplayTurn()}
+              aria-label="ฟังเสียงเทิร์นนี้ซ้ำทั้งหมด"
+              className="min-h-[44px] text-xs text-muted-foreground"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              ฟังซ้ำ
+            </Button>
+          )
+        )}
+      </div>
+    </section>
+  );
+
+  const stageFooter = (
+    <footer className="relative z-20 border-t border-border pt-5">
+      {gameState.ended ? (
+        !endingRevealed && (isPlayingQueue || isBuffering) ? (
+          <div
+            role="status"
+            className="flex flex-col items-center gap-1 rounded-md border border-border bg-card/90 px-4 py-4 text-center"
+          >
+            <p className="text-sm font-medium text-zinc-200">
+              กำลังเล่นบทสรุปสุดท้าย...
+            </p>
+            <p className="text-xs text-muted-foreground">
+              รอฟังจนจบ หรือกด “ข้ามเสียง” ด้านบนเพื่อดูผลสรุปทันที
+            </p>
+          </div>
+        ) : (
+          <CaseTapeSummary
+            storyId={blueprint.id}
+            endingIds={blueprint.endings.map((e) => e.id)}
+            endingId={gameState.endingId}
+            storyTitle={blueprint.title}
+            clockTime={gameState.clockTime}
+            endingTitle={gameState.endingTitle}
+            endingSummary={gameState.endingSummary}
+            cluesCount={gameState.cluesFound.length}
+            totalKeyClues={blueprint.keyClues?.length}
+            keyCluesFound={countKeyCluesFound(
+              gameState.cluesFound,
+              blueprint.keyClues
+            )}
+            peakTension={peakTension}
+            castTrust={[
+              { name: blueprint.cast.mint.name, value: gameState.trust.mint },
+              {
+                name: blueprint.cast.knight.name,
+                value: gameState.trust.knight,
+              },
+            ]}
+            shareCopied={shareCopied}
+            onCopyShare={() => void handleCopyShare()}
+            onOpenNotes={() => setShowNotes(true)}
+            primaryActionLabel="เล่นใหม่อีกครั้ง"
+            onPrimaryAction={() => void handleStartGame(blueprint)}
+            secondaryActionLabel="เลือกตลับเทปอื่น"
+            onSecondaryAction={handleBackToMenu}
+          />
+        )
+      ) : (
+        <div className="flex flex-col gap-4">
+          {turnError && (
+            <p role="alert" className="text-center text-xs text-red-400">
+              {turnError}
+            </p>
+          )}
+
+          {isStoryRunning ? (
+            <div
+              role="status"
+              className="rounded-md border border-border bg-card/85 px-4 py-3 text-center text-xs text-muted-foreground"
+            >
+              {isLoadingTurn
+                ? 'กำลังประมวลผลเหตุการณ์...'
+                : 'กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบนเพื่อตอบโต้ทันที'}
+            </div>
+          ) : (
+            <StageActionBar
+              micSupported={micSupported}
+              isListening={isListening}
+              interimTranscript={interimTranscript}
+              micError={micError}
+              onToggleMic={handleToggleMic}
+              micIdleLabel="กดเพื่อพูดโต้ตอบ"
+              customInput={customInput}
+              onCustomInputChange={setCustomInput}
+              maxInputLength={MAX_INPUT_LENGTH}
+              inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำ..."
+              inputAriaLabel="พิมพ์สิ่งที่คุณจะพูดหรือทำ"
+              submitAriaLabel="ส่งคำสั่ง"
+              isDisabled={isLoadingTurn}
+              onSubmitText={(text) => void submitDecision(text)}
+              choices={currentTurn.choices}
+              onSelectChoice={(choice: StoryChoice, index: number) =>
+                void submitDecision(choice.label, index)
+              }
+              inventory={gameState.worldState.inventory}
+              onUseItem={(item) => handlePrefillInput(`ใช้${item} `)}
+              onOpenInventoryDrawer={() => setShowNotes(true)}
+              hideInventoryOnDesktop={isVisualMinimap}
+              focusSignal={inputFocusSignal}
+              voiceProvider={voiceProvider}
+              noThaiVoice={noThaiVoice}
+              showDevVoiceHint
+              showFreeformTip={gameState.turnCount === 0}
+            />
+          )}
+        </div>
+      )}
+    </footer>
+  );
+
   return (
     <div key="view-solo" className="ivoice-page-enter">
       <main
-        className={`mx-auto flex min-h-dvh max-w-2xl flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 ${
-          impactFlash ? 'ivoice-shake' : ''
-        }`}
+        className={`mx-auto flex min-h-dvh flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 ${
+          isVisualMinimap && !gameState.ended
+            ? 'max-w-2xl lg:max-w-7xl'
+            : 'max-w-2xl'
+        } ${impactFlash ? 'ivoice-shake' : ''}`}
       >
       {/* Living Scene Backdrop */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
@@ -1122,50 +1409,7 @@ export function GameStage() {
         threatStatus={gameState.worldState.offScript?.threatStatus}
         masterVolume={gameOptions.masterVolume}
         onVolumeChange={handleVolumeChange}
-        showDrivingMode={micSupported}
-        drivingMode={effectiveDrivingMode}
-        onToggleDrivingMode={handleToggleDrivingMode}
-        visualMode={gameOptions.visualMode}
-        onToggleVisualMode={() =>
-          updateGameOptions({
-            visualMode:
-              gameOptions.visualMode === 'audio-only'
-                ? 'visual-minimap'
-                : 'audio-only',
-          })
-        }
       />
-
-      {blueprint.goal && !gameState.ended && (
-        <button
-          type="button"
-          onClick={() => setShowNotes(true)}
-          aria-label="เปิดดูเป้าหมายและบันทึกเหตุการณ์"
-          className="relative z-20 mt-2 flex w-full cursor-pointer items-center justify-between gap-3 rounded border border-border/70 bg-card/70 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="truncate">
-            <span className="font-medium text-zinc-200">เป้าหมาย: </span>
-            {blueprint.goal}
-          </span>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-            ช่วง {Math.min(gameState.currentBeat, blueprint.beats.length)}/
-            {blueprint.beats.length}
-          </span>
-        </button>
-      )}
-
-      {isVisualMinimap && gameState.worldState.sceneMap && !gameState.ended && (
-        <div className="relative z-20 mt-2">
-          <MinimalMinimap
-            sceneMap={gameState.worldState.sceneMap}
-            companionName={blueprint.companionMode?.name}
-            disabled={isLoadingTurn || gameState.ended}
-            defaultExpanded
-            onSelectNode={(node) => setCustomInput(`เดินไปที่${node.label}`)}
-            onSelectItem={(item) => setCustomInput(`เก็บ${item.name}`)}
-          />
-        </div>
-      )}
 
       <StageNotesDrawer
         open={showNotes}
@@ -1176,255 +1420,46 @@ export function GameStage() {
         transcript={transcript}
       />
 
-      {/* Frameless Center Voice Stage */}
-      <section className="relative z-20 my-auto flex flex-col items-center gap-6 py-8 text-center">
-        <div className="flex flex-col items-center gap-1">
-          <div className="flex items-center gap-2 text-xs tracking-wide">
-            {isListening && (
-              <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
-                />
-                REC
-              </span>
-            )}
-            <span
-              className={
-                isTapeSpeaking || activeSegment?.mood === 'panic'
-                  ? 'font-medium text-red-400'
-                  : activeSegment?.mood === 'revelation'
-                    ? 'font-medium text-amber-400'
-                    : 'text-muted-foreground'
-              }
-            >
-              {activeSegment
-                ? formatSpeakerLabel(blueprint, activeSegment.speaker)
-                : 'กำลังรอฟัง...'}
-            </span>
+      {isVisualMinimap && !gameState.ended ? (
+        <div className="relative z-20 flex flex-1 flex-col gap-4 lg:grid lg:grid-cols-[260px_minmax(0,1fr)_280px] lg:items-start lg:gap-6 lg:py-2">
+          <aside className="order-1 flex flex-col gap-3 lg:order-none lg:sticky lg:top-6">
+            {goalCard}
+            <InventoryPanel
+              items={gameState.worldState.inventory}
+              onUseItem={(item) => handlePrefillInput(`ใช้${item} `)}
+              disabled={isLoadingTurn || gameState.ended}
+              className="hidden lg:flex"
+            />
+          </aside>
+
+          <div className="order-3 flex min-w-0 flex-1 flex-col justify-between lg:order-none lg:min-h-[calc(100dvh-10rem)]">
+            {voiceStageSection}
+            {stageFooter}
           </div>
-          <span className="font-mono text-xs text-muted-foreground">
-            {channelStatus}
-          </span>
-        </div>
 
-        <WaveformVisualizer
-          getWaveformData={getWaveformData}
-          isSpeaking={isPlayingQueue && !isBuffering}
-          isListening={isListening}
-          isProcessing={isLoadingTurn}
-          isBuffering={isBuffering}
-          isTape={isTapeSpeaking}
-          tension={gameState.tension}
-        />
-
-        <div className="min-h-20 w-full max-w-lg">
-          {isLoadingTurn ? (
-            <TurnProcessingBeat
-              actions={
-                pendingActionText
-                  ? [{ playerName: 'คุณ', text: pendingActionText }]
-                  : undefined
-              }
-            />
-          ) : activeSegment ? (
-            <TypewriterSubtitle
-              text={activeSegment.text}
-              isPlaying={isPlayingQueue}
-              mood={activeSegment.mood}
-              instant={skippedCurrent}
-              durationMs={activeDurationMs}
-              isAudioActive={!isBuffering}
-            />
-          ) : isBuffering ? (
-            <TypewriterSubtitle
-              text=""
-              isPlaying={isPlayingQueue}
-              isAudioActive={false}
-            />
-          ) : null}
-        </div>
-
-        {currentTurn.crisis &&
-          crisisSecondsLeft !== null &&
-          !isPlayingQueue &&
-          !isLoadingTurn &&
-          !gameState.ended && (
-            <div
-              role="alert"
-              className="flex w-full max-w-md items-center justify-between gap-4 border-l-2 border-red-700 bg-card px-3 py-2 text-left text-xs"
-            >
-              <span className="text-zinc-200">{currentTurn.crisis.prompt}</span>
-              <span className="shrink-0 font-mono text-red-400">
-                {crisisSecondsLeft}s
-              </span>
-            </div>
-          )}
-
-        {latestClueToast && !gameState.ended && (
-          <p
-            role="status"
-            className="border-l border-zinc-700 pl-3 text-xs text-zinc-300"
-          >
-            เบาะแสใหม่: {latestClueToast}
-          </p>
-        )}
-
-        {consequences.length > 0 && !gameState.ended && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-center gap-2"
-          >
-            {consequences.map((item) => (
-              <span
-                key={item.id}
-                className={`ivoice-popover-enter border-l-2 bg-card/90 px-2.5 py-1 text-xs ${
-                  item.tone === 'warning'
-                    ? 'border-red-700 text-red-300'
-                    : item.tone === 'positive'
-                      ? 'border-emerald-600 text-zinc-200'
-                      : 'border-zinc-600 text-muted-foreground'
-                }`}
-              >
-                {item.label}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Dedicated non-nested Driving Mode tap target */}
-        {effectiveDrivingMode && !gameState.ended && (
-          <Button
-            type="button"
-            variant={isListening ? 'default' : 'secondary'}
-            onClick={handleToggleMic}
-            disabled={isLoadingTurn}
-            aria-label="แตะเพื่อพูดหรือแทรกเสียงในโหมดขับรถ"
-            className="min-h-[44px] w-full max-w-md whitespace-normal px-4 py-3 text-xs leading-relaxed"
-          >
-            {drivingPaused
-              ? 'พักโหมดขับรถแล้ว · แตะที่นี่เพื่อฟังต่อ'
-              : 'โหมดขับรถเปิดอยู่ · แตะที่นี่เพื่อพูด (คำสั่ง: "ฟังซ้ำ", "หยุดก่อน", "ขอคำใบ้")'}
-          </Button>
-        )}
-
-        <div className="min-h-[44px] flex items-center justify-center">
-          {isPlayingQueue ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleSkipAudio}
-              aria-label="ข้ามเสียงพากย์ปัจจุบัน"
-              className="min-h-[44px] text-xs text-muted-foreground"
-            >
-              <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
-              ข้ามเสียง
-            </Button>
-          ) : (
-            activeSegment &&
-            !isLoadingTurn && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => void handleReplayTurn()}
-                aria-label="ฟังเสียงเทิร์นนี้ซ้ำทั้งหมด"
-                className="min-h-[44px] text-xs text-muted-foreground"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                ฟังซ้ำ
-              </Button>
-            )
+          {gameState.worldState.sceneMap && (
+            <aside className="order-2 lg:order-none lg:sticky lg:top-6">
+              <MinimalMinimap
+                sceneMap={gameState.worldState.sceneMap}
+                companionName={blueprint.companionMode?.name}
+                disabled={isLoadingTurn || gameState.ended}
+                onSelectNode={(node) =>
+                  handlePrefillInput(`เดินไปที่${node.label}`)
+                }
+                onSelectItem={(item) =>
+                  handlePrefillInput(`เก็บ${item.name}`)
+                }
+              />
+            </aside>
           )}
         </div>
-      </section>
-
-      {/* Voice-First Interaction Footer */}
-      <footer className="relative z-20 border-t border-border pt-5">
-        {gameState.ended ? (
-          !endingRevealed && (isPlayingQueue || isBuffering) ? (
-            <div
-              role="status"
-              className="flex flex-col items-center gap-1 rounded-md border border-border bg-card/90 px-4 py-4 text-center"
-            >
-              <p className="text-sm font-medium text-zinc-200">
-                กำลังเล่นบทสรุปสุดท้าย...
-              </p>
-              <p className="text-xs text-muted-foreground">
-                รอฟังจนจบ หรือกด “ข้ามเสียง” ด้านบนเพื่อดูผลสรุปทันที
-              </p>
-            </div>
-          ) : (
-            <CaseTapeSummary
-              storyId={blueprint.id}
-              endingIds={blueprint.endings.map((e) => e.id)}
-              endingId={gameState.endingId}
-              storyTitle={blueprint.title}
-              clockTime={gameState.clockTime}
-              endingTitle={gameState.endingTitle}
-              endingSummary={gameState.endingSummary}
-              cluesCount={gameState.cluesFound.length}
-              totalKeyClues={blueprint.keyClues?.length}
-              keyCluesFound={countKeyCluesFound(
-                gameState.cluesFound,
-                blueprint.keyClues
-              )}
-              peakTension={peakTension}
-              castTrust={[
-                { name: blueprint.cast.mint.name, value: gameState.trust.mint },
-                {
-                  name: blueprint.cast.knight.name,
-                  value: gameState.trust.knight,
-                },
-              ]}
-              shareCopied={shareCopied}
-              onCopyShare={() => void handleCopyShare()}
-              onOpenNotes={() => setShowNotes(true)}
-              primaryActionLabel="เล่นใหม่อีกครั้ง"
-              onPrimaryAction={() => void handleStartGame(blueprint)}
-              secondaryActionLabel="เลือกตลับเทปอื่น"
-              onSecondaryAction={handleBackToMenu}
-            />
-          )
-        ) : (
-          <div className="flex flex-col gap-4">
-            {turnError && (
-              <p role="alert" className="text-center text-xs text-red-400">
-                {turnError}
-              </p>
-            )}
-
-            <StageActionBar
-              micSupported={micSupported}
-              isListening={isListening}
-              interimTranscript={interimTranscript}
-              micError={micError}
-              onToggleMic={handleToggleMic}
-              micIdleLabel="กดเพื่อพูดโต้ตอบ"
-              customInput={customInput}
-              onCustomInputChange={setCustomInput}
-              maxInputLength={MAX_INPUT_LENGTH}
-              inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำ..."
-              inputAriaLabel="พิมพ์สิ่งที่คุณจะพูดหรือทำ"
-              submitAriaLabel="ส่งคำสั่ง"
-              isDisabled={isLoadingTurn}
-              onSubmitText={(text) => void submitDecision(text)}
-              choices={currentTurn.choices}
-              onSelectChoice={(choice: StoryChoice, index: number) =>
-                void submitDecision(choice.label, index)
-              }
-              inventory={gameState.worldState.inventory}
-              onUseItem={(item) => setCustomInput(`ใช้${item} `)}
-              onOpenInventoryDrawer={() => setShowNotes(true)}
-              voiceProvider={voiceProvider}
-              noThaiVoice={noThaiVoice}
-              showDevVoiceHint
-              showFreeformTip={gameState.turnCount === 0}
-            />
-          </div>
-        )}
-      </footer>
+      ) : (
+        <>
+          {goalCard}
+          {voiceStageSection}
+          {stageFooter}
+        </>
+      )}
       </main>
     </div>
   );

@@ -13,7 +13,9 @@ import {
   countKeyCluesFound,
 } from '@/components/CaseTapeSummary';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
+import { InventoryPanel } from '@/components/stage/InventoryPanel';
 import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
+import { SecretRoleReveal } from '@/components/stage/SecretRoleReveal';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
 import { StageNotesDrawer } from '@/components/stage/StageNotesDrawer';
@@ -124,14 +126,20 @@ export function MultiplayerStage({
   const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
   const [showSecretRole, setShowSecretRole] = useState(false);
   const [isVoting, setIsVoting] = useState(false);
+  const [inputFocusSignal, setInputFocusSignal] = useState(0);
+  const [rematchEpoch, setRematchEpoch] = useState(0);
+  const [dismissedRoleKey, setDismissedRoleKey] = useState<string | null>(null);
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
   const missCountRef = useRef(0);
   const pollDelayRef = useRef(BASE_POLL_INTERVAL_MS);
+  const mutationSeqRef = useRef(0);
+  const pollAbortRef = useRef<AbortController | null>(null);
   const roomRef = useRef<RoomPublicView>(initialRoom);
   const prevGameStateRef = useRef(initialRoom.gameState);
   const prevClueCountRef = useRef(initialRoom.gameState.cluesFound.length);
+  const prevTurnCountForRoleRef = useRef(initialRoom.gameState.turnCount);
   const lastWhisperRef = useRef<string | null>(null);
   const clueFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clueToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -146,6 +154,15 @@ export function MultiplayerStage({
   const gameState = room.gameState;
   const currentTurn = room.currentTurn;
   const isResolving = room.status === 'resolving';
+  const activeRoleKey = room.selfSecretRole
+    ? `${room.code}:${room.selfSecretRole.id}:${rematchEpoch}`
+    : null;
+  const isRoleRevealOpen = Boolean(
+    room.selfSecretRole &&
+      !gameState.ended &&
+      activeRoleKey !== null &&
+      dismissedRoleKey !== activeRoleKey
+  );
 
   useEffect(() => {
     roomRef.current = room;
@@ -154,6 +171,22 @@ export function MultiplayerStage({
   useEffect(() => {
     isResolvingRef.current = isResolving;
   }, [isResolving]);
+
+  useEffect(() => {
+    const prev = prevTurnCountForRoleRef.current;
+    const curr = room.gameState.turnCount;
+    prevTurnCountForRoleRef.current = curr;
+    if (prev > 0 && curr === 0) {
+      setRematchEpoch((e) => e + 1);
+      setDismissedRoleKey(null);
+    }
+  }, [room.gameState.turnCount]);
+
+  const bumpMutationSeq = useCallback(() => {
+    mutationSeqRef.current += 1;
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+  }, []);
 
   // Persist seat in sessionStorage for mobile refresh recovery
   useEffect(() => {
@@ -366,6 +399,10 @@ export function MultiplayerStage({
         return;
       }
 
+      const seq = mutationSeqRef.current;
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
+
       try {
         const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, {
           headers: {
@@ -373,8 +410,13 @@ export function MultiplayerStage({
             'x-ivoice-player': playerId,
           },
           cache: 'no-store',
+          signal: controller.signal,
         });
         if (cancelled) return;
+        if (seq !== mutationSeqRef.current) {
+          scheduleNext();
+          return;
+        }
 
         if (res.status === 401) {
           clearStoredPasscode();
@@ -411,7 +453,11 @@ export function MultiplayerStage({
         }
 
         const data = (await res.json()) as { room?: RoomPublicView };
-        if (cancelled || !data.room) {
+        if (cancelled || seq !== mutationSeqRef.current) {
+          if (!cancelled) scheduleNext();
+          return;
+        }
+        if (!data.room) {
           scheduleNext();
           return;
         }
@@ -422,7 +468,11 @@ export function MultiplayerStage({
           prev === 'ห้องนี้หมดอายุหรือถูกปิดแล้ว' ? '' : prev
         );
         setRoom(data.room);
-      } catch {
+      } catch (err) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') {
+          if (!cancelled) scheduleNext();
+          return;
+        }
         // transient network error
       }
 
@@ -450,6 +500,8 @@ export function MultiplayerStage({
     return () => {
       cancelled = true;
       if (timerId) clearTimeout(timerId);
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [room.code, room.status, playerId]);
@@ -466,9 +518,11 @@ export function MultiplayerStage({
         return;
       }
 
+      bumpMutationSeq();
       interruptQueue();
       engineRef.current?.playImmediateAck(blueprint.ambience ?? 'room');
       setActionError('');
+      setInputFocusSignal(0);
       setIsSubmittingAction(true);
 
       try {
@@ -525,12 +579,14 @@ export function MultiplayerStage({
       playerId,
       engineRef,
       interruptQueue,
+      bumpMutationSeq,
     ]
   );
 
   const handleForceResolve = useCallback(
     async (timeoutAction?: string) => {
       if (!room.isHost || isForcingResolve || isResolvingRef.current) return;
+      bumpMutationSeq();
       setActionError('');
       setIsForcingResolve(true);
       engineRef.current?.startThinkingLoop();
@@ -583,7 +639,14 @@ export function MultiplayerStage({
         setIsForcingResolve(false);
       }
     },
-    [room.isHost, room.code, isForcingResolve, playerId, engineRef]
+    [
+      room.isHost,
+      room.code,
+      isForcingResolve,
+      playerId,
+      engineRef,
+      bumpMutationSeq,
+    ]
   );
 
   useEffect(() => {
@@ -592,6 +655,7 @@ export function MultiplayerStage({
 
   const handleRematch = async () => {
     if (!room.isHost || isRematching) return;
+    bumpMutationSeq();
     setActionError('');
     setIsRematching(true);
     try {
@@ -631,6 +695,9 @@ export function MultiplayerStage({
       setEndingRevealed(false);
       setConsequences([]);
       setShowSecretRole(false);
+      setInputFocusSignal(0);
+      setRematchEpoch((e) => e + 1);
+      setDismissedRoleKey(null);
       setRoom(data.room);
       setIsRematching(false);
     } catch {
@@ -641,6 +708,7 @@ export function MultiplayerStage({
 
   const handleVoteSuspect = async (targetPublicId: string) => {
     if (isVoting || gameState.ended) return;
+    bumpMutationSeq();
     const nextTarget =
       room.selfSuspectTargetId === targetPublicId ? null : targetPublicId;
     setIsVoting(true);
@@ -688,9 +756,14 @@ export function MultiplayerStage({
       isSubmittingAction ||
       isResolving ||
       room.selfHasSubmitted ||
-      gameState.ended,
+      gameState.ended ||
+      isRoleRevealOpen,
     spacePttEnabled:
-      !gameState.ended && !room.selfHasSubmitted && !showNotes && !isResolving,
+      !gameState.ended &&
+      !room.selfHasSubmitted &&
+      !showNotes &&
+      !isResolving &&
+      !isRoleRevealOpen,
     onBeforeStart: () => {
       interruptQueue();
     },
@@ -806,6 +879,11 @@ export function MultiplayerStage({
     [engineRef]
   );
 
+  const handlePrefillInput = useCallback((text: string) => {
+    setCustomInput(text);
+    setInputFocusSignal((s) => s + 1);
+  }, []);
+
   // Desktop keyboard shortcuts: 1-3 pick suggested choice, N toggles notes, M toggles mute
   useEffect(() => {
     if (needsPasscode) return;
@@ -835,6 +913,7 @@ export function MultiplayerStage({
       if (
         !gameState.ended &&
         !showNotes &&
+        !isRoleRevealOpen &&
         !isResolving &&
         !isSubmittingAction &&
         !room.selfHasSubmitted &&
@@ -854,6 +933,7 @@ export function MultiplayerStage({
     needsPasscode,
     gameState.ended,
     showNotes,
+    isRoleRevealOpen,
     isResolving,
     isSubmittingAction,
     room.selfHasSubmitted,
@@ -877,6 +957,7 @@ export function MultiplayerStage({
   const darkness = 0.3 + (gameState.tension / 100) * 0.2;
   const flickers = lightsOut && gameState.tension >= 50 && gameOptions.vhsEffects;
   const isVisualMinimap = gameOptions.visualMode === 'visual-minimap';
+  const isStoryAudioRunning = isPlayingQueue || isBuffering;
   const backdropUrl = isVisualMinimap
     ? getSceneBackgroundImage(blueprint, gameState.worldState.sceneMap)
     : null;
@@ -894,11 +975,499 @@ export function MultiplayerStage({
               ? 'รอเพื่อนร่วมทีม'
               : 'ตาคุณโต้ตอบ';
 
+  const goalCard =
+    blueprint.goal && !gameState.ended ? (
+      <button
+        type="button"
+        onClick={() => setShowNotes(true)}
+        aria-label="เปิดดูเป้าหมายและบันทึกเหตุการณ์"
+        className="relative z-20 flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-3 rounded border border-border/70 bg-card/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="line-clamp-2">
+          <span className="font-medium text-zinc-200">เป้าหมาย: </span>
+          {blueprint.goal}
+        </span>
+        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+          ช่วง {Math.min(gameState.currentBeat, blueprint.beats.length)}/
+          {blueprint.beats.length}
+        </span>
+      </button>
+    ) : null;
+
+  const secretRoleCard =
+    room.selfSecretRole && !gameState.ended ? (
+      <button
+        type="button"
+        onClick={() => setShowSecretRole((v) => !v)}
+        aria-expanded={showSecretRole}
+        aria-label={
+          showSecretRole ? 'ซ่อนบทบาทลับของคุณ' : 'เปิดดูบทบาทลับของคุณ'
+        }
+        className={`relative z-20 flex min-h-[44px] w-full cursor-pointer flex-col gap-1.5 rounded border px-3 py-2 text-left text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          showSecretRole && room.selfSecretRole.id === 'saboteur'
+            ? 'border-red-900/70 bg-red-950/20'
+            : 'border-border/80 bg-card/85 hover:border-zinc-700'
+        }`}
+      >
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="flex items-center gap-2 font-medium text-zinc-200">
+            {showSecretRole ? (
+              <EyeOff
+                className="h-3.5 w-3.5 text-muted-foreground"
+                aria-hidden="true"
+              />
+            ) : (
+              <Eye className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
+            )}
+            {showSecretRole ? 'บทบาทลับของคุณ' : 'บทบาทลับของคุณ (เห็นคนเดียว)'}
+          </span>
+          {showSecretRole ? (
+            <Badge
+              variant={
+                room.selfSecretRole.id === 'saboteur' ? 'crimson' : 'muted'
+              }
+            >
+              {room.selfSecretRole.title}
+            </Badge>
+          ) : (
+            <span className="text-muted-foreground">แตะเพื่อเปิดดู</span>
+          )}
+        </div>
+        {showSecretRole && (
+          <div className="space-y-1.5">
+            <p className="leading-relaxed text-muted-foreground">
+              {room.selfSecretRole.objective}
+            </p>
+            {room.selfSecretRole.intel && (
+              <p className="border-l-2 border-red-800/80 pl-2.5 leading-relaxed text-zinc-200">
+                <span className="font-medium text-red-300">ข้อมูลลับ: </span>
+                {room.selfSecretRole.intel}
+              </p>
+            )}
+          </div>
+        )}
+      </button>
+    ) : null;
+
+  const suspectVoteCard =
+    room.players.length >= 2 && !gameState.ended ? (
+      <div
+        role="group"
+        aria-label="โหวตชี้ตัวผู้ต้องสงสัย"
+        className="relative z-20 flex flex-wrap items-center justify-between gap-2 rounded border border-border/80 bg-card/85 px-3 py-2 text-xs"
+      >
+        <span className="text-muted-foreground">โหวตผู้ต้องสงสัย:</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {room.players
+            .filter((p) => !p.isSelf)
+            .map((p) => {
+              const isSelected = room.selfSuspectTargetId === p.publicId;
+              const votes = p.suspectVotes ?? 0;
+              return (
+                <button
+                  key={p.publicId}
+                  type="button"
+                  disabled={isVoting}
+                  onClick={() => void handleVoteSuspect(p.publicId)}
+                  aria-pressed={isSelected}
+                  aria-label={
+                    isSelected
+                      ? `ยกเลิกโหวตสงสัย ${p.name}`
+                      : `โหวตสงสัย ${p.name}`
+                  }
+                  className={`min-h-[44px] cursor-pointer rounded border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${
+                    isSelected
+                      ? 'border-red-700 bg-red-950/40 font-medium text-zinc-100'
+                      : 'border-border bg-zinc-950/60 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                  }`}
+                >
+                  {p.name}
+                  {votes > 0 && (
+                    <span className="ml-1.5 font-mono text-red-300 tabular-nums">
+                      ({votes})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+        </div>
+      </div>
+    ) : null;
+
+  const voiceStageSection = (
+    <section className="relative z-20 my-auto flex flex-col items-center gap-6 py-8 text-center">
+      {needsAudioTap && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() =>
+            void playQueue(currentTurn.segments, blueprint, {
+              record: false,
+              checkAudioResume: true,
+            })
+          }
+          aria-label="แตะเพื่อเปิดเสียงเทป"
+          className="min-h-[44px]"
+        >
+          <Headphones className="h-4 w-4 text-red-400" aria-hidden="true" />
+          แตะเพื่อเปิดเสียงเทป
+        </Button>
+      )}
+
+      <div className="flex flex-col items-center gap-1">
+        <div className="flex items-center gap-2 text-xs tracking-wide">
+          {isListening && (
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
+              />
+              REC
+            </span>
+          )}
+          <span
+            className={
+              isTapeSpeaking || activeSegment?.mood === 'panic'
+                ? 'font-medium text-red-400'
+                : activeSegment?.mood === 'revelation'
+                  ? 'font-medium text-amber-400'
+                  : 'text-muted-foreground'
+            }
+          >
+            {activeSegment
+              ? formatSpeakerLabel(blueprint, activeSegment.speaker)
+              : 'กำลังรอฟัง...'}
+          </span>
+        </div>
+        <span className="font-mono text-xs text-muted-foreground">
+          {channelStatus}
+        </span>
+      </div>
+
+      <WaveformVisualizer
+        getWaveformData={getWaveformData}
+        isSpeaking={isPlayingQueue && !isBuffering}
+        isListening={isListening}
+        isProcessing={isResolving}
+        isBuffering={isBuffering}
+        isTape={isTapeSpeaking}
+        tension={gameState.tension}
+      />
+
+      <div className="min-h-20 w-full max-w-lg">
+        {isResolving ? (
+          <TurnProcessingBeat
+            actions={
+              room.pendingActionSummaries.length > 0
+                ? room.pendingActionSummaries
+                : undefined
+            }
+          />
+        ) : activeSegment ? (
+          <TypewriterSubtitle
+            text={activeSegment.text}
+            isPlaying={isPlayingQueue}
+            mood={activeSegment.mood}
+            instant={skippedCurrent}
+            durationMs={activeDurationMs}
+            isAudioActive={!isBuffering}
+          />
+        ) : isBuffering ? (
+          <TypewriterSubtitle
+            text=""
+            isPlaying={isPlayingQueue}
+            isAudioActive={false}
+          />
+        ) : null}
+      </div>
+
+      {room.selfSecretWhisper &&
+        !isPlayingQueue &&
+        !isResolving &&
+        !gameState.ended && (
+          <div
+            role="status"
+            className="w-full max-w-md border-l-2 border-red-700 bg-red-950/20 px-3 py-2 text-left text-xs"
+          >
+            <span className="block font-mono text-red-400">
+              เสียงกระซิบถึงคุณคนเดียว
+            </span>
+            <span className="mt-0.5 block italic text-zinc-200">
+              “{room.selfSecretWhisper}”
+            </span>
+          </div>
+        )}
+
+      {room.lastTurnActions.length > 0 && !isResolving && !gameState.ended && (
+        <div className="flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">
+          {room.lastTurnActions.map((act, idx) => (
+            <span
+              key={idx}
+              className="border-l border-border pl-2 text-left"
+            >
+              <span className="text-zinc-200">{act.playerName}:</span>{' '}
+              {act.text}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {currentTurn.crisis &&
+        crisisSecondsLeft !== null &&
+        !isPlayingQueue &&
+        !isResolving &&
+        !gameState.ended && (
+          <div
+            role="alert"
+            className="flex w-full max-w-md items-center justify-between gap-4 border-l-2 border-red-700 bg-card px-3 py-2 text-left text-xs"
+          >
+            <span className="text-zinc-200">{currentTurn.crisis.prompt}</span>
+            <span className="shrink-0 font-mono text-red-400">
+              {crisisSecondsLeft}s
+            </span>
+          </div>
+        )}
+
+      {latestClueToast && !gameState.ended && (
+        <p
+          role="status"
+          className="border-l border-zinc-700 pl-3 text-xs text-zinc-300"
+        >
+          เบาะแสใหม่: {latestClueToast}
+        </p>
+      )}
+
+      {consequences.length > 0 && !gameState.ended && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-center gap-2"
+        >
+          {consequences.map((item) => (
+            <span
+              key={item.id}
+              className={`ivoice-popover-enter border-l-2 bg-card/90 px-2.5 py-1 text-xs ${
+                item.tone === 'warning'
+                  ? 'border-red-700 text-red-300'
+                  : item.tone === 'positive'
+                    ? 'border-emerald-600 text-zinc-200'
+                    : 'border-zinc-600 text-muted-foreground'
+              }`}
+            >
+              {item.label}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="min-h-[44px] flex items-center justify-center">
+        {isPlayingQueue ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleSkipAudio}
+            aria-label="ข้ามเสียงพากย์ปัจจุบัน"
+            className="min-h-[44px] text-xs text-muted-foreground"
+          >
+            <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+            ข้ามเสียง
+          </Button>
+        ) : (
+          activeSegment &&
+          !isResolving && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void handleReplayTurn()}
+              aria-label="ฟังเสียงเทิร์นนี้ซ้ำทั้งหมด"
+              className="min-h-[44px] text-xs text-muted-foreground"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              ฟังซ้ำ
+            </Button>
+          )
+        )}
+      </div>
+    </section>
+  );
+
+  const stageFooter = (
+    <footer className="relative z-20 border-t border-border pt-5">
+      {gameState.ended ? (
+        !endingRevealed && (isPlayingQueue || isBuffering) ? (
+          <div
+            role="status"
+            className="flex flex-col items-center gap-1 rounded-md border border-border bg-card/90 px-4 py-4 text-center"
+          >
+            <p className="text-sm font-medium text-zinc-200">
+              กำลังเล่นบทสรุปสุดท้าย...
+            </p>
+            <p className="text-xs text-muted-foreground">
+              รอฟังจนจบ หรือกด “ข้ามเสียง” ด้านบนเพื่อดูผลสรุปทันที
+            </p>
+          </div>
+        ) : (
+          <CaseTapeSummary
+            storyId={blueprint.id}
+            endingIds={blueprint.endings.map((e) => e.id)}
+            endingId={gameState.endingId}
+            storyTitle={blueprint.title}
+            clockTime={gameState.clockTime}
+            endingTitle={gameState.endingTitle}
+            endingSummary={gameState.endingSummary}
+            cluesCount={gameState.cluesFound.length}
+            totalKeyClues={blueprint.keyClues?.length}
+            keyCluesFound={countKeyCluesFound(
+              gameState.cluesFound,
+              blueprint.keyClues
+            )}
+            peakTension={room.peakTension}
+            castTrust={[
+              { name: blueprint.cast.mint.name, value: gameState.trust.mint },
+              {
+                name: blueprint.cast.knight.name,
+                value: gameState.trust.knight,
+              },
+            ]}
+            players={room.players.map((p) => ({
+              name: p.name,
+              isHost: p.isHost,
+            }))}
+            revealedRoles={room.revealedRoles}
+            voteVerdict={room.voteVerdict}
+            actionTimeline={room.actionTimeline}
+            shareCopied={shareCopied}
+            onCopyShare={() => void handleCopyShare()}
+            onOpenNotes={() => setShowNotes(true)}
+            primaryActionLabel={
+              room.isHost
+                ? isRematching
+                  ? 'กำลังเริ่มใหม่...'
+                  : 'เล่นใหม่อีกครั้งพร้อมกัน'
+                : undefined
+            }
+            primaryActionDisabled={isRematching}
+            onPrimaryAction={room.isHost ? () => void handleRematch() : undefined}
+            secondaryActionLabel="ออกจากห้อง"
+            onSecondaryAction={() => void handleLeaveRoom()}
+          />
+        )
+      ) : (
+        <div className="flex flex-col gap-4">
+          {actionError && (
+            <p role="alert" className="text-center text-xs text-red-400">
+              {actionError}
+            </p>
+          )}
+
+          {isResolving ? (
+            <div
+              role="status"
+              className="rounded-md border border-border bg-card px-4 py-3 text-center text-xs text-muted-foreground"
+            >
+              กำลังประมวลผลการกระทำของทุกคนในเทิร์นนี้...
+            </div>
+          ) : room.selfHasSubmitted ? (
+            <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-200">ส่งการกระทำของคุณแล้ว</span>
+                <span className="font-mono text-muted-foreground">
+                  พร้อมแล้ว {room.readyCount}/{room.totalPlayers} คน
+                </span>
+              </div>
+              {room.selfSubmittedText && (
+                <p className="border-l-2 border-red-700 pl-3 text-sm text-zinc-200">
+                  “{room.selfSubmittedText}”
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                กำลังรอเพื่อนที่เหลือส่งการกระทำ...
+              </p>
+              {room.isHost && room.readyCount >= 1 && (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={isForcingResolve}
+                  onClick={() => void handleForceResolve()}
+                  className="min-h-[44px] self-start"
+                >
+                  {isForcingResolve
+                    ? 'กำลังดำเนินเหตุการณ์...'
+                    : 'ดำเนินเหตุการณ์ต่อ'}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <>
+              {isStoryAudioRunning ? (
+                <div
+                  role="status"
+                  className="rounded-md border border-border bg-card/85 px-4 py-3 text-center text-xs text-muted-foreground"
+                >
+                  กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบนเพื่อตอบโต้ทันที
+                </div>
+              ) : (
+                <StageActionBar
+                  micSupported={micSupported}
+                  isListening={isListening}
+                  interimTranscript={interimTranscript}
+                  micError={micError}
+                  onToggleMic={toggleListening}
+                  micIdleLabel="กดเพื่อพูดการกระทำของคุณ"
+                  customInput={customInput}
+                  onCustomInputChange={setCustomInput}
+                  maxInputLength={MAX_INPUT_LENGTH}
+                  inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำในเทิร์นนี้..."
+                  inputAriaLabel="พิมพ์การกระทำของคุณในเทิร์นนี้"
+                  submitAriaLabel="ส่งการกระทำ"
+                  isDisabled={isSubmittingAction}
+                  onSubmitText={(text) => void submitAction(text)}
+                  choices={currentTurn.choices}
+                  onSelectChoice={(choice: StoryChoice) =>
+                    void submitAction(choice.label)
+                  }
+                  inventory={gameState.worldState.inventory}
+                  onUseItem={(item) => handlePrefillInput(`ใช้${item} `)}
+                  onOpenInventoryDrawer={() => setShowNotes(true)}
+                  hideInventoryOnDesktop={isVisualMinimap}
+                  focusSignal={inputFocusSignal}
+                  voiceProvider={voiceProvider}
+                  noThaiVoice={noThaiVoice}
+                  showFreeformTip={room.turnVersion <= 1}
+                />
+              )}
+
+              {room.isHost && room.readyCount >= 1 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={isForcingResolve}
+                  onClick={() => void handleForceResolve()}
+                  className="min-h-[44px] self-start text-xs"
+                >
+                  {isForcingResolve
+                    ? 'กำลังดำเนินเหตุการณ์...'
+                    : `ดำเนินเหตุการณ์ต่อ (${room.readyCount}/${room.totalPlayers} พร้อมแล้ว)`}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </footer>
+  );
+
   return (
     <main
-      className={`mx-auto flex min-h-dvh max-w-2xl flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 ${
-        impactFlash ? 'ivoice-shake' : ''
-      }`}
+      className={`mx-auto flex min-h-dvh flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 ${
+        isVisualMinimap && !gameState.ended
+          ? 'max-w-2xl lg:max-w-7xl'
+          : 'max-w-2xl'
+      } ${impactFlash ? 'ivoice-shake' : ''}`}
     >
       {/* Living Scene Backdrop */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
@@ -992,15 +1561,6 @@ export function MultiplayerStage({
         threatStatus={gameState.worldState.offScript?.threatStatus}
         masterVolume={gameOptions.masterVolume}
         onVolumeChange={handleVolumeChange}
-        visualMode={gameOptions.visualMode}
-        onToggleVisualMode={() =>
-          updateGameOptions({
-            visualMode:
-              gameOptions.visualMode === 'audio-only'
-                ? 'visual-minimap'
-                : 'audio-only',
-          })
-        }
         roomCode={room.code}
         players={room.players}
         readyCount={room.readyCount}
@@ -1008,137 +1568,6 @@ export function MultiplayerStage({
         isResolving={isResolving}
         ended={gameState.ended}
       />
-
-      {blueprint.goal && !gameState.ended && (
-        <button
-          type="button"
-          onClick={() => setShowNotes(true)}
-          aria-label="เปิดดูเป้าหมายและบันทึกเหตุการณ์"
-          className="relative z-20 mt-2 flex w-full cursor-pointer items-center justify-between gap-3 rounded border border-border/70 bg-card/70 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="truncate">
-            <span className="font-medium text-zinc-200">เป้าหมาย: </span>
-            {blueprint.goal}
-          </span>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-            ช่วง {Math.min(gameState.currentBeat, blueprint.beats.length)}/
-            {blueprint.beats.length}
-          </span>
-        </button>
-      )}
-
-      {room.selfSecretRole && !gameState.ended && (
-        <button
-          type="button"
-          onClick={() => setShowSecretRole((v) => !v)}
-          aria-expanded={showSecretRole}
-          aria-label={
-            showSecretRole ? 'ซ่อนบทบาทลับของคุณ' : 'เปิดดูบทบาทลับของคุณ'
-          }
-          className={`relative z-20 mt-2 flex min-h-[44px] w-full cursor-pointer flex-col gap-1.5 rounded border px-3 py-2 text-left text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-            showSecretRole && room.selfSecretRole.id === 'saboteur'
-              ? 'border-red-900/70 bg-red-950/20'
-              : 'border-border/80 bg-card/85 hover:border-zinc-700'
-          }`}
-        >
-          <div className="flex w-full items-center justify-between gap-2">
-            <span className="flex items-center gap-2 font-medium text-zinc-200">
-              {showSecretRole ? (
-                <EyeOff className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-              ) : (
-                <Eye className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
-              )}
-              {showSecretRole ? 'บทบาทลับของคุณ' : 'บทบาทลับของคุณ (เห็นคนเดียว)'}
-            </span>
-            {showSecretRole ? (
-              <Badge
-                variant={
-                  room.selfSecretRole.id === 'saboteur' ? 'crimson' : 'muted'
-                }
-              >
-                {room.selfSecretRole.title}
-              </Badge>
-            ) : (
-              <span className="text-muted-foreground">แตะเพื่อเปิดดู</span>
-            )}
-          </div>
-          {showSecretRole && (
-            <div className="space-y-1.5">
-              <p className="leading-relaxed text-muted-foreground">
-                {room.selfSecretRole.objective}
-              </p>
-              {room.selfSecretRole.intel && (
-                <p className="border-l-2 border-red-800/80 pl-2.5 leading-relaxed text-zinc-200">
-                  <span className="font-medium text-red-300">ข้อมูลลับ: </span>
-                  {room.selfSecretRole.intel}
-                </p>
-              )}
-            </div>
-          )}
-        </button>
-      )}
-
-      {room.players.length >= 2 && !gameState.ended && (
-        <div
-          role="group"
-          aria-label="โหวตชี้ตัวผู้ต้องสงสัย"
-          className="relative z-20 mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-border/80 bg-card/85 px-3 py-2 text-xs"
-        >
-          <span className="text-muted-foreground">โหวตผู้ต้องสงสัย:</span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {room.players
-              .filter((p) => !p.isSelf)
-              .map((p) => {
-                const isSelected = room.selfSuspectTargetId === p.publicId;
-                const votes = p.suspectVotes ?? 0;
-                return (
-                  <button
-                    key={p.publicId}
-                    type="button"
-                    disabled={isVoting}
-                    onClick={() => void handleVoteSuspect(p.publicId)}
-                    aria-pressed={isSelected}
-                    aria-label={
-                      isSelected
-                        ? `ยกเลิกโหวตสงสัย ${p.name}`
-                        : `โหวตสงสัย ${p.name}`
-                    }
-                    className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${
-                      isSelected
-                        ? 'border-red-700 bg-red-950/40 font-medium text-zinc-100'
-                        : 'border-border bg-zinc-950/60 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
-                    }`}
-                  >
-                    {p.name}
-                    {votes > 0 && (
-                      <span className="ml-1.5 font-mono text-red-300 tabular-nums">
-                        ({votes})
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-          </div>
-        </div>
-      )}
-
-      {isVisualMinimap && gameState.worldState.sceneMap && !gameState.ended && (
-        <div className="relative z-20 mt-2">
-          <MinimalMinimap
-            sceneMap={gameState.worldState.sceneMap}
-            companionName={blueprint.companionMode?.name}
-            disabled={
-              isSubmittingAction ||
-              isResolving ||
-              room.selfHasSubmitted ||
-              gameState.ended
-            }
-            defaultExpanded
-            onSelectNode={(node) => setCustomInput(`เดินไปที่${node.label}`)}
-            onSelectItem={(item) => setCustomInput(`เก็บ${item.name}`)}
-          />
-        </div>
-      )}
 
       <StageNotesDrawer
         open={showNotes}
@@ -1149,356 +1578,74 @@ export function MultiplayerStage({
         transcript={room.transcript}
       />
 
-      {/* Center Voice Stage */}
-      <section className="relative z-20 my-auto flex flex-col items-center gap-6 py-8 text-center">
-        {needsAudioTap && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              void playQueue(currentTurn.segments, blueprint, {
-                record: false,
-                checkAudioResume: true,
-              })
-            }
-            aria-label="แตะเพื่อเปิดเสียงเทป"
-            className="min-h-[44px]"
-          >
-            <Headphones className="h-4 w-4 text-red-400" aria-hidden="true" />
-            แตะเพื่อเปิดเสียงเทป
-          </Button>
-        )}
-
-        <div className="flex flex-col items-center gap-1">
-          <div className="flex items-center gap-2 text-xs tracking-wide">
-            {isListening && (
-              <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
-                />
-                REC
-              </span>
-            )}
-            <span
-              className={
-                isTapeSpeaking || activeSegment?.mood === 'panic'
-                  ? 'font-medium text-red-400'
-                  : activeSegment?.mood === 'revelation'
-                    ? 'font-medium text-amber-400'
-                    : 'text-muted-foreground'
-              }
-            >
-              {activeSegment
-                ? formatSpeakerLabel(blueprint, activeSegment.speaker)
-                : 'กำลังรอฟัง...'}
-            </span>
-          </div>
-          <span className="font-mono text-xs text-muted-foreground">
-            {channelStatus}
-          </span>
-        </div>
-
-        <WaveformVisualizer
-          getWaveformData={getWaveformData}
-          isSpeaking={isPlayingQueue && !isBuffering}
-          isListening={isListening}
-          isProcessing={isResolving}
-          isBuffering={isBuffering}
-          isTape={isTapeSpeaking}
-          tension={gameState.tension}
+      {room.selfSecretRole && (
+        <SecretRoleReveal
+          open={isRoleRevealOpen}
+          role={room.selfSecretRole}
+          onDismiss={() => {
+            if (activeRoleKey) setDismissedRoleKey(activeRoleKey);
+          }}
         />
+      )}
 
-        <div className="min-h-20 w-full max-w-lg">
-          {isResolving ? (
-            <TurnProcessingBeat
-              actions={
-                room.pendingActionSummaries.length > 0
-                  ? room.pendingActionSummaries
-                  : undefined
+      {isVisualMinimap && !gameState.ended ? (
+        <div className="relative z-20 flex flex-1 flex-col gap-4 lg:grid lg:grid-cols-[260px_minmax(0,1fr)_280px] lg:items-start lg:gap-6 lg:py-2">
+          <aside className="order-1 flex flex-col gap-3 lg:order-none lg:sticky lg:top-6">
+            {goalCard}
+            <InventoryPanel
+              items={gameState.worldState.inventory}
+              onUseItem={(item) => handlePrefillInput(`ใช้${item} `)}
+              disabled={
+                isSubmittingAction ||
+                isResolving ||
+                room.selfHasSubmitted ||
+                gameState.ended
               }
+              className="hidden lg:flex"
             />
-          ) : activeSegment ? (
-            <TypewriterSubtitle
-              text={activeSegment.text}
-              isPlaying={isPlayingQueue}
-              mood={activeSegment.mood}
-              instant={skippedCurrent}
-              durationMs={activeDurationMs}
-              isAudioActive={!isBuffering}
-            />
-          ) : isBuffering ? (
-            <TypewriterSubtitle
-              text=""
-              isPlaying={isPlayingQueue}
-              isAudioActive={false}
-            />
-          ) : null}
-        </div>
+            {secretRoleCard}
+            {suspectVoteCard}
+          </aside>
 
-        {room.selfSecretWhisper &&
-          !isPlayingQueue &&
-          !isResolving &&
-          !gameState.ended && (
-            <div
-              role="status"
-              className="w-full max-w-md border-l-2 border-red-700 bg-red-950/20 px-3 py-2 text-left text-xs"
-            >
-              <span className="block font-mono text-red-400">
-                เสียงกระซิบถึงคุณคนเดียว
-              </span>
-              <span className="mt-0.5 block italic text-zinc-200">
-                “{room.selfSecretWhisper}”
-              </span>
-            </div>
-          )}
-
-        {room.lastTurnActions.length > 0 && !isResolving && !gameState.ended && (
-          <div className="flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">
-            {room.lastTurnActions.map((act, idx) => (
-              <span
-                key={idx}
-                className="border-l border-border pl-2 text-left"
-              >
-                <span className="text-zinc-200">{act.playerName}:</span>{' '}
-                {act.text}
-              </span>
-            ))}
+          <div className="order-3 flex min-w-0 flex-1 flex-col justify-between lg:order-none lg:min-h-[calc(100dvh-10rem)]">
+            {voiceStageSection}
+            {stageFooter}
           </div>
-        )}
 
-        {currentTurn.crisis &&
-          crisisSecondsLeft !== null &&
-          !isPlayingQueue &&
-          !isResolving &&
-          !gameState.ended && (
-            <div
-              role="alert"
-              className="flex w-full max-w-md items-center justify-between gap-4 border-l-2 border-red-700 bg-card px-3 py-2 text-left text-xs"
-            >
-              <span className="text-zinc-200">{currentTurn.crisis.prompt}</span>
-              <span className="shrink-0 font-mono text-red-400">
-                {crisisSecondsLeft}s
-              </span>
-            </div>
-          )}
-
-        {latestClueToast && !gameState.ended && (
-          <p
-            role="status"
-            className="border-l border-zinc-700 pl-3 text-xs text-zinc-300"
-          >
-            เบาะแสใหม่: {latestClueToast}
-          </p>
-        )}
-
-        {consequences.length > 0 && !gameState.ended && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-center gap-2"
-          >
-            {consequences.map((item) => (
-              <span
-                key={item.id}
-                className={`ivoice-popover-enter border-l-2 bg-card/90 px-2.5 py-1 text-xs ${
-                  item.tone === 'warning'
-                    ? 'border-red-700 text-red-300'
-                    : item.tone === 'positive'
-                      ? 'border-emerald-600 text-zinc-200'
-                      : 'border-zinc-600 text-muted-foreground'
-                }`}
-              >
-                {item.label}
-              </span>
-            ))}
-          </div>
-        )}
-
-        <div className="min-h-[44px] flex items-center justify-center">
-          {isPlayingQueue ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleSkipAudio}
-              aria-label="ข้ามเสียงพากย์ปัจจุบัน"
-              className="min-h-[44px] text-xs text-muted-foreground"
-            >
-              <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
-              ข้ามเสียง
-            </Button>
-          ) : (
-            activeSegment &&
-            !isResolving && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => void handleReplayTurn()}
-                aria-label="ฟังเสียงเทิร์นนี้ซ้ำทั้งหมด"
-                className="min-h-[44px] text-xs text-muted-foreground"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                ฟังซ้ำ
-              </Button>
-            )
+          {gameState.worldState.sceneMap && (
+            <aside className="order-2 lg:order-none lg:sticky lg:top-6">
+              <MinimalMinimap
+                sceneMap={gameState.worldState.sceneMap}
+                companionName={blueprint.companionMode?.name}
+                disabled={
+                  isSubmittingAction ||
+                  isResolving ||
+                  room.selfHasSubmitted ||
+                  gameState.ended
+                }
+                onSelectNode={(node) =>
+                  handlePrefillInput(`เดินไปที่${node.label}`)
+                }
+                onSelectItem={(item) =>
+                  handlePrefillInput(`เก็บ${item.name}`)
+                }
+              />
+            </aside>
           )}
         </div>
-      </section>
-
-      {/* Co-op Action Footer */}
-      <footer className="relative z-20 border-t border-border pt-5">
-        {gameState.ended ? (
-          !endingRevealed && (isPlayingQueue || isBuffering) ? (
-            <div
-              role="status"
-              className="flex flex-col items-center gap-1 rounded-md border border-border bg-card/90 px-4 py-4 text-center"
-            >
-              <p className="text-sm font-medium text-zinc-200">
-                กำลังเล่นบทสรุปสุดท้าย...
-              </p>
-              <p className="text-xs text-muted-foreground">
-                รอฟังจนจบ หรือกด “ข้ามเสียง” ด้านบนเพื่อดูผลสรุปทันที
-              </p>
+      ) : (
+        <>
+          {(goalCard || secretRoleCard || suspectVoteCard) && (
+            <div className="relative z-20 mt-2 flex flex-col gap-2">
+              {goalCard}
+              {secretRoleCard}
+              {suspectVoteCard}
             </div>
-          ) : (
-            <CaseTapeSummary
-              storyId={blueprint.id}
-              endingIds={blueprint.endings.map((e) => e.id)}
-              endingId={gameState.endingId}
-              storyTitle={blueprint.title}
-              clockTime={gameState.clockTime}
-              endingTitle={gameState.endingTitle}
-              endingSummary={gameState.endingSummary}
-              cluesCount={gameState.cluesFound.length}
-              totalKeyClues={blueprint.keyClues?.length}
-              keyCluesFound={countKeyCluesFound(
-                gameState.cluesFound,
-                blueprint.keyClues
-              )}
-              peakTension={room.peakTension}
-              castTrust={[
-                { name: blueprint.cast.mint.name, value: gameState.trust.mint },
-                {
-                  name: blueprint.cast.knight.name,
-                  value: gameState.trust.knight,
-                },
-              ]}
-              players={room.players.map((p) => ({
-                name: p.name,
-                isHost: p.isHost,
-              }))}
-              revealedRoles={room.revealedRoles}
-              voteVerdict={room.voteVerdict}
-              actionTimeline={room.actionTimeline}
-              shareCopied={shareCopied}
-              onCopyShare={() => void handleCopyShare()}
-              onOpenNotes={() => setShowNotes(true)}
-              primaryActionLabel={
-                room.isHost
-                  ? isRematching
-                    ? 'กำลังเริ่มใหม่...'
-                    : 'เล่นใหม่อีกครั้งพร้อมกัน'
-                  : undefined
-              }
-              primaryActionDisabled={isRematching}
-              onPrimaryAction={room.isHost ? () => void handleRematch() : undefined}
-              secondaryActionLabel="ออกจากห้อง"
-              onSecondaryAction={() => void handleLeaveRoom()}
-            />
-          )
-        ) : (
-          <div className="flex flex-col gap-4">
-            {actionError && (
-              <p role="alert" className="text-center text-xs text-red-400">
-                {actionError}
-              </p>
-            )}
-
-            {isResolving ? (
-              <div className="rounded-md border border-border bg-card px-4 py-3 text-center text-xs text-muted-foreground">
-                กำลังประมวลผลการกระทำของทุกคนในเทิร์นนี้...
-              </div>
-            ) : room.selfHasSubmitted ? (
-              <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-zinc-200">ส่งการกระทำของคุณแล้ว</span>
-                  <span className="font-mono text-muted-foreground">
-                    พร้อมแล้ว {room.readyCount}/{room.totalPlayers} คน
-                  </span>
-                </div>
-                {room.selfSubmittedText && (
-                  <p className="border-l-2 border-red-700 pl-3 text-sm text-zinc-200">
-                    “{room.selfSubmittedText}”
-                  </p>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  กำลังรอเพื่อนที่เหลือส่งการกระทำ...
-                </p>
-                {room.isHost && room.readyCount >= 1 && (
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="sm"
-                    disabled={isForcingResolve}
-                    onClick={() => void handleForceResolve()}
-                    className="min-h-[44px] self-start"
-                  >
-                    {isForcingResolve
-                      ? 'กำลังดำเนินเหตุการณ์...'
-                      : 'ดำเนินเหตุการณ์ต่อ'}
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <>
-                <StageActionBar
-                  micSupported={micSupported}
-                  isListening={isListening}
-                  interimTranscript={interimTranscript}
-                  micError={micError}
-                  onToggleMic={toggleListening}
-                  micIdleLabel="กดเพื่อพูดการกระทำของคุณ"
-                  customInput={customInput}
-                  onCustomInputChange={setCustomInput}
-                  maxInputLength={MAX_INPUT_LENGTH}
-                  inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำในเทิร์นนี้..."
-                  inputAriaLabel="พิมพ์การกระทำของคุณในเทิร์นนี้"
-                  submitAriaLabel="ส่งการกระทำ"
-                  isDisabled={isSubmittingAction}
-                  onSubmitText={(text) => void submitAction(text)}
-                  choices={currentTurn.choices}
-                  onSelectChoice={(choice: StoryChoice) =>
-                    void submitAction(choice.label)
-                  }
-                  inventory={gameState.worldState.inventory}
-                  onUseItem={(item) => setCustomInput(`ใช้${item} `)}
-                  onOpenInventoryDrawer={() => setShowNotes(true)}
-                  voiceProvider={voiceProvider}
-                  noThaiVoice={noThaiVoice}
-                  showFreeformTip={room.turnVersion <= 1}
-                />
-
-                {room.isHost && room.readyCount >= 1 && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={isForcingResolve}
-                    onClick={() => void handleForceResolve()}
-                    className="min-h-[44px] self-start text-xs"
-                  >
-                    {isForcingResolve
-                      ? 'กำลังดำเนินเหตุการณ์...'
-                      : `ดำเนินเหตุการณ์ต่อ (${room.readyCount}/${room.totalPlayers} พร้อมแล้ว)`}
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </footer>
+          )}
+          {voiceStageSection}
+          {stageFooter}
+        </>
+      )}
     </main>
   );
 }

@@ -3,18 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Car,
-  Headphones,
-  Map,
   ScrollText,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { RoomPublicPlayer } from '@/lib/multiplayer/types';
-import type { VisualMode } from '@/lib/storage/options';
 
 export function formatCompactLocation(
   episodeTitle: string,
@@ -59,12 +54,6 @@ export interface StageHeaderProps {
   threatStatus?: string;
   masterVolume?: number;
   onVolumeChange?: (volume: number) => void;
-  // Solo-only optional props
-  showDrivingMode?: boolean;
-  drivingMode?: boolean;
-  onToggleDrivingMode?: () => void;
-  visualMode?: VisualMode;
-  onToggleVisualMode?: () => void;
   // Co-op optional props
   roomCode?: string;
   players?: RoomPublicPlayer[];
@@ -96,11 +85,6 @@ export function StageHeader({
   threatStatus,
   masterVolume,
   onVolumeChange,
-  showDrivingMode = false,
-  drivingMode = false,
-  onToggleDrivingMode,
-  visualMode,
-  onToggleVisualMode,
   roomCode,
   players,
   readyCount,
@@ -142,11 +126,24 @@ export function StageHeader({
       : Math.max(0, Math.min(100, tension));
   const isUrgent =
     (typeof minutesLeft === 'number' && minutesLeft <= 3) || tension >= 75;
+  const effectiveVolume =
+    typeof masterVolume === 'number' ? masterVolume : 0.88;
 
   return (
     <header className="relative z-20 flex flex-col gap-2 pb-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onBack}
+            aria-label={backAriaLabel}
+            className="min-h-[44px] min-w-[44px] shrink-0 px-2 text-xs text-muted-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">{backLabel}</span>
+          </Button>
           <span
             aria-hidden="true"
             className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
@@ -192,71 +189,6 @@ export function StageHeader({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={onBack}
-            aria-label={backAriaLabel}
-            className="min-h-[44px] min-w-[44px] px-2 text-xs text-muted-foreground"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{backLabel}</span>
-          </Button>
-
-          {showDrivingMode && onToggleDrivingMode && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={onToggleDrivingMode}
-              aria-pressed={drivingMode}
-              aria-label={
-                drivingMode
-                  ? 'ปิดโหมดขับรถแบบแฮนด์ฟรี'
-                  : 'เปิดโหมดขับรถแบบแฮนด์ฟรี'
-              }
-              className={`min-h-[44px] min-w-[44px] px-2 text-xs ${
-                drivingMode ? 'text-red-400' : 'text-muted-foreground'
-              }`}
-            >
-              <Car className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">โหมดขับรถ</span>
-            </Button>
-          )}
-
-          {visualMode && onToggleVisualMode && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={onToggleVisualMode}
-              aria-pressed={visualMode === 'visual-minimap'}
-              aria-label={
-                visualMode === 'visual-minimap'
-                  ? 'โหมดแสดงผล: ภาพ+แมพ (แตะเพื่อสลับเป็นเสียงล้วน)'
-                  : 'โหมดแสดงผล: เสียงล้วน (แตะเพื่อสลับเป็นภาพ+แมพ)'
-              }
-              className={`min-h-[44px] min-w-[44px] px-2 text-xs ${
-                visualMode === 'visual-minimap'
-                  ? 'text-zinc-200'
-                  : 'text-muted-foreground'
-              }`}
-            >
-              {visualMode === 'audio-only' ? (
-                <>
-                  <Headphones className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">เสียงล้วน</span>
-                </>
-              ) : (
-                <>
-                  <Map className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">ภาพ+แมพ</span>
-                </>
-              )}
-            </Button>
-          )}
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
             onClick={onToggleNotes}
             aria-expanded={showNotes}
             aria-label="เปิดหรือปิดบันทึกและเบาะแส"
@@ -266,14 +198,12 @@ export function StageHeader({
           >
             <ScrollText className="h-4 w-4" aria-hidden="true" />
             {cluesCount > 0 && (
-              <span className={`font-mono ${clueFlash ? 'animate-pulse' : ''}`}>
-                {cluesCount}
-              </span>
+              <span className="font-mono">{cluesCount}</span>
             )}
             {clueFlash && (
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
+                className="h-1.5 w-1.5 rounded-full bg-red-500"
               />
             )}
             <span className="sr-only" role="status">
@@ -281,7 +211,7 @@ export function StageHeader({
             </span>
           </Button>
 
-          {typeof masterVolume === 'number' && onVolumeChange && (
+          {onVolumeChange ? (
             <div ref={volumePopoverRef} className="relative">
               <Button
                 type="button"
@@ -294,56 +224,88 @@ export function StageHeader({
                   showVolumePopover ? 'text-zinc-100' : 'text-muted-foreground'
                 }`}
               >
-                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                {isMuted ? (
+                  <VolumeX
+                    className="h-4 w-4 text-red-400"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                )}
               </Button>
               {showVolumePopover && (
                 <div
                   role="dialog"
                   aria-label="ปรับระดับเสียงหลัก"
-                  className="ivoice-popover-enter absolute right-0 top-12 z-40 w-48 rounded-md border border-border bg-card p-3 shadow-md"
+                  className="ivoice-popover-enter absolute right-0 top-12 z-40 flex w-56 flex-col gap-3 rounded-md border border-border bg-card p-3 shadow-md"
                 >
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="text-zinc-200">ระดับเสียง</span>
-                    <span className="font-mono text-muted-foreground tabular-nums">
-                      {Math.round(masterVolume * 100)}%
-                    </span>
+                  <div>
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="text-zinc-200">ระดับเสียง</span>
+                      <span className="font-mono text-muted-foreground tabular-nums">
+                        {Math.round(effectiveVolume * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(effectiveVolume * 100)}
+                      onChange={(e) =>
+                        onVolumeChange(
+                          Math.max(0, Math.min(1, Number(e.target.value) / 100))
+                        )
+                      }
+                      aria-label="ระดับเสียงหลัก"
+                      className="ivoice-range w-full cursor-pointer"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(masterVolume * 100)}
-                    onChange={(e) =>
-                      onVolumeChange(
-                        Math.max(0, Math.min(1, Number(e.target.value) / 100))
-                      )
-                    }
-                    aria-label="ระดับเสียงหลัก"
-                    className="ivoice-range w-full cursor-pointer"
-                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={onToggleMute}
+                    aria-pressed={isMuted}
+                    aria-label={isMuted ? 'เปิดเสียง' : 'ปิดเสียง'}
+                    className={`min-h-[44px] w-full justify-start text-xs ${
+                      isMuted ? 'border-red-900/60 text-red-400' : ''
+                    }`}
+                  >
+                    {isMuted ? (
+                      <>
+                        <VolumeX className="h-4 w-4" aria-hidden="true" />
+                        <span>เปิดเสียงอีกครั้ง</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-4 w-4" aria-hidden="true" />
+                        <span>ปิดเสียงทั้งหมด</span>
+                      </>
+                    )}
+                  </Button>
                 </div>
               )}
             </div>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={onToggleMute}
+              aria-pressed={isMuted}
+              aria-label={isMuted ? 'เปิดเสียง' : 'ปิดเสียง'}
+              className="min-h-[44px] min-w-[44px]"
+            >
+              {isMuted ? (
+                <VolumeX className="h-4 w-4 text-red-400" aria-hidden="true" />
+              ) : (
+                <Volume2
+                  className="h-4 w-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              )}
+            </Button>
           )}
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onToggleMute}
-            aria-pressed={isMuted}
-            aria-label={isMuted ? 'เปิดเสียง' : 'ปิดเสียง'}
-            className="min-h-[44px] min-w-[44px]"
-          >
-            {isMuted ? (
-              <VolumeX className="h-4 w-4 text-red-400" aria-hidden="true" />
-            ) : (
-              <Volume2
-                className="h-4 w-4 text-muted-foreground"
-                aria-hidden="true"
-              />
-            )}
-          </Button>
         </div>
       </div>
 

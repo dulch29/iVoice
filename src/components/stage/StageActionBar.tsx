@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Mic, MicOff, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,8 @@ export interface StageActionBarProps {
   inventory?: string[];
   onUseItem?: (item: string) => void;
   onOpenInventoryDrawer?: () => void;
+  hideInventoryOnDesktop?: boolean;
+  focusSignal?: number;
   voiceProvider?: VoiceProviderType | null;
   noThaiVoice?: boolean;
   showDevVoiceHint?: boolean;
@@ -52,6 +54,8 @@ export function StageActionBar({
   inventory,
   onUseItem,
   onOpenInventoryDrawer,
+  hideInventoryOnDesktop = false,
+  focusSignal,
   voiceProvider,
   noThaiVoice = false,
   showDevVoiceHint = false,
@@ -61,6 +65,12 @@ export function StageActionBar({
   const visibleInventory = inventory ? inventory.slice(0, 6) : [];
   const hiddenInventoryCount =
     inventory && inventory.length > 6 ? inventory.length - 6 : 0;
+
+  useEffect(() => {
+    if (focusSignal && focusSignal > 0 && !isDisabled) {
+      inputRef.current?.focus();
+    }
+  }, [focusSignal, isDisabled]);
 
   const handleInventoryClick = (item: string) => {
     if (isDisabled) return;
@@ -106,7 +116,9 @@ export function StageActionBar({
         <div
           role="region"
           aria-label="ของติดตัว"
-          className="flex flex-col gap-2 rounded-md border border-border bg-card/80 p-2"
+          className={`flex flex-col gap-2 rounded-md border border-border bg-card/80 p-2 ${
+            hideInventoryOnDesktop ? 'lg:hidden' : ''
+          }`}
         >
           <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
             <span className="font-medium text-zinc-300">
@@ -123,7 +135,7 @@ export function StageActionBar({
                 title={item}
                 onClick={() => handleInventoryClick(item)}
                 aria-label={`ใช้${item}`}
-                className="min-h-[36px] max-w-[200px] cursor-pointer truncate rounded border border-border bg-zinc-950 px-2.5 py-1 text-xs text-zinc-200 transition-all duration-150 ease-out hover:border-zinc-500 hover:bg-zinc-900 hover:text-white active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                className="min-h-[44px] max-w-[200px] cursor-pointer truncate rounded border border-border bg-zinc-950 px-2.5 py-1 text-xs text-zinc-200 transition-all duration-150 ease-out hover:border-zinc-500 hover:bg-zinc-900 hover:text-white active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
               >
                 {item}
               </button>
@@ -134,7 +146,7 @@ export function StageActionBar({
                 disabled={isDisabled}
                 onClick={onOpenInventoryDrawer}
                 aria-label={`ดูของติดตัวอีก ${hiddenInventoryCount} ชิ้น`}
-                className="min-h-[36px] cursor-pointer rounded border border-border bg-zinc-900/60 px-2.5 py-1 font-mono text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-600 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                className="min-h-[44px] cursor-pointer rounded border border-border bg-zinc-900/60 px-2.5 py-1 font-mono text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-600 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
               >
                 +{hiddenInventoryCount}
               </button>

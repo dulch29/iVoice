@@ -41,9 +41,18 @@ export function MinimalMinimap({
   onSelectNode,
   onSelectItem,
   disabled = false,
-  defaultExpanded = true,
+  defaultExpanded,
 }: MinimalMinimapProps) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    if (typeof defaultExpanded === 'boolean') return defaultExpanded;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function'
+    ) {
+      return !window.matchMedia('(max-width: 639px)').matches;
+    }
+    return true;
+  });
 
   const currentNode = sceneMap.nodes.find(
     (node) => node.id === sceneMap.currentNodeId
@@ -97,12 +106,12 @@ export function MinimalMinimap({
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
         aria-label="เปิดหรือปิดแผนที่ย่อ"
-        className="flex h-auto min-h-[40px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-foreground hover:bg-zinc-900"
+        className="flex h-auto min-h-[44px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-foreground hover:bg-zinc-900"
       >
         <span className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-600"
           />
           <span className="truncate text-sm font-medium text-foreground">
             {currentNode?.label ?? sceneMap.currentNodeId}
@@ -134,7 +143,7 @@ export function MinimalMinimap({
               role="img"
               aria-label="แผนผังตำแหน่งและเส้นทางที่เชื่อมต่อ"
               viewBox={`${viewBoxX} ${viewBoxY} ${viewBoxWidth} ${viewBoxHeight}`}
-              className="h-36 w-full select-none"
+              className="h-44 w-full select-none sm:h-48 lg:h-56"
             >
               {/* Edges */}
               {sceneMap.edges.map((edge) => {
@@ -155,7 +164,7 @@ export function MinimalMinimap({
                     x2={toNode.gridX * STEP_X}
                     y2={toNode.gridY * STEP_Y}
                     stroke={connectsThreat ? '#991b1b' : '#3f3f46'}
-                    strokeWidth={1.5}
+                    strokeWidth={1.75}
                     strokeDasharray={edge.blocked ? '4 3' : undefined}
                   />
                 );
@@ -173,9 +182,13 @@ export function MinimalMinimap({
                 const isAdjacentReachable =
                   !disabled && adjacentNodeIds.has(node.id);
 
-                const fill = isVisited ? '#18181b' : '#09090b';
+                const fill = isCurrent
+                  ? '#1f0c0c'
+                  : isVisited
+                    ? '#18181b'
+                    : '#09090b';
                 const stroke = isCurrent
-                  ? '#ef4444'
+                  ? '#b91c1c'
                   : isVisited
                     ? '#71717a'
                     : '#52525b';
@@ -198,26 +211,27 @@ export function MinimalMinimap({
                       r={NODE_RADIUS}
                       fill={fill}
                       stroke={stroke}
-                      strokeWidth={isCurrent ? 2 : 1.5}
-                      strokeDasharray={isVisited ? undefined : '3 2'}
+                      strokeWidth={isCurrent ? 2.25 : 1.5}
+                      strokeDasharray={isCurrent || isVisited ? undefined : '3 2'}
                     />
                     {isCurrent && (
-                      <circle cx={cx} cy={cy} r={3.5} fill="#ef4444" />
+                      <circle cx={cx} cy={cy} r={3.75} fill="#b91c1c" />
                     )}
                     {isThreat && (
-                      <circle cx={cx + 9} cy={cy - 9} r={3} fill="#dc2626" />
+                      <circle cx={cx + 9} cy={cy - 9} r={3.25} fill="#dc2626" />
                     )}
                     {isScout && (
                       <circle cx={cx - 9} cy={cy - 9} r={3} fill="#f59e0b" />
                     )}
                     {hasSpottedItem && (
-                      <circle cx={cx + 9} cy={cy + 9} r={2.5} fill="#10b981" />
+                      <circle cx={cx + 9} cy={cy + 9} r={2.75} fill="#10b981" />
                     )}
                     <text
                       x={cx}
                       y={cy + 23}
                       textAnchor="middle"
                       fontSize={9}
+                      fontWeight={isCurrent ? 600 : 400}
                       fill={
                         isCurrent
                           ? '#f4f4f5'
@@ -232,6 +246,41 @@ export function MinimalMinimap({
                 );
               })}
             </svg>
+          </div>
+
+          {/* Compact Legend Strip */}
+          <div
+            aria-label="คำอธิบายสัญลักษณ์แผนที่"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 px-0.5 text-[11px] text-muted-foreground"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-[#B91C1C]"
+              />
+              ตำแหน่งคุณ
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-amber-500"
+              />
+              ไพม่อน
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-red-600"
+              />
+              อันตราย
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-emerald-500"
+              />
+              ของที่พบ
+            </span>
           </div>
 
           {scoutNoteText && (
@@ -255,7 +304,7 @@ export function MinimalMinimap({
                   data-testid={`minimap-move-${node.id}`}
                   aria-label={`เดินไป${node.label}`}
                   onClick={() => onSelectNode?.(node)}
-                  className="text-xs"
+                  className="min-h-[44px] text-xs"
                 >
                   {node.label}
                 </Button>
@@ -269,7 +318,7 @@ export function MinimalMinimap({
                   disabled={disabled}
                   data-testid={`minimap-item-${item.id}`}
                   onClick={() => onSelectItem?.(item)}
-                  className="border-red-900/50 text-xs text-zinc-200 hover:border-red-700"
+                  className="min-h-[44px] border-red-900/50 text-xs text-zinc-200 hover:border-red-700"
                 >
                   {`เก็บ: ${item.name}`}
                 </Button>

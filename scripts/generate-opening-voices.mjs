@@ -48,10 +48,52 @@ function wavDurationSeconds(wavBuf) {
   return dataLen / byteRate;
 }
 
-function normalizeThaiScriptText(raw) {
+const ALLOWED_ELEVENLABS_TAGS = new Set([
+  'whispers',
+  'nervous',
+  'gasps',
+  'sighs',
+  'pauses',
+  'scared',
+  'quietly',
+  'breathes',
+  'trembling',
+  'laughs',
+  'panicked',
+  'excited',
+  'giggles',
+  'chuckles',
+  'shouts',
+  'gulps',
+  'panting',
+  'sobs',
+  'hesitates',
+  'exhales',
+]);
+
+const ELEVENLABS_STABILITY_BY_MOOD = {
+  whisper: 0.32,
+  panic: 0.28,
+  tense: 0.4,
+  eerie: 0.42,
+  revelation: 0.45,
+  calm: 0.55,
+};
+
+function normalizeThaiScriptText(raw, { keepAudioTags = false } = {}) {
   const ELLIPSIS = '\uE000';
-  return raw
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+  let text = raw.replace(/[\u200B-\u200D\uFEFF]/g, '');
+
+  if (keepAudioTags) {
+    text = text.replace(/\[([^\]]+)\]/g, (_, inner) => {
+      const tag = inner.trim().toLowerCase();
+      return ALLOWED_ELEVENLABS_TAGS.has(tag) ? ` [${tag}] ` : ' ';
+    });
+  } else {
+    text = text.replace(/\[[^\]]+\]/g, ' ');
+  }
+
+  return text
     .replace(/\b91\.5\b/g, 'เก้าสิบเอ็ดจุดห้า')
     .replace(/\b904\b/g, 'เก้าศูนย์สี่')
     .replace(/\b404\b/g, 'สี่ศูนย์สี่')
@@ -82,29 +124,35 @@ const LINES = [
   {
     id: 'clubroom-404/open-0',
     storyId: 'clubroom-404',
-    file: 'open-0.wav',
+    file: 'open-0.mp3',
     speaker: 'narrator',
     mood: 'calm',
     deliveryNote: 'พูดช้า นิ่ง เป็นกันเองแบบเล่าจากมุมมองบุคคลที่หนึ่ง',
-    text: 'ห้าทุ่มสี่สิบห้า... คุณกับเพื่อนอีกสองคน — มิ้นต์ กับ ไนท์ — แอบขึ้นมาเคลียร์ของเก่าที่ห้องชมรมถ่ายภาพชั้นสี่ก่อนตึกปิด เพราะพรุ่งนี้เขาจะรื้อห้องนี้ทิ้งแล้ว',
+    text: 'ห้าทุ่มสี่สิบห้า... เหลืออีกแค่สิบห้านาทีจะเที่ยงคืน คุณกับเพื่อนอีกสองคน — มิ้นต์ กับ ไนท์ — แอบขึ้นมาเคลียร์ของเก่าที่ห้องชมรมถ่ายภาพชั้นสี่ก่อนตึกปิด เพราะพรุ่งนี้เขาจะรื้อห้องนี้ทิ้งแล้ว',
+    spokenText:
+      'ห้าทุ่มสี่สิบห้า... [pauses] เหลืออีกแค่สิบห้านาทีจะเที่ยงคืน คุณกับเพื่อนอีกสองคน มิ้นต์ กับ ไนท์ แอบขึ้นมาเคลียร์ของเก่าที่ห้องชมรมถ่ายภาพชั้นสี่ก่อนตึกปิด... เพราะพรุ่งนี้เขาจะรื้อห้องนี้ทิ้งแล้ว',
   },
   {
     id: 'clubroom-404/open-1',
     storyId: 'clubroom-404',
-    file: 'open-1.wav',
+    file: 'open-1.mp3',
     speaker: 'mint',
     mood: 'tense',
     deliveryNote: 'เริ่มพูดปกติแล้วชะงัก เสียงเริ่มสั่น คุยกับผู้เล่นตรงๆ',
     text: 'นี่ เธอช่วยเก็บกล่องตรงโต๊ะนั้นทีนะ จะได้รีบกลับก่อนฝนหนัก... เอ๊ะ เดี๋ยว เมื่อกี้ได้ยินเสียงกลอนประตูดังกริ๊กป่ะ เหมือนมันล็อกเองเลยอ่ะ ลองไปดูหน่อยดิ',
+    spokenText:
+      'นี่... เธอช่วยเก็บกล่องตรงโต๊ะนั้นทีนะ จะได้รีบกลับก่อนฝนหนัก [pauses] เอ๊ะ เดี๋ยว... [nervous] เมื่อกี้ได้ยินเสียงกลอนประตูดังกริ๊กป่ะ... เหมือนมันล็อกเองเลยอ่ะ ลองไปดูหน่อยดิ',
   },
   {
     id: 'clubroom-404/open-2',
     storyId: 'clubroom-404',
-    file: 'open-2.wav',
+    file: 'open-2.mp3',
     speaker: 'tape',
     mood: 'whisper',
     deliveryNote: 'กระซิบแผ่วๆ เย็นยะเยือก สั้นๆ จังหวะธรรมชาติ',
     text: 'อย่าเพิ่งกลับ... มีคนในห้องนี้ยังไม่ได้กลับบ้าน...',
+    spokenText:
+      '[whispers] อย่าเพิ่งกลับ... [pauses] มีคนในห้องนี้... ยังไม่ได้กลับบ้าน...',
   },
   {
     id: 'clubroom-404/open-3',
@@ -114,6 +162,8 @@ const LINES = [
     mood: 'tense',
     deliveryNote: 'น้ำเสียงนิ่งเกินไป กดต่ำ หันมาบอกผู้เล่นตรงๆ',
     text: 'เฮ้ย อย่าเพิ่งไปแตะเครื่องอัดเสียงนะ... แกได้ยินใช่ไหม เมื่อกี้มันเสียงพี่พราว',
+    spokenText:
+      'เฮ้ย อย่าเพิ่งไปแตะเครื่องอัดเสียงนะ... [pauses] [quietly] แกได้ยินใช่ไหม... เมื่อกี้มันเสียงพี่พราว',
   },
   {
     id: 'highway-2am/open-0',
@@ -122,16 +172,20 @@ const LINES = [
     speaker: 'narrator',
     mood: 'calm',
     deliveryNote: 'พูดช้า นิ่ง เล่าจากมุมมองคนขับรถตอนดึก',
-    text: 'ตีสองตรง... คุณกำลังขับรถกลับบ้านบนทางด่วนหลังเลิกงานศพเพื่อนร่วมชั้น โดยมี "ฟ้า" เพื่อนสนิทที่นั่งเงียบมาตลอดทางอยู่เบาะข้างๆ ฝนเพิ่งซา เหลือแค่เสียงยางบดถนน',
+    text: 'ตีสองตรง... คุณกำลังขับรถกลับบ้านบนทางด่วนหลังเลิกงานศพเพื่อนร่วมชั้น โดยมี "ฟ้า" เพื่อนสนิทที่นั่งเงียบมาตลอดทางอยู่เบาะข้างๆ ฝนยังโปรยลงมากระทบกระจกหน้ารถไม่ขาดสาย ขณะที่จีพีเอสส่งเสียงเตือนให้วนกลับด่านกิโลเมตรที่ 38 อีกครั้งก่อนตีสองสิบห้า',
+    spokenText:
+      'ตีสองตรง... [pauses] คุณกำลังขับรถกลับบ้านบนทางด่วนหลังเลิกงานศพเพื่อนร่วมชั้น โดยมี ฟ้า เพื่อนสนิทที่นั่งเงียบมาตลอดทางอยู่เบาะข้างๆ... ฝนยังโปรยลงมากระทบกระจกหน้ารถไม่ขาดสาย ขณะที่จีพีเอสส่งเสียงเตือนให้วนกลับด่านกิโลเมตรที่สามสิบแปดอีกครั้งก่อนตีสองสิบห้า',
   },
   {
     id: 'highway-2am/open-1',
     storyId: 'highway-2am',
-    file: 'open-1.wav',
+    file: 'open-1.mp3',
     speaker: 'mint',
     mood: 'tense',
     deliveryNote: 'เริ่มพูดปกติแล้วชะงัก หันมาถามคนขับตรงๆ เสียงเริ่มสั่น จังหวะธรรมชาติ',
     text: 'ขับอีกประมาณสิบห้านาทีก็ลงทางด่วนแล้วเนอะ... เอ๊ะ เมื่อกี้เธอเผลอไปโดนปุ่มวิทยุหรือเปล่า ทำไมมันจูนไปคลื่น 91.5 เองวะ คลื่นนี้มันปิดไปสามปีแล้วนะ',
+    spokenText:
+      'ขับอีกประมาณสิบห้านาทีก็ลงทางด่วนแล้วเนอะ... [pauses] เอ๊ะ [nervous] เมื่อกี้เธอเผลอไปโดนปุ่มวิทยุหรือเปล่า ทำไมมันจูนไปคลื่นเก้าสิบเอ็ดจุดห้าเองวะ... [whispers] คลื่นนี้มันปิดไปสามปีแล้วนะ',
   },
   {
     id: 'highway-2am/open-2',
@@ -141,6 +195,8 @@ const LINES = [
     mood: 'whisper',
     deliveryNote: 'นุ่มเหมือนพิธีกรวิทยุดึก แต่เย็นยะเยือก อ่านชัดเจนเป็นธรรมชาติ',
     text: 'สวัสดีค่ะคนที่ยังขับรถอยู่ตอนตีสอง... นี่คือคลื่นดึกบนทางด่วน คืนนี้พี่ขอรับสายผู้ฟังคนสุดท้ายนะคะ',
+    spokenText:
+      '[whispers] สวัสดีค่ะคนที่ยังขับรถอยู่ตอนตีสอง... [pauses] นี่คือคลื่นดึกบนทางด่วน... คืนนี้พี่ขอรับสาย... ผู้ฟังคนสุดท้ายนะคะ',
   },
   {
     id: 'apartment-904/open-0',
@@ -150,33 +206,41 @@ const LINES = [
     mood: 'calm',
     deliveryNote: 'พูดจังหวะธรรมชาติ นิ่ง ชัดเจน ไม่ลากเสียง เล่าจากมุมมองบุคคลที่หนึ่งตอนเพิ่งสะดุ้งตื่น',
     text: 'ตีหนึ่งสิบห้า... คุณสะดุ้งตื่นบนโซฟาในคอนโดห้องเก้าร้อยสี่ หลังกินยาแก้แพ้หลับไปตอนห้าทุ่ม ข้างนอกฝนเทลงมาหนัก แต่ในครัวกลับมีเสียงคนชงชา ทั้งที่คุณจำได้ว่าล็อกห้องอยู่คนเดียว',
+    spokenText:
+      'ตีหนึ่งสิบห้า... [pauses] คุณสะดุ้งตื่นบนโซฟาในคอนโดห้องเก้าร้อยสี่ หลังกินยาแก้แพ้หลับไปตอนห้าทุ่ม... ข้างนอกฝนเทลงมาหนัก แต่ในครัวกลับมีเสียงคนชงชา ทั้งที่คุณจำได้ว่าล็อกห้องอยู่คนเดียว',
   },
   {
     id: 'apartment-904/open-1',
     storyId: 'apartment-904',
-    file: 'open-1.wav',
+    file: 'open-1.mp3',
     speaker: 'mint',
     mood: 'calm',
     deliveryNote: 'น้ำเสียงอ่อนโยนเป็นห่วงเหมือนเพื่อนสนิท แต่ดูนิ่งเกินไปนิดหนึ่ง',
-    text: 'อ้าว ตื่นแล้วเหรอแก... ฉันเอง เมย์ไง ก็ฉันขอมาค้างด้วยตั้งแต่สามทุ่มก่อนฝนจะตก แกกินยาแล้วลืมอีกแล้วป่ะเนี่ย อ่ะ ดื่มชาอุ่นๆ ก่อนดิ จะได้หายมึน',
+    text: 'อ้าว ตื่นแล้วเหรอ... เราเอง เมย์นะ ก็เราขอมาค้างด้วยตั้งแต่สามทุ่มก่อนฝนจะตก เธอกินยาแก้แพ้แล้วคงยังเบลออยู่... ดื่มชาอุ่นๆ ก่อนนะ จะได้หายมึน',
+    spokenText:
+      'อ้าว ตื่นแล้วเหรอ... [pauses] เราเอง เมย์นะ ก็เราขอมาค้างด้วยตั้งแต่สามทุ่มก่อนฝนจะตก เธอกินยาแก้แพ้แล้วคงยังเบลออยู่... ดื่มชาอุ่นๆ ก่อนนะ จะได้หายมึน',
   },
   {
     id: 'apartment-904/open-2',
     storyId: 'apartment-904',
-    file: 'open-2.wav',
+    file: 'open-2.mp3',
     speaker: 'knight',
     mood: 'tense',
-    deliveryNote: 'เสียงผ่านอินเตอร์คอม จริงจัง กดต่ำและรีบร้อน',
-    text: 'ขอโทษนะครับห้องเก้าร้อยสี่ ผมเอกยามกะดึกข้างล่าง เมื่อยี่สิบนาทีก่อนมีผู้หญิงใส่เสื้อกันฝนสีเทาใช้คีย์การ์ดสำรองห้องคุณแตะขึ้นลิฟต์ไปชั้นเก้า... ตอนนี้ในห้องมีคนอยู่กับคุณหรือเปล่าครับ',
+    deliveryNote: 'เสียงผ่านอินเตอร์คอม จริงจัง สุภาพ กดต่ำและรีบร้อน',
+    text: 'ขอโทษนะครับห้องเก้าร้อยสี่ ผมเอกยามกะดึกข้างล่าง เมื่อตอนเที่ยงคืนห้าสิบห้ามีผู้หญิงใส่เสื้อกันฝนสีเทาใช้คีย์การ์ดสำรองห้องคุณแตะขึ้นลิฟต์ไปชั้นเก้า... ตอนนี้ในห้องมีคนอยู่กับคุณหรือเปล่าครับ',
+    spokenText:
+      'ขอโทษนะครับห้องเก้าร้อยสี่... ผมเอกยามกะดึกข้างล่าง [pauses] เมื่อตอนเที่ยงคืนห้าสิบห้ามีผู้หญิงใส่เสื้อกันฝนสีเทาใช้คีย์การ์ดสำรองห้องคุณแตะขึ้นลิฟต์ไปชั้นเก้า... [nervous] ตอนนี้ในห้องมีคนอยู่กับคุณหรือเปล่าครับ',
   },
   {
     id: 'apartment-904/open-3',
     storyId: 'apartment-904',
-    file: 'open-3.wav',
+    file: 'open-3.mp3',
     speaker: 'mint',
     mood: 'tense',
     deliveryNote: 'เสียงยังเบาและนุ่ม แต่รอยยิ้มแข็งค้าง พูดช้าลงอย่างกดดัน',
-    text: 'วางหูเถอะแก... ยามคนนั้นมันเพี้ยน เคยมีคนร้องเรียนว่ามันชอบแอบดูลูกบ้านตอนดึกด้วย อย่าไปเชื่อมันเลยนะ เชื่อฉันสิ',
+    text: 'วางหูเถอะนะ... รปภ.คนนั้นเคยมีลูกบ้านร้องเรียนว่าชอบแอบมองตอนดึก อย่าไปฟังให้เสียเวลาเลย เชื่อเราสิ',
+    spokenText:
+      '[whispers] วางหูเถอะนะ... [pauses] รปภ.คนนั้นเคยมีลูกบ้านร้องเรียนว่าชอบแอบมองตอนดึก... อย่าไปฟังให้เสียเวลาเลย เชื่อเราสิ',
   },
 ];
 
@@ -217,6 +281,14 @@ async function checkElevenLabsQuota() {
 async function synthesizeElevenLabs(apiKey, line, normalizedText) {
   const voiceId = ELEVENLABS_VOICE_MAP[line.speaker];
   const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3';
+  const voiceSettings = {
+    stability: ELEVENLABS_STABILITY_BY_MOOD[line.mood] ?? 0.45,
+    similarity_boost: 0.78,
+  };
+  if (!modelId.startsWith('eleven_v4')) {
+    voiceSettings.style = line.mood === 'calm' ? 0.25 : 0.52;
+  }
+
   const res = await fetch(
     `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`,
     {
@@ -230,10 +302,7 @@ async function synthesizeElevenLabs(apiKey, line, normalizedText) {
         model_id: modelId,
         language_code: 'th',
         apply_text_normalization: 'on',
-        voice_settings: {
-          stability: line.mood === 'whisper' ? 0.32 : 0.45,
-          similarity_boost: 0.78,
-        },
+        voice_settings: voiceSettings,
       }),
     }
   );
@@ -489,9 +558,20 @@ async function main() {
       continue;
     }
 
-    const normalizedText = normalizeThaiScriptText(line.text);
+    const elevenModelId = process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3';
+    const supportsInlineTags =
+      elevenModelId === 'eleven_v3' ||
+      elevenModelId.startsWith('eleven_v3') ||
+      elevenModelId.startsWith('eleven_v4');
+    const normalizedText = useElevenLabs
+      ? normalizeThaiScriptText(line.spokenText || line.text, {
+          keepAudioTags: supportsInlineTags,
+        })
+      : normalizeThaiScriptText(line.text, { keepAudioTags: false });
     let buf;
-    let usedProvider = useElevenLabs ? 'elevenlabs' : `gemini:${GEMINI_VOICE_MAP[line.speaker]}`;
+    let usedProvider = useElevenLabs
+      ? `elevenlabs:${elevenModelId}`
+      : `gemini:${GEMINI_VOICE_MAP[line.speaker]}`;
     if (useLocal) {
       buf = await synthesizeLocal(line, normalizedText);
       usedProvider = 'local:f5-tts-th';

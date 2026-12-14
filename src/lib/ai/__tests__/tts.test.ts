@@ -578,4 +578,141 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       delete process.env.IVOICE_LOCAL_TTS_URL;
     });
   });
+
+  describe('eleven_v3 acting tags vs non-v3 stripping & Paimon companion delivery', () => {
+    it('preserves expressive acting tags on eleven_v3 and strips them on non-v3 ElevenLabs models', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-v3-tags-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      process.env.ELEVENLABS_MODEL_ID = 'eleven_v3';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([1, 2, 3], 'audio/mpeg'));
+
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'panic',
+        deliveryNote: 'ตื่นตระหนก',
+        text: 'ไฟดับแล้ว ระวังข้างหลัง!',
+        spokenText:
+          '[gasps] [panicked] ไฟดับแล้ว... [whispers] ระวังข้างหลัง! [sighs] [laughs]',
+      });
+
+      const v3Body = JSON.parse(
+        String((fetchSpy.mock.calls[0]?.[1] as RequestInit)?.body ?? '{}')
+      ) as { text: string };
+      expect(v3Body.text).toContain('[gasps]');
+      expect(v3Body.text).toContain('[panicked]');
+      expect(v3Body.text).toContain('[whispers]');
+      expect(v3Body.text).toContain('[sighs]');
+      expect(v3Body.text).toContain('[laughs]');
+      expect(v3Body.text).toContain('...');
+
+      // Non-v3 ElevenLabs model (eleven_multilingual_v2) must strip [tags]
+      process.env.ELEVENLABS_MODEL_ID = 'eleven_multilingual_v2';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([4, 5, 6], 'audio/mpeg'));
+
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'mint',
+        mood: 'panic',
+        deliveryNote: 'ตื่นตระหนก',
+        text: 'ไฟดับแล้ว ระวังข้างหลัง! อีกบรรทัด',
+        spokenText:
+          '[gasps] [panicked] ไฟดับแล้ว... [whispers] ระวังข้างหลัง! อีกบรรทัด',
+      });
+
+      const v2Body = JSON.parse(
+        String((fetchSpy.mock.calls[1]?.[1] as RequestInit)?.body ?? '{}')
+      ) as { text: string };
+      expect(v2Body.text).not.toMatch(/\[[^\]]+\]/);
+      expect(v2Body.text).toContain('ไฟดับแล้ว...');
+    });
+
+    it('strips bracketed acting tags for non-v3 providers (OpenAI, Azure, Edge, gTTS)', async () => {
+      // OpenAI
+      process.env.OPENAI_API_KEY = 'oa-key';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([1, 2], 'audio/mpeg'));
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'tense',
+        deliveryNote: 'กดต่ำ',
+        text: '[whispers] [panicked] อย่าหันกลับไป',
+        spokenText: '[whispers] [panicked] อย่าหันกลับไป',
+      });
+      const oaBody = JSON.parse(
+        String((fetchSpy.mock.calls[0]?.[1] as RequestInit)?.body ?? '{}')
+      ) as { input: string };
+      expect(oaBody.input).not.toMatch(/\[[^\]]+\]/);
+      expect(oaBody.input).toContain('อย่าหันกลับไป');
+
+      // Azure
+      delete process.env.OPENAI_API_KEY;
+      process.env.AZURE_SPEECH_KEY = 'az-key';
+      process.env.AZURE_SPEECH_REGION = 'southeastasia';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([3, 4], 'audio/mpeg'));
+      await synthesizeSpeech({
+        storyId: 'clubroom-404',
+        speaker: 'narrator',
+        mood: 'tense',
+        deliveryNote: 'กดต่ำ',
+        text: '[gasps] [nervous] เสียงมาจากหน้าประตู',
+      });
+      const azBody = String(
+        (fetchSpy.mock.calls[1]?.[1] as RequestInit)?.body ?? ''
+      );
+      expect(azBody).not.toMatch(/\[[^\]]+\]/);
+      expect(azBody).toContain('เสียงมาจากหน้าประตู');
+    });
+
+    it('gives Paimon (companion narrator) expressive voice, lower stability, higher style on eleven_v3, and lively Azure prosody', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-paimon-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      process.env.ELEVENLABS_MODEL_ID = 'eleven_v3';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([7, 8, 9], 'audio/mpeg'));
+
+      const res = await synthesizeSpeech({
+        storyId: 'rubber-plantation',
+        speaker: 'narrator',
+        mood: 'calm',
+        deliveryNote: 'ใส ร่าเริง ปากไว',
+        text: 'ไพม่อนบินไปดูมาแล้วนะ!',
+        spokenText: '[excited] ไพม่อนบินไปดูมาแล้วนะ!',
+      });
+
+      expect(res?.provider).toBe('elevenlabs');
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      // Must use expressive Jessica voice, NOT soft/eerie Sarah (EXAVITQu4vr4xnSDxMaL)
+      expect(url).toContain('cgSgspJ2msm6clMCkdW9');
+      expect(url).not.toContain('EXAVITQu4vr4xnSDxMaL');
+
+      const body = JSON.parse(String(init.body)) as {
+        text: string;
+        voice_settings: { stability: number; style: number };
+      };
+      expect(body.text).toContain('[excited]');
+      // Much more expressive than flat horror narrator (calm: stability 0.55, style 0.25)
+      expect(body.voice_settings.stability).toBeLessThan(0.45);
+      expect(body.voice_settings.style).toBeGreaterThanOrEqual(0.55);
+
+      // Azure fallback prosody for Paimon must be lively (+rate, +pitch) rather than gloomy/flat
+      delete process.env.ELEVENLABS_API_KEY;
+      process.env.AZURE_SPEECH_KEY = 'az-paimon';
+      process.env.AZURE_SPEECH_REGION = 'southeastasia';
+      fetchSpy.mockResolvedValueOnce(makeAudioResponse([9, 10], 'audio/mpeg'));
+
+      const azRes = await synthesizeSpeech({
+        storyId: 'rubber-plantation',
+        speaker: 'narrator',
+        mood: 'calm',
+        deliveryNote: 'ใส ร่าเริง ปากไว',
+        text: 'ไพม่อนหิวแล้วนะ!',
+      });
+      expect(azRes?.provider).toBe('azure');
+      const azSsml = String(
+        (fetchSpy.mock.calls[1]?.[1] as RequestInit)?.body ?? ''
+      );
+      expect(azSsml).toContain('rate="+5%"');
+      expect(azSsml).toContain('pitch="+5Hz"');
+    });
+  });
 });

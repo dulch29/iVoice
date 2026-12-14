@@ -59,6 +59,30 @@ describe('normalizeThaiForTts', () => {
       expect(out).not.toContain('กระซิบ');
       expect(out).not.toContain('unknown_tag');
     });
+
+    it('preserves [panicked] and expressive v3 acting tags with clean spacing, and strips them when keepAudioTags is false', () => {
+      const input =
+        '[whispers]อย่าเพิ่งกลับ... [gasps][panicked]ไฟดับแล้ว! [nervous] [sighs] [laughs] [excited]';
+      const v3Out = normalizeThaiForTts(input, { keepAudioTags: true });
+      for (const tag of [
+        '[whispers]',
+        '[gasps]',
+        '[panicked]',
+        '[nervous]',
+        '[sighs]',
+        '[laughs]',
+        '[excited]',
+      ]) {
+        expect(v3Out).toContain(tag);
+      }
+      expect(v3Out).toContain('[whispers] อย่าเพิ่งกลับ...');
+      expect(v3Out).toContain('[panicked] ไฟดับแล้ว!');
+
+      const nonV3Out = normalizeThaiForTts(input, { keepAudioTags: false });
+      expect(nonV3Out).not.toMatch(/\[[^\]]+\]/);
+      expect(nonV3Out).toContain('อย่าเพิ่งกลับ');
+      expect(nonV3Out).toContain('ไฟดับแล้ว!');
+    });
   });
 
   describe('Thai abbreviations & regex boundaries', () => {

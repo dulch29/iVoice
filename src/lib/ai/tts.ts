@@ -45,6 +45,15 @@ const ELEVENLABS_STABILITY_BY_MOOD: Record<MoodType, number> = {
   calm: 0.55,
 };
 
+const ELEVENLABS_COMPANION_STABILITY_BY_MOOD: Record<MoodType, number> = {
+  whisper: 0.28,
+  panic: 0.24,
+  tense: 0.3,
+  eerie: 0.32,
+  revelation: 0.34,
+  calm: 0.36,
+};
+
 let localTtsCooldownUntil = 0;
 let geminiTtsCooldownUntil = 0;
 let openaiTtsCooldownUntil = 0;
@@ -128,6 +137,16 @@ function resolveCastMetadata(req: TtsRequest): {
   };
 }
 
+function isCompanionPlayfulNarrator(req: TtsRequest): boolean {
+  if (req.speaker !== 'narrator') return false;
+  const story = req.storyId ? getStoryById(req.storyId) : undefined;
+  if (story?.companionMode?.enabled) return true;
+  const note = req.deliveryNote?.toLowerCase() ?? '';
+  return /ไพม่อน|paimon|companion|ร่าเริง|ขี้ตกใจ|ปากไว|ตบมุก|playful|lively|cheerful/.test(
+    note
+  );
+}
+
 function getTtsCacheKey(
   req: TtsRequest,
   voiceName: string,
@@ -135,8 +154,9 @@ function getTtsCacheKey(
   providerTier: 'local_primary' | 'elevenlabs_primary' | 'tier2_primary'
 ): string {
   const raw = [
-    'v3',
+    'v4',
     providerTier,
+    isCompanionPlayfulNarrator(req) ? 'companion' : 'standard',
     req.storyId ?? '',
     req.speaker,
     gender,
@@ -163,7 +183,11 @@ function shouldPrioritizeElevenLabs(
     getGeminiKeyCount() > 0 || isOpenAiTtsConfigured() || isAzureTtsConfigured();
   if (!hasTier2) return true;
 
-  return gender === 'female' || req.speaker === 'tape';
+  return (
+    gender === 'female' ||
+    req.speaker === 'tape' ||
+    isCompanionPlayfulNarrator(req)
+  );
 }
 
 function extractActingCues(spokenText?: string): string {
@@ -189,7 +213,8 @@ function buildEffectiveDeliveryNote(req: TtsRequest): string {
  */
 function getElevenLabsVoiceId(
   speaker: SpeakerId,
-  gender: 'male' | 'female'
+  gender: 'male' | 'female',
+  isCompanionNarrator = false
 ): string {
   const overrides: Record<SpeakerId, string | undefined> = {
     narrator: process.env.ELEVENLABS_VOICE_NARRATOR,
@@ -208,6 +233,9 @@ function getElevenLabsVoiceId(
   }
   if (speaker === 'mint' || speaker === 'tape') {
     return gender === 'male' ? defaults.knight : defaults[speaker];
+  }
+  if (speaker === 'narrator' && isCompanionNarrator && gender === 'female') {
+    return defaults.mint;
   }
   return gender === 'female' ? defaults.tape : defaults[speaker];
 }
@@ -268,24 +296,38 @@ async function synthesizeWithElevenLabs(
   }
 
   const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || 'eleven_v3';
+  const supportsInlineAudioTags =
+    modelId === 'eleven_v3' ||
+    modelId.startsWith('eleven_v3') ||
+    modelId.startsWith('eleven_v4');
   const inputText = normalizeThaiForTts(req.spokenText || req.text, {
-    keepAudioTags: true,
+    keepAudioTags: supportsInlineAudioTags,
+    keepEllipsis: true,
   });
 
-  const stability = ELEVENLABS_STABILITY_BY_MOOD[req.mood] ?? 0.45;
+  const isCompanionNarrator = isCompanionPlayfulNarrator(req);
+  const stability = isCompanionNarrator
+    ? (ELEVENLABS_COMPANION_STABILITY_BY_MOOD[req.mood] ?? 0.34)
+    : (ELEVENLABS_STABILITY_BY_MOOD[req.mood] ?? 0.45);
   const voiceSettings: Record<string, number | boolean> = {
     stability,
-    similarity_boost: 0.78,
+    similarity_boost: isCompanionNarrator ? 0.8 : 0.78,
   };
   if (!modelId.startsWith('eleven_v4')) {
-    voiceSettings.style = req.mood === 'calm' ? 0.25 : 0.52;
+    voiceSettings.style = isCompanionNarrator
+      ? req.mood === 'calm'
+        ? 0.58
+        : 0.72
+      : req.mood === 'calm'
+        ? 0.25
+        : 0.52;
   }
 
   let lastReason = 'elevenlabs_exhausted';
 
   for (let keyIdx = 0; keyIdx < availableKeys.length; keyIdx++) {
     const apiKey = availableKeys[keyIdx];
-    let voiceId = getElevenLabsVoiceId(req.speaker, gender);
+    let voiceId = getElevenLabsVoiceId(req.speaker, gender, isCompanionNarrator);
     let retriedFallbackVoice = false;
 
     try {
@@ -369,9 +411,15 @@ async function synthesizeWithGemini(
   }
 
   const model = process.env.IVOICE_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-  const cleanText = normalizeThaiForTts(req.text, { keepEllipsis: true });
+  const cleanText = normalizeThaiForTts(req.text, {
+    keepAudioTags: false,
+    keepEllipsis: true,
+  });
   const effectiveDeliveryNote = buildEffectiveDeliveryNote(req);
-  const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด):
+  const companionHint = isCompanionPlayfulNarrator(req)
+    ? ' น้ำเสียงสดใส มีชีวิตชีวา ตอบสนองไวเหมือนเพื่อนร่วมทางตัวจิ๋ว ไม่ราบเรียบ'
+    : '';
+  const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด${companionHint}):
 [อารมณ์: ${req.mood} | วิธีพากย์: ${effectiveDeliveryNote}]
 "${cleanText}"`;
 
@@ -481,15 +529,32 @@ function getOpenAiVoice(
 }
 
 function buildOpenAiInstructions(req: TtsRequest): string {
-  const moodGuide: Record<MoodType, string> = {
-    whisper:
-      'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
-    panic: 'Speak urgently in Thai with a shaken, breathless, terrified voice.',
-    tense: 'Speak in Thai with a low, guarded, suspenseful voice.',
-    eerie: 'Speak slowly in Thai with a calm yet unsettling, haunting tone.',
-    revelation: 'Speak in Thai with quiet shock and heavy realization.',
-    calm: 'Speak naturally in Thai with a steady, grounded storytelling tone.',
-  };
+  const isCompanionNarrator = isCompanionPlayfulNarrator(req);
+  const moodGuide: Record<MoodType, string> = isCompanionNarrator
+    ? {
+        whisper:
+          'Whisper excitedly and nervously in Thai like a lively tiny companion peeking ahead.',
+        panic:
+          'Speak fast and expressively in Thai with playful panic and high vocal energy.',
+        tense:
+          'Speak briskly and expressively in Thai like an alert, jittery companion.',
+        eerie:
+          'Speak in Thai with animated curiosity and a nervous shiver, never flat.',
+        revelation:
+          'Speak in Thai with bright, animated surprise and expressive pitch.',
+        calm: 'Speak warmly, brightly, and playfully in Thai like an energetic companion.',
+      }
+    : {
+        whisper:
+          'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
+        panic:
+          'Speak urgently in Thai with a shaken, breathless, terrified voice.',
+        tense: 'Speak in Thai with a low, guarded, suspenseful voice.',
+        eerie:
+          'Speak slowly in Thai with a calm yet unsettling, haunting tone.',
+        revelation: 'Speak in Thai with quiet shock and heavy realization.',
+        calm: 'Speak naturally in Thai with a steady, grounded storytelling tone.',
+      };
   const note = buildEffectiveDeliveryNote(req);
   return note
     ? `${moodGuide[req.mood]} Direction: ${note}`
@@ -508,7 +573,7 @@ async function synthesizeWithOpenAi(
 
   const model = process.env.OPENAI_TTS_MODEL?.trim() || 'gpt-4o-mini-tts';
   const voice = getOpenAiVoice(req.speaker, gender);
-  const input = normalizeThaiForTts(req.text);
+  const input = normalizeThaiForTts(req.text, { keepAudioTags: false });
   const instructions = buildOpenAiInstructions(req);
 
   try {
@@ -579,8 +644,17 @@ function getAzureVoice(
 function getNeuralProsody(
   speaker: SpeakerId,
   gender: 'male' | 'female',
-  mood: MoodType
+  mood: MoodType,
+  isCompanionNarrator = false
 ): { rate: string; pitch: string } {
+  if (isCompanionNarrator) {
+    if (mood === 'whisper') return { rate: '-4%', pitch: '+2Hz' };
+    if (mood === 'panic') return { rate: '+12%', pitch: '+9Hz' };
+    if (mood === 'tense') return { rate: '+6%', pitch: '+6Hz' };
+    if (mood === 'eerie') return { rate: '+0%', pitch: '+4Hz' };
+    return { rate: '+5%', pitch: '+5Hz' };
+  }
+
   if (gender === 'female') {
     if (mood === 'whisper') return { rate: '-14%', pitch: '-4Hz' };
     if (mood === 'panic') return { rate: '+8%', pitch: '+6Hz' };
@@ -618,8 +692,13 @@ async function synthesizeWithAzure(
   }
 
   const voice = getAzureVoice(req.speaker, gender);
-  const prosody = getNeuralProsody(req.speaker, gender, req.mood);
-  const cleanText = normalizeThaiForTts(req.text);
+  const prosody = getNeuralProsody(
+    req.speaker,
+    gender,
+    req.mood,
+    isCompanionPlayfulNarrator(req)
+  );
+  const cleanText = normalizeThaiForTts(req.text, { keepAudioTags: false });
   // Turn clause commas into natural dramatic pauses in SSML
   const ssmlBody = escapeXml(cleanText).replace(
     /,\s+/g,
@@ -723,7 +802,10 @@ async function synthesizeWithLocalTts(
     return { result: null, reason: 'local_tts_cooldown' };
   }
 
-  const text = normalizeThaiForTts(req.text, { keepEllipsis: true });
+  const text = normalizeThaiForTts(req.text, {
+    keepAudioTags: false,
+    keepEllipsis: true,
+  });
   const deliveryNote = buildEffectiveDeliveryNote(req);
 
   try {
@@ -803,12 +885,17 @@ async function synthesizeWithEdgeTts(
 ): Promise<{ result: TtsResult | null; reason?: string }> {
   const voice =
     gender === 'female' ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
-  const prosody = getNeuralProsody(req.speaker, gender, req.mood);
+  const prosody = getNeuralProsody(
+    req.speaker,
+    gender,
+    req.mood,
+    isCompanionPlayfulNarrator(req)
+  );
   // PremwadeeNeural drops WS on long Thai utterances; <=70-char chunks + 3 retries keep it stable.
   const chunks =
     gender === 'female'
       ? splitThaiForGtts(req.text, 70)
-      : [normalizeThaiForTts(req.text)].filter(Boolean);
+      : [normalizeThaiForTts(req.text, { keepAudioTags: false })].filter(Boolean);
 
   if (chunks.length === 0) {
     return { result: null, reason: 'edge_empty_text' };

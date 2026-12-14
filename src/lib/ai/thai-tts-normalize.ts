@@ -33,7 +33,7 @@ const NIGHT_HOURS_THAI: Record<number, string> = {
   23: 'ห้าทุ่ม',
 };
 
-const ALLOWED_ELEVENLABS_TAGS = new Set([
+export const ALLOWED_ELEVENLABS_TAGS = new Set([
   'whispers',
   'nervous',
   'gasps',
@@ -44,6 +44,16 @@ const ALLOWED_ELEVENLABS_TAGS = new Set([
   'breathes',
   'trembling',
   'laughs',
+  'panicked',
+  'excited',
+  'giggles',
+  'chuckles',
+  'shouts',
+  'gulps',
+  'panting',
+  'sobs',
+  'hesitates',
+  'exhales',
 ]);
 
 const THAI_FINAL_PARTICLES = new Set([
@@ -167,7 +177,7 @@ export function normalizeThaiForTts(
   if (keepAudioTags) {
     text = text.replace(/\[([^\]]+)\]/g, (_, inner: string) => {
       const normalized = inner.trim().toLowerCase();
-      return ALLOWED_ELEVENLABS_TAGS.has(normalized) ? `[${normalized}]` : ' ';
+      return ALLOWED_ELEVENLABS_TAGS.has(normalized) ? ` [${normalized}] ` : ' ';
     });
   } else {
     text = text.replace(/\[[^\]]+\]/g, ' ');

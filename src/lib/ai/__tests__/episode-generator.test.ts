@@ -291,4 +291,209 @@ describe('episode-generator', () => {
     expect(result.blueprint.initialWorldState.minutesLeft).toBe(20);
     expect(result.blueprint.cast.mint.name).toBe('มายด์');
   });
+
+  it('includes default Paimon companionMode and valid starting sceneMap in demo fallback and honors custom companionName or disable flag', () => {
+    const defaultBp = buildFallbackCustomBlueprint('custom-map-default', {
+      prompt: 'หนีผีในโรงพยาบาลร้างชั้นเจ็ด',
+      startingInventory: ['ไฟฉายกันน้ำ', 'วิทยุสื่อสาร'],
+    });
+
+    const parsedDefault = StoryBlueprintSchema.parse(defaultBp);
+    expect(parsedDefault.companionMode?.enabled).toBe(true);
+    expect(parsedDefault.companionMode?.name).toBe('ไพม่อน');
+    expect(parsedDefault.cast.narrator.name).toBe('ไพม่อน');
+
+    const map = parsedDefault.initialWorldState.sceneMap;
+    expect(map).toBeDefined();
+    expect(map!.nodes.length).toBeGreaterThanOrEqual(2);
+    expect(map!.nodes.length).toBeLessThanOrEqual(3);
+    expect(map!.edges.length).toBeGreaterThanOrEqual(1);
+    expect(map!.items.length).toBeGreaterThanOrEqual(1);
+    expect(map!.items.length).toBeLessThanOrEqual(2);
+    expect(map!.scoutNodeId).toBeTruthy();
+    expect(map!.scoutNote).toContain('ไพม่อน');
+
+    const coords = new Set(map!.nodes.map((n) => `${n.gridX},${n.gridY}`));
+    expect(coords.size).toBe(map!.nodes.length);
+
+    // Custom companion name
+    const namedBp = StoryBlueprintSchema.parse(
+      buildFallbackCustomBlueprint('custom-map-named', {
+        prompt: 'ขับรถฝ่าหมอกบนทางด่วนตีสอง',
+        enableCompanion: true,
+        companionName: 'น้องปุย',
+      })
+    );
+    expect(namedBp.companionMode?.enabled).toBe(true);
+    expect(namedBp.companionMode?.name).toBe('น้องปุย');
+    expect(namedBp.initialWorldState.sceneMap?.scoutNote).toContain('น้องปุย');
+
+    // Companion disabled
+    const noCompBp = StoryBlueprintSchema.parse(
+      buildFallbackCustomBlueprint('custom-map-disabled', {
+        prompt: 'ติดอยู่ในคอนโดชั้น 19',
+        enableCompanion: false,
+      })
+    );
+    expect(noCompBp.companionMode).toBeUndefined();
+    expect(noCompBp.cast.narrator.name).toBe('ผู้บรรยาย');
+    expect(noCompBp.initialWorldState.sceneMap).toBeDefined();
+    expect(noCompBp.initialWorldState.sceneMap!.nodes.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('repairs drifted Gemini sceneMap (colliding coords, broken/disconnected edges, bad node refs) and synthesizes companionMode', async () => {
+    process.env.GEMINI_API_KEY = 'mock-gemini-key';
+
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        title: 'คฤหาสน์ปิดตาย',
+        subtitle: 'Locked Manor',
+        theme: 'mystery',
+        goal: 'หาหลักฐานในห้องใต้ดินและออกจากคฤหาสน์ก่อน 01:15 น.',
+        deadline: '15 นาที (01:00 → 01:15 น.)',
+        containment: 'ประตูรั้วเหล็กถูกล็อกจากภายนอกและฝนตกหนักจนสัญญาณขาด',
+        specialRules: ['ห้ามเปิดไฟโถงใหญ่เกิน 1 นาที'],
+        keyClues: [
+          'กุญแจทองเหลืองหายไปจากตู้โชว์',
+          'รอยเท้าเปื้อนโคลนนำลงห้องใต้ดิน',
+          'เทปบันทึกเสียงซ่อนอยู่ในนาฬิกาตั้งพื้น',
+        ],
+        setting: '01:00 น. โถงกลางคฤหาสน์ไม้เก่าที่เงียบสงัด',
+        premise: 'คุณติดอยู่ในคฤหาสน์ปิดตายพร้อมเสียงประหลาดจากชั้นใต้ดิน',
+        openingSummary: '01:00 ประตูคฤหาสน์ล็อกเองท่ามกลางพายุฝน',
+        ambience: 'room',
+        truthSheet:
+          'ความจริง 1. พ่อบ้านจงใจล็อกประตูเพื่อซ่อนพินัยกรรม 2. เทปบันทึกเสียงอยู่ในห้องใต้ดิน',
+        initialWorldState: {
+          location: 'manor_hall',
+          locationLabel: 'โถงกลางคฤหาสน์',
+          tapeState: 'stopped',
+          doorState: 'locked',
+          lightsOn: false,
+          mintStatus: 'ยืนถือเชิงเทียนอย่างระแวง',
+          knightStatus: 'รออยู่นอกรั้วผ่านวิทยุ',
+          inventory: ['ไฟฉาย', 'กุญแจสนิม'],
+          activeThreads: ['เป้าหมาย: หาหลักฐานและหนีออกก่อน 01:15 น.'],
+          minutesLeft: 15,
+          // Deliberately drifted sceneMap: colliding (0,0), float coords, self-loop, missing node edge, disconnected node
+          sceneMap: {
+            currentNodeId: 'non_existent_node',
+            nodes: [
+              { id: 'manor_hall', label: 'โถงกลางคฤหาสน์', kind: 'room', status: 'hinted', gridX: 0, gridY: 0 },
+              { id: 'basement_stairs', label: 'บันไดห้องใต้ดิน', kind: 'invalid_kind', status: 'invalid_status', gridX: 0, gridY: 0 },
+              { id: 'study_room', label: 'ห้องหนังสือเก่า', kind: 'landmark', status: 'discovered', gridX: 0.7, gridY: 0.2 },
+            ],
+            edges: [
+              { from: 'manor_hall', to: 'manor_hall' },
+              { from: 'manor_hall', to: 'ghost_node' },
+            ],
+            items: [
+              { id: 'it1', name: 'เทปบันทึกเสียง', nodeId: 'ghost_node', status: 'bad_status' },
+            ],
+            threatNodeId: 'ghost_node',
+            scoutNodeId: 'ghost_node',
+          },
+        },
+        cast: {
+          narrator: { id: 'narrator', name: 'ผู้บรรยาย', gender: 'male', role: 'Narrator', voiceName: 'Charon', voiceDescription: 'ทุ้ม' },
+          mint: { id: 'mint', name: 'พราว', gender: 'female', role: 'เพื่อนสนิท', voiceName: 'Aoede', voiceDescription: 'นิ่ง' },
+          knight: { id: 'knight', name: 'นัท', gender: 'male', role: 'คนขับรถ', voiceName: 'Fenrir', voiceDescription: 'เข้ม' },
+          tape: { id: 'tape', name: 'เทปเก่า', gender: 'female', role: 'เครื่องเล่นเทป', voiceName: 'Kore', voiceDescription: 'ซ่า' },
+        },
+        beats: [
+          { beat: 1, clockTime: '01:00', title: 'ติดในโถง', goal: 'เริ่มสำรวจ' },
+          { beat: 2, clockTime: '01:05', title: 'ลงใต้ดิน', goal: 'หาหลักฐาน' },
+          { beat: 3, clockTime: '01:15', title: 'เปิดประตู', goal: 'หนีออก' },
+        ],
+        endings: [
+          { id: 'e1', title: 'เปิดโปงความจริง (True Ending)', conditionSummary: 'ได้หลักฐานครบ' },
+          { id: 'e2', title: 'หนีรอด (Survival Ending)', conditionSummary: 'หนีออกได้ทัน' },
+          { id: 'e3', title: 'ติดคฤหาสน์ (Bad Ending)', conditionSummary: 'หมดเวลา' },
+        ],
+        openingSegments: [
+          {
+            speaker: 'narrator',
+            mood: 'eerie',
+            deliveryNote: 'ตื่นเต้น',
+            text: 'ประตูคฤหาสน์ปิดล็อกลงตรงหน้า',
+            spokenText: '[gasps] ประตูคฤหาสน์ปิดล็อกลงตรงหน้า',
+            pauseMs: 450,
+            sfx: 'door_lock',
+          },
+          {
+            speaker: 'mint',
+            mood: 'tense',
+            deliveryNote: 'กระซิบ',
+            text: 'เราลองเดินไปดูตรงบันไดใต้ดินไหม',
+            spokenText: '[whispers] เราลองเดินไปดูตรงบันไดใต้ดินไหม',
+            pauseMs: 400,
+            sfx: 'none',
+          },
+        ],
+        openingChoices: [
+          { id: 'c1', label: 'สำรวจบันไดห้องใต้ดิน' },
+          { id: 'c2', label: 'เข้าห้องหนังสือเก่า' },
+        ],
+      }),
+    });
+
+    const { blueprint, mode } = await generateCustomEpisode({
+      prompt: 'คฤหาสน์ปิดตาย',
+      enableCompanion: true,
+      companionName: 'ไพม่อนน้อย',
+    });
+
+    expect(mode).toBe('gemini');
+    const validated = StoryBlueprintSchema.parse(blueprint);
+    expect(validated.companionMode?.enabled).toBe(true);
+    expect(validated.companionMode?.name).toBe('ไพม่อนน้อย');
+
+    const map = validated.initialWorldState.sceneMap!;
+    expect(map).toBeDefined();
+    expect(map.currentNodeId).toBe('manor_hall');
+    expect(map.nodes).toHaveLength(3);
+
+    // Every node has unique integer (gridX, gridY)
+    const coordKeys = new Set(
+      map.nodes.map((n) => {
+        expect(Number.isInteger(n.gridX)).toBe(true);
+        expect(Number.isInteger(n.gridY)).toBe(true);
+        return `${n.gridX},${n.gridY}`;
+      })
+    );
+    expect(coordKeys.size).toBe(map.nodes.length);
+
+    // All nodes are connected from currentNodeId via valid edges
+    const nodeIds = new Set(map.nodes.map((n) => n.id));
+    for (const edge of map.edges) {
+      expect(edge.from).not.toBe(edge.to);
+      expect(nodeIds.has(edge.from)).toBe(true);
+      expect(nodeIds.has(edge.to)).toBe(true);
+    }
+    const adj = new Map<string, string[]>();
+    for (const id of nodeIds) adj.set(id, []);
+    for (const e of map.edges) {
+      adj.get(e.from)!.push(e.to);
+      adj.get(e.to)!.push(e.from);
+    }
+    const visited = new Set<string>([map.currentNodeId]);
+    const queue = [map.currentNodeId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+    expect(visited.size).toBe(map.nodes.length);
+
+    // Invalid item nodeId / status repaired & scout/threat cleaned
+    expect(nodeIds.has(map.items[0].nodeId)).toBe(true);
+    expect(map.items[0].status).toBe('spotted');
+    expect(map.threatNodeId).toBeUndefined();
+    expect(map.scoutNodeId && nodeIds.has(map.scoutNodeId)).toBe(true);
+    expect(map.scoutNote).toContain('ไพม่อนน้อย');
+  });
 });

@@ -1,6 +1,36 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+
+export const IDLE_NUDGE_DELAY_MS = 14_000;
+
+export function buildIdleNudgeLine(
+  companionName?: string,
+  locationLabel?: string,
+  seed = 0
+): string {
+  const companion = companionName?.trim();
+  const location = locationLabel?.trim();
+
+  if (companion) {
+    const lines = [
+      `${companion}สะกิดเบาๆ — เงียบแบบนี้ใจคอไม่ดีเลย ลองเช็กของหรือเดินต่อดีไหม?`,
+      location
+        ? `${companion}กระซิบ — แถว${location}เงียบผิดปกติ ลองพูดหรือเลือกสักทางกันเถอะ`
+        : `${companion}กระซิบ — เงียบผิดปกติเลย ลองพูดหรือเลือกสักทางกันเถอะ`,
+      `${companion}ชะโงกหน้ามาดู — ยังคิดอยู่เหรอ? จะลองสำรวจรอบตัวหรือถามใครสักคนก็ได้นะ`,
+    ];
+    return lines[Math.abs(seed) % lines.length];
+  }
+
+  const envLines = [
+    location
+      ? `ความเงียบใน${location}เริ่มทอดยาว — ลองพูดโต้ตอบ พิมพ์คำสั่ง หรือเลือกตัวเลือกด้านล่าง`
+      : 'ความเงียบเริ่มทอดยาว — ลองพูดโต้ตอบ พิมพ์คำสั่ง หรือเลือกตัวเลือกด้านล่าง',
+    'เวลาเดินต่อไปเรื่อยๆ — ลองเช็กของที่มี หรือขยับสำรวจรอบตัวก่อนจะสายเกินไป',
+  ];
+  return envLines[Math.abs(seed) % envLines.length];
+}
 
 export interface TurnProcessingAction {
   playerName: string;
@@ -9,13 +39,9 @@ export interface TurnProcessingAction {
 
 export interface TurnProcessingBeatProps {
   actions?: TurnProcessingAction[];
+  companionName?: string;
+  locationLabel?: string;
 }
-
-const ATMOSPHERIC_LINES = [
-  'ความเงียบเริ่มกดทับเข้ามา...',
-  'บางอย่างกำลังตอบสนองต่อสิ่งที่คุณเพิ่งทำ...',
-  'รอฟังสิ่งที่กำลังจะเกิดขึ้น...',
-] as const;
 
 function formatElapsed(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -23,9 +49,49 @@ function formatElapsed(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function TurnProcessingBeat({ actions }: TurnProcessingBeatProps) {
+function buildMicroLines(
+  companionName?: string,
+  locationLabel?: string
+): string[] {
+  const companion = companionName?.trim();
+  const location = locationLabel?.trim();
+
+  if (companion) {
+    return [
+      location
+        ? `${companion}กำลังสอดส่องรอบๆ ${location}...`
+        : `${companion}กำลังชะโงกหน้าดูสถานการณ์ข้างหน้า...`,
+      `${companion}เงี่ยหูฟังความเคลื่อนไหวรอบตัวอยู่...`,
+      location
+        ? `กำลังจับสัญญาณเสียงตอบกลับจาก${location}...`
+        : 'กำลังจับสัญญาณเสียงตอบกลับจากด้านหน้า...',
+    ];
+  }
+
+  return [
+    location
+      ? `ความเงียบรอบ${location}เริ่มกดทับเข้ามา...`
+      : 'ความเงียบเริ่มกดทับเข้ามา...',
+    'บางอย่างกำลังตอบสนองต่อสิ่งที่คุณเพิ่งทำ...',
+    'กำลังจับสัญญาณเสียงจากปลายสาย...',
+  ];
+}
+
+export function TurnProcessingBeat({
+  actions,
+  companionName,
+  locationLabel,
+}: TurnProcessingBeatProps) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [lineIndex, setLineIndex] = useState(0);
+
+  const trimmedCompanion = companionName?.trim() || undefined;
+  const trimmedLocation = locationLabel?.trim() || undefined;
+
+  const microLines = useMemo(
+    () => buildMicroLines(trimmedCompanion, trimmedLocation),
+    [trimmedCompanion, trimmedLocation]
+  );
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -36,51 +102,79 @@ export function TurnProcessingBeat({ actions }: TurnProcessingBeatProps) {
 
   useEffect(() => {
     const rotator = window.setInterval(() => {
-      setLineIndex((prev) => (prev + 1) % ATMOSPHERIC_LINES.length);
+      setLineIndex((prev) => (prev + 1) % microLines.length);
     }, 2400);
     return () => window.clearInterval(rotator);
-  }, []);
+  }, [microLines.length]);
+
+  const stageIndex = elapsedSeconds < 2 ? 0 : elapsedSeconds < 5 ? 1 : 2;
+  const stageLabels = [
+    'รับคำสั่งแล้ว',
+    trimmedCompanion
+      ? `${trimmedCompanion}กำลังดูสถานการณ์...`
+      : 'กำลังประมวลผลเหตุการณ์...',
+    'กำลังสร้างเสียงตอบกลับ...',
+  ] as const;
+
+  const activeStageLabel = stageLabels[stageIndex];
+  const activeMicroLine = microLines[lineIndex % microLines.length];
 
   return (
-    <div className="w-full space-y-3 py-2" role="status" aria-live="polite">
+    <div
+      className="w-full space-y-3 rounded-md border border-border bg-[#111114] p-4 text-left"
+      role="status"
+      aria-live="polite"
+    >
       <div className="relative h-0.5 w-full overflow-hidden bg-zinc-900">
         <div className="ivoice-signal-sweep h-full w-1/3 bg-red-700" />
       </div>
 
-      <div className="flex items-center justify-between font-mono text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-2 text-zinc-300">
+      <div className="flex items-center justify-between gap-2 font-mono text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-2 text-zinc-200">
           <span
-            className="h-2 w-2 rounded-full bg-red-600 animate-pulse motion-reduce:animate-none"
+            className="h-2 w-2 shrink-0 rounded-full bg-red-600 animate-pulse motion-reduce:animate-none"
             aria-hidden="true"
           />
-          กำลังดำเนินเหตุการณ์
+          <span>{activeStageLabel}</span>
         </span>
-        <span className="tabular-nums text-zinc-400">
-          {formatElapsed(elapsedSeconds)}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="inline-flex items-center gap-1" aria-hidden="true">
+            {[0, 1, 2].map((step) => (
+              <span
+                key={step}
+                className={`h-1 w-3 transition-colors duration-150 ease-out ${
+                  step <= stageIndex ? 'bg-red-700' : 'bg-zinc-800'
+                }`}
+              />
+            ))}
+          </span>
+          <span className="tabular-nums text-zinc-400">
+            {formatElapsed(elapsedSeconds)}
+          </span>
+        </div>
       </div>
 
-      <p className="text-sm text-muted-foreground transition-opacity duration-150 ease-out">
-        {ATMOSPHERIC_LINES[lineIndex]}
-      </p>
-
       {actions && actions.length > 0 && (
-        <div className="border-t border-border pt-3">
-          <ul className="space-y-1 text-xs text-muted-foreground">
+        <div className="border-l-2 border-red-700 bg-[#09090B] px-3 py-2">
+          <ul className="space-y-1 text-xs">
             {actions.map((action, idx) => (
               <li
                 key={`${action.playerName}-${idx}`}
                 className="flex items-baseline gap-2"
               >
-                <span className="shrink-0 font-medium text-zinc-300">
+                <span className="shrink-0 font-medium text-zinc-200">
                   {action.playerName}:
                 </span>
-                <span className="text-zinc-400">{action.text}</span>
+                <span className="text-zinc-300">{action.text}</span>
               </li>
             ))}
           </ul>
         </div>
       )}
+
+      <p className="text-sm text-muted-foreground transition-opacity duration-150 ease-out">
+        {activeMicroLine}
+      </p>
     </div>
   );
 }

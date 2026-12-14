@@ -14,7 +14,9 @@ import type {
 } from '@/stories/types';
 
 // Sound effect leads the voice line slightly, but only starts once the voice is ready
-const SFX_LEAD_MS = 400;
+const SFX_LEAD_MS = 260;
+const MAX_PRE_PAUSE_MS = 650;
+const MAX_POST_PAUSE_MS = 450;
 const IMPACT_SFX = new Set<SfxCue>([
   'power_out',
   'knock',
@@ -320,20 +322,55 @@ export function useVoicePlayback({
           });
       };
 
-      let nextAudioPromise: Promise<PrefetchedAudio> | null =
-        segments.length > 0
-          ? fetchSegmentTts(segments[0], undefined, segments[1])
-          : null;
+      const prefetchPromises = new Map<number, Promise<PrefetchedAudio>>();
+      const resolvedAudio = new Map<number, PrefetchedAudio>();
+
+      const ensurePrefetched = (index: number): Promise<PrefetchedAudio> | null => {
+        if (index < 0 || index >= segments.length) return null;
+        const existing = prefetchPromises.get(index);
+        if (existing) return existing;
+
+        const targetSeg = segments[index];
+        const promise = fetchSegmentTts(
+          targetSeg,
+          segments[index - 1],
+          segments[index + 1]
+        ).then((res) => {
+          if (!isStale()) {
+            resolvedAudio.set(index, res);
+            if (!res.fallback && res.audioBase64) {
+              ttsCacheRef.current.set(getCacheKey(targetSeg), res);
+            }
+          }
+          return res;
+        });
+
+        prefetchPromises.set(index, promise);
+        return promise;
+      };
+
+      // Kick off segment 0 and segment 1 concurrently on turn arrival to eliminate inter-line dead air
+      if (segments.length > 0) {
+        void ensurePrefetched(0);
+      }
+      if (segments.length > 1) {
+        void ensurePrefetched(1);
+      }
 
       for (let i = 0; i < segments.length; i++) {
         if (isStale()) break;
         const seg = segments[i];
-        setIsBuffering(true);
-        const currentAudioPromise = nextAudioPromise;
-        nextAudioPromise =
-          i + 1 < segments.length
-            ? fetchSegmentTts(segments[i + 1], seg, segments[i + 2])
-            : null;
+        if (!resolvedAudio.has(i)) {
+          setIsBuffering(true);
+        }
+        const currentAudioPromise = ensurePrefetched(i);
+        // Keep N+1 and N+2 pre-warmed in parallel while segment N plays
+        if (i + 1 < segments.length) {
+          void ensurePrefetched(i + 1);
+        }
+        if (i + 2 < segments.length) {
+          void ensurePrefetched(i + 2);
+        }
 
         const data = currentAudioPromise
           ? await currentAudioPromise
@@ -344,8 +381,11 @@ export function useVoicePlayback({
           setVoiceProvider(data.provider);
         }
 
-        // Dramatic silence-before-reveal when the Director sets prePauseMs
-        const prePause = Math.max(0, Math.min(1800, seg.prePauseMs ?? 0));
+        // Dramatic silence-before-reveal when the Director sets prePauseMs (tightly capped for radio pacing)
+        const prePause = Math.max(
+          0,
+          Math.min(MAX_PRE_PAUSE_MS, seg.prePauseMs ?? 0)
+        );
         if (prePause > 0) {
           await new Promise((r) => setTimeout(r, prePause));
           if (isStale()) break;
@@ -437,8 +477,13 @@ export function useVoicePlayback({
         }
 
         if (isStale()) break;
-        if (seg.pauseMs > 0) {
-          await new Promise((r) => setTimeout(r, seg.pauseMs));
+        const postPause =
+          i < segments.length - 1
+            ? Math.max(0, Math.min(MAX_POST_PAUSE_MS, seg.pauseMs ?? 0))
+            : 0;
+        if (postPause > 0) {
+          await new Promise((r) => setTimeout(r, postPause));
+          if (isStale()) break;
         }
       }
 

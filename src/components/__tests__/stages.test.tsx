@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
 import { MultiplayerStage } from '@/components/MultiplayerStage';
 import { StartScreen } from '@/components/StartScreen';
+import {
+  IDLE_NUDGE_DELAY_MS,
+  TurnProcessingBeat,
+} from '@/components/TurnProcessingBeat';
 import { InventoryPanel } from '@/components/stage/InventoryPanel';
 import { SecretRoleReveal } from '@/components/stage/SecretRoleReveal';
 import { StageActionBar } from '@/components/stage/StageActionBar';
@@ -1158,5 +1162,200 @@ describe('Phase C Stage Regression Tests', () => {
     expect(formatSpeakerLabel(customCompanionBlueprint, 'narrator')).toBe(
       'ไพม่อนตัวจิ๋ว'
     );
+  });
+
+  it('TurnProcessingBeat shows immediate Action Echo, progressive diegetic stages, and companion/location micro-lines', async () => {
+    render(
+      <TurnProcessingBeat
+        actions={[{ playerName: 'คุณ', text: 'ส่องไฟฉายไปที่แนวต้นยาง' }]}
+        companionName="ไพม่อน"
+        locationLabel="ศาลาไม้เก่า"
+      />
+    );
+
+    // 0s: immediate action echo + stage 1 + companion/location micro-line
+    expect(screen.getByText('รับคำสั่งแล้ว')).toBeInTheDocument();
+    expect(screen.getByText('ส่องไฟฉายไปที่แนวต้นยาง')).toBeInTheDocument();
+    expect(screen.getByText(/ไพม่อนกำลังสอดส่องรอบๆ ศาลาไม้เก่า/)).toBeInTheDocument();
+
+    // 2s: stage 2 (companion-aware)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText('ไพม่อนกำลังดูสถานการณ์...')).toBeInTheDocument();
+
+    // 5s: stage 3 (generating voice)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(screen.getByText('กำลังสร้างเสียงตอบกลับ...')).toBeInTheDocument();
+  });
+
+  it('prefetches segment 0 & 1 concurrently on turn arrival and caps excessive pauseMs', async () => {
+    const ttsRequestedTexts: string[] = [];
+    let resolveSeg0Audio!: () => void;
+
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/voice/tts')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { text?: string };
+        ttsRequestedTexts.push(body.text ?? '');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            fallback: false,
+            audioBase64: 'AAAA',
+            provider: 'elevenlabs',
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ room: makeRoom() }),
+      };
+    });
+
+    let playCallCount = 0;
+    const mockEngine = createMockEngine({
+      playAudioBase64: vi.fn().mockImplementation(async (_b64, _tape, _speaker, opts) => {
+        playCallCount += 1;
+        opts?.onPlaybackStart?.(500);
+        if (playCallCount === 1) {
+          await new Promise<void>((resolve) => {
+            resolveSeg0Audio = resolve;
+          });
+        }
+      }),
+    });
+
+    const multiSegTurn = makeTurn({
+      segments: [
+        {
+          speaker: 'narrator',
+          mood: 'tense',
+          deliveryNote: 'calm',
+          text: 'บรรทัดที่หนึ่ง',
+          prePauseMs: 5000,
+          pauseMs: 5000,
+        },
+        {
+          speaker: 'mint',
+          mood: 'tense',
+          deliveryNote: 'urgent',
+          text: 'บรรทัดที่สอง',
+          pauseMs: 5000,
+        },
+        {
+          speaker: 'knight',
+          mood: 'tense',
+          deliveryNote: 'whisper',
+          text: 'บรรทัดที่สาม',
+          pauseMs: 5000,
+        },
+      ],
+    });
+
+    render(
+      <MultiplayerStage
+        initialRoom={makeRoom({
+          turnVersion: 3,
+          currentTurn: multiSegTurn,
+        })}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(mockEngine)}
+        engineRef={{ current: mockEngine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    // Flush microtasks for ensureEngine + initial prefetch kickoff
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    // Segment 0 AND Segment 1 must be requested concurrently on turn arrival
+    expect(ttsRequestedTexts).toContain('บรรทัดที่หนึ่ง');
+    expect(ttsRequestedTexts).toContain('บรรทัดที่สอง');
+
+    // Pre-pause on segment 0 is capped at 650ms (not 5000ms), so advancing 700ms starts playback
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
+    expect(mockEngine.playAudioBase64).toHaveBeenCalledTimes(1);
+
+    // Finish segment 0 -> post-pause capped at 450ms -> segment 2 & 3 finish quickly without 5s dead air
+    await act(async () => {
+      resolveSeg0Audio();
+      await vi.advanceTimersByTimeAsync(1200);
+    });
+    expect(ttsRequestedTexts).toContain('บรรทัดที่สาม');
+    expect(mockEngine.playAudioBase64).toHaveBeenCalledTimes(3);
+  });
+
+  it('surfaces a non-spammy diegetic idle nudge after 14s silence and clears on typing, plus 0ms ack on submit', async () => {
+    const companionRoom = makeRoom({
+      storyId: RUBBER_PLANTATION_BLUEPRINT.id,
+      storyTitle: RUBBER_PLANTATION_BLUEPRINT.title,
+      blueprint: RUBBER_PLANTATION_BLUEPRINT,
+      gameState: createGameState(RUBBER_PLANTATION_BLUEPRINT),
+      turnVersion: 2,
+      currentTurn: makeTurn(),
+    });
+
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/api/voice/tts')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ fallback: true, provider: 'browser' }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ room: companionRoom }),
+      };
+    });
+
+    const mockEngine = createMockEngine();
+
+    render(
+      <MultiplayerStage
+        initialRoom={companionRoom}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(mockEngine)}
+        engineRef={{ current: mockEngine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    // Let audio finish
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.queryByTestId('idle-nudge')).not.toBeInTheDocument();
+
+    // Advance past 14s idle threshold -> Paimon nudge surfaces
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDLE_NUDGE_DELAY_MS + 100);
+    });
+    expect(screen.getByTestId('idle-nudge')).toHaveTextContent('ไพม่อน');
+
+    // Typing clears the nudge immediately
+    const input = screen.getByLabelText('พิมพ์การกระทำของคุณในเทิร์นนี้');
+    fireEvent.change(input, { target: { value: 'เช็กไฟฉาย' } });
+    expect(screen.queryByTestId('idle-nudge')).not.toBeInTheDocument();
+
+    // Clearing input and waiting another 15s on the same turn does NOT spam again
+    fireEvent.change(input, { target: { value: '' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDLE_NUDGE_DELAY_MS + 100);
+    });
+    expect(screen.queryByTestId('idle-nudge')).not.toBeInTheDocument();
+
+    // Submitting a choice fires 0ms tactile ack immediately
+    fireEvent.click(screen.getByRole('button', { name: /เดินไปดูที่ช่องตาแมว/ }));
+    expect(mockEngine.playImmediateAck).toHaveBeenCalledWith('forest');
   });
 });

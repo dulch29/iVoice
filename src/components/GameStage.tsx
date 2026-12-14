@@ -31,7 +31,11 @@ import {
   useVoicePlayback,
 } from '@/components/stage/useVoicePlayback';
 import { StartScreen } from '@/components/StartScreen';
-import { TurnProcessingBeat } from '@/components/TurnProcessingBeat';
+import {
+  buildIdleNudgeLine,
+  IDLE_NUDGE_DELAY_MS,
+  TurnProcessingBeat,
+} from '@/components/TurnProcessingBeat';
 import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
 import { Button } from '@/components/ui/button';
 import { WaveformVisualizer } from '@/components/WaveformVisualizer';
@@ -115,6 +119,7 @@ export function GameStage() {
   const [endingRevealed, setEndingRevealed] = useState(false);
   const [consequences, setConsequences] = useState<ConsequenceItem[]>([]);
   const [inputFocusSignal, setInputFocusSignal] = useState(0);
+  const [idleNudge, setIdleNudge] = useState<string | null>(null);
   const gameOptions = useGameOptions();
 
   const blueprint =
@@ -131,6 +136,7 @@ export function GameStage() {
   const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoListenDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const nudgedTurnRef = useRef<number | null>(null);
 
   const drivingModeRef = useRef(drivingMode);
   const drivingPausedRef = useRef(drivingPaused);
@@ -458,6 +464,8 @@ export function GameStage() {
     setConsequences([]);
     setSkippedCurrent(false);
     setInputFocusSignal(0);
+    setIdleNudge(null);
+    nudgedTurnRef.current = null;
     setDrivingMode(nextDriving);
     setDrivingPaused(false);
     setStarted(true);
@@ -532,6 +540,8 @@ export function GameStage() {
     setConsequences([]);
     setSkippedCurrent(true);
     setInputFocusSignal(0);
+    setIdleNudge(null);
+    nudgedTurnRef.current = null;
     if (opts?.drivingMode !== undefined) {
       setDrivingMode(micSupported && opts.drivingMode);
     }
@@ -759,6 +769,46 @@ export function GameStage() {
   // Timed Crisis countdown: auto-triggers consequence if player freezes past 0s
   const crisisSeconds = currentTurn.crisis?.seconds ?? null;
   const crisisTimeoutAction = currentTurn.crisis?.timeoutAction ?? null;
+
+  // Diegetic idle nudge if the player sits silent >14s after audio playback finishes
+  const isIdleNudgeEligible =
+    started &&
+    !gameState.ended &&
+    !isLoadingTurn &&
+    !isPlayingQueue &&
+    !isBuffering &&
+    !isListening &&
+    crisisSecondsLeft === null &&
+    customInput.trim().length === 0;
+
+  useEffect(() => {
+    if (!isIdleNudgeEligible) {
+      setIdleNudge(null);
+      return;
+    }
+    if (nudgedTurnRef.current === gameState.turnCount) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      nudgedTurnRef.current = gameState.turnCount;
+      setIdleNudge(
+        buildIdleNudgeLine(
+          blueprint.companionMode?.enabled
+            ? blueprint.companionMode.name
+            : undefined,
+          gameState.worldState.locationLabel,
+          gameState.turnCount
+        )
+      );
+    }, IDLE_NUDGE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    isIdleNudgeEligible,
+    gameState.turnCount,
+    gameState.worldState.locationLabel,
+    blueprint.companionMode?.enabled,
+    blueprint.companionMode?.name,
+  ]);
 
   useEffect(() => {
     if (
@@ -1093,6 +1143,12 @@ export function GameStage() {
                 ? [{ playerName: 'คุณ', text: pendingActionText }]
                 : undefined
             }
+            companionName={
+              blueprint.companionMode?.enabled
+                ? blueprint.companionMode.name.trim() || undefined
+                : undefined
+            }
+            locationLabel={gameState.worldState.locationLabel}
           />
         ) : activeSegment ? (
           <TypewriterSubtitle
@@ -1273,7 +1329,18 @@ export function GameStage() {
                 : 'กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบนเพื่อตอบโต้ทันที'}
             </div>
           ) : (
-            <StageActionBar
+            <>
+              {idleNudge && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  data-testid="idle-nudge"
+                  className="rounded border border-border bg-[#111114] px-3 py-2 text-left text-xs text-zinc-300"
+                >
+                  {idleNudge}
+                </p>
+              )}
+              <StageActionBar
               micSupported={micSupported}
               isListening={isListening}
               interimTranscript={interimTranscript}
@@ -1302,6 +1369,7 @@ export function GameStage() {
               showDevVoiceHint
               showFreeformTip={gameState.turnCount === 0}
             />
+            </>
           )}
         </div>
       )}

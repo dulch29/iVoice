@@ -1556,17 +1556,38 @@ export class HorrorAudioEngine {
     }
   }
 
+  /** Subtle 0ms tactile relay acknowledgement when the player submits an action. */
   public playImmediateAck(ambience: AmbientProfile): void {
-    if (this.muted) return;
-    this.playSfx(
-      ambience === 'car'
-        ? 'radio_static'
-        : ambience === 'condo'
-          ? 'intercom_buzz'
-          : ambience === 'forest'
-            ? 'flashlight_click'
-            : 'tape_click'
-    );
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (this.muted || !ctx || !sfxGain) return;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    if (ambience === 'car') {
+      // Crisp walkie/radio squelch tap
+      this.playNoiseBurst(now, 0.032, 'bandpass', 1750, 1.8, 0.052, 'pink', 0.002);
+      this.playTone(now + 0.008, 0.055, 'triangle', 520, 390, 0.032, 0.003, 1500);
+      return;
+    }
+    if (ambience === 'condo') {
+      // Soft intercom relay tap
+      this.playNoiseBurst(now, 0.02, 'bandpass', 2100, 2.2, 0.042, 'pink', 0.002);
+      this.playTone(now + 0.006, 0.065, 'sine', 640, 510, 0.036, 0.004, 1800);
+      return;
+    }
+    if (ambience === 'forest') {
+      // Tactile flashlight/gear switch click
+      this.playNoiseBurst(now, 0.024, 'bandpass', 2350, 2.4, 0.058, 'white', 0.002);
+      this.playTone(now + 0.005, 0.046, 'triangle', 340, 170, 0.038, 0.003, 950);
+      return;
+    }
+    // Default room: crisp analog tape-deck transport click
+    this.playNoiseBurst(now, 0.024, 'bandpass', 1850, 2.2, 0.056, 'pink', 0.002);
+    this.playTone(now + 0.006, 0.052, 'triangle', 280, 145, 0.04, 0.003, 900);
   }
 
   /** Crisp analog VHS/tape-deck mechanical UI click for menu navigation. */

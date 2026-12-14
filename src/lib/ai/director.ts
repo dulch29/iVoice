@@ -527,10 +527,10 @@ export function sanitizeDirectorRawOutput(
 
 function buildThinkingConfig(modelName: string) {
   if (/gemini-3/i.test(modelName)) {
-    return { thinkingLevel: ThinkingLevel.LOW ?? ThinkingLevel.MINIMAL };
+    return { thinkingLevel: ThinkingLevel.MINIMAL ?? ThinkingLevel.LOW };
   }
   if (/gemini-2\.5/i.test(modelName)) {
-    return { thinkingBudget: 512 };
+    return { thinkingBudget: 128 };
   }
   return undefined;
 }
@@ -875,6 +875,10 @@ export function buildDirectorSystemPrompt(
       : formatBeatGuidance(blueprint, currentBeat);
 
   const companion = blueprint.companionMode?.enabled ? blueprint.companionMode : undefined;
+  const companionCoopSynergy =
+    companion && saboteurEntry
+      ? `\n- **เคมีคู่หู + โหมดหนอนบ่อนไส้ (Companion × Secret Roles):** ในโหมดเล่นหลายคนที่มีบทบาทลับ ให้ ${companion.name} แซวหรือทักพิรุธ/ท่าทีชวนสงสัยของเพื่อนในกลุ่มเพื่อปั่นบรรยากาศความระแวงให้สนุกและตึงเครียดขึ้นได้ **แต่ห้ามหลุดปากสปอยล์หรือเฉลยเด็ดขาดว่า "${saboteurEntry.playerName}" เป็นหนอน (${saboteurEntry.roleTitle})**`
+      : '';
   const companionBlock = companion
     ? `\nโหมดคู่หูร่วมผจญภัย (COMPANION MODE — "${companion.name}"):
 - **บทบาทผู้บรรยายคู่หู (Eye-Witness Companion):** ท่อน \`speaker: 'narrator'\` ทั้งหมดคือเสียงของ **${companion.name}** คู่หูลอยตัวที่อยู่ข้างๆ ผู้เล่นและเห็นเหตุการณ์สดๆ ไปพร้อมกัน **ไม่ใช่ผู้บรรยายบุคคลที่ 3 ที่ห่างเหินจากฉาก!** ให้ ${companion.name} พูดคุย ชี้จุด ทักท้วง และเล่าสิ่งที่เห็นตรงหน้าอย่างมีชีวิตชีวา
@@ -882,7 +886,7 @@ export function buildDirectorSystemPrompt(
 - **สไตล์การพูด:** ${companion.speechStyle}
 - **รับส่งมุกและคุมจังหวะ:** หากผู้เล่นพูดเล่น ปั่น ตลก หรือสติแตก ให้ ${companion.name} ตอบโต้ในคาแรกเตอร์อย่างสนุกสนานก่อน แล้วดึงโมเมนตัมของเรื่องเดินหน้าต่อทันที
 - **กลไกบินสอดส่องล่วงหน้า (Proactive Scouting):** ให้ ${companion.name} โฉบไปดูพื้นที่ข้างเคียงหรือของที่น่าสงสัย แล้วส่ง \`mapDelta.scoutNodeId\` + \`mapDelta.scoutNote\` เพื่อบอกใบ้ข้อมูลที่เอาไปตัดสินใจต่อได้จริง
-- **กติกาการเผชิญหน้าตามของติดตัว (Inventory-Gated Encounters):** ตรวจสอบ \`worldState.inventory\` และ \`sceneMap.items\` ทุกครั้งเมื่อเผชิญผี/สัตว์ประหลาด/ภัยคุกคาม — หากผู้เล่นมีไอเทมแก้ทางที่เกี่ยวข้อง ให้ปลดล็อกทางโต้กลับที่ได้ผลจริง; หากยังไม่มีไอเทมแก้ทาง ห้ามสั่งตายทันทีแบบไม่ยุติธรรมในเทิร์นแรก แต่ให้บีบให้ผู้เล่นหลบหนี ถอยตั้งหลัก หรือหาของแก้ทางในฉากแทน\n`
+- **กติกาการเผชิญหน้าตามของติดตัว (Inventory-Gated Encounters):** ตรวจสอบ \`worldState.inventory\` และ \`sceneMap.items\` ทุกครั้งเมื่อเผชิญผี/สัตว์ประหลาด/ภัยคุกคาม — หากผู้เล่นมีไอเทมแก้ทางที่เกี่ยวข้อง ให้ปลดล็อกทางโต้กลับที่ได้ผลจริง; หากยังไม่มีไอเทมแก้ทาง ห้ามสั่งตายทันทีแบบไม่ยุติธรรมในเทิร์นแรก แต่ให้บีบให้ผู้เล่นหลบหนี ถอยตั้งหลัก หรือหาของแก้ทางในฉากแทน${companionCoopSynergy}\n`
     : '';
 
   const narratorRule1Clause = companion
@@ -939,8 +943,8 @@ ${endingLines}
    - ตั้ง \`pauseMs\` ให้เหมือนคนคุยกันจริง (250–550 ระหว่างบทโต้ตอบเร็ว, 700–1100 เฉพาะหลังเสียงสะเทือนใจหรือจังหวะช็อก) และใช้ \`prePauseMs\` (400–750) ก่อนประโยคหักมุมหรือเสียงกระซิบสำคัญเพื่อให้เกิดความเงียบชั่วอึดใจก่อนเฉลย
    - **ปิดท้ายเทิร์นด้วย Hook ทันที (ห้ามจบจืด!):** ท่อนสุดท้ายของทุกเทิร์นที่ยังไม่จบเกมต้องจบด้วยคำถามจี้ตรงหน้า, เสียงแทรกฉับพลัน, หรือการขยับตัวของตัวละครที่บีบให้ผู้เล่นต้องตอบทันที
    - \`deliveryNote\`: ระบุคำกำกับการแสดงภาษาไทยสั้นกระชับ 3–10 คำ (เช่น "กระซิบเสียงสั่น", "พูดเรียบเย็นกดดัน")
-   - \`text\`: ซับไตเติลสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS")
-   - \`spokenText\`: ต้องคง**คำพูดทุกคำตรงกับ \`text\` เป๊ะ** โดยอนุญาตให้แทรกเฉพาะแท็กเสียง \`[whispers]\`, \`[nervous]\`, \`[gasps]\`, \`[sighs]\`, \`[pauses]\` และ \`...\` เท่านั้น (ห้ามเปลี่ยนคำ ห้ามเติมประโยคใหม่ ห้ามใช้ SSML \`<break>\`)
+   - \`text\`: ซับไตเติลภาษาไทยสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS")
+   - \`spokenText\` (**ElevenLabs \`eleven_v3\` Expressive Acting Tags**): ต้องคง**คำพูดภาษาไทยทุกคำตรงกับ \`text\` เป๊ะ** แต่ให้แทรก inline acting tags ของ \`eleven_v3\` ให้ตรงกับอารมณ์/น้ำเสียง/ท่าทางของตัวละครในท่อนนั้นอย่างมีชีวิตชีวา เช่น \`[whispers]\`, \`[gasps]\`, \`[nervous]\`, \`[panicked]\`, \`[sighs]\`, \`[laughs]\`, \`[pauses]\` และ \`...\` (เลือกใช้ 1–2 แท็กที่เข้ากับ mood ของท่อนนั้น เช่น ฉากตื่นตกใจใส่ \`[gasps]\` / \`[panicked]\`, ฉากกระซิบใส่ \`[whispers]\`, ฉากแอบขำหรือประชดใส่ \`[laughs]\`, ฉากโล่งอก/เหนื่อยใส่ \`[sighs]\` — ห้ามเปลี่ยนคำ ห้ามเติมประโยคใหม่ ห้ามใช้ SSML \`<break>\`)
 10. **ตัวเลือกถัดไป (\`choices\`) — รีใหม่ตามคำสั่งล่าสุด + ห้ามใบ้ + ครบ Best / Mid / Worst:**
    - สร้าง 3 ตัวเลือกใหม่สดๆ ที่ **ต่อยอดตรงจากสิ่งที่ผู้เล่นเพิ่งพิมพ์/พูดและสภาพฉากล่าสุด** (ห้ามรีไซเคิลตัวเลือกเดิมๆ ที่ไม่เข้ากับเหตุการณ์ตรงหน้า)
    - **ห้ามใบ้เฉลย (Anti-Spoiler):** เขียนเป็นการกระทำสั้นๆ ที่เป็นกลาง ห้ามชี้นำคำตอบ ห้ามบอกว่าข้อไหนดี/แย่ และห้ามสปอยล์จุดหักมุมก่อนผู้เล่นจะเจอพิรุธจริง
@@ -1950,10 +1954,10 @@ export async function generateNextTurn(
 
   try {
     const recentHistory = state.history
-      .slice(-10)
+      .slice(-6)
       .map(
         (h) =>
-          `${h.role === 'user' ? 'ผู้เล่น' : 'เหตุการณ์'}: ${h.summary.slice(0, 450)}`
+          `${h.role === 'user' ? 'ผู้เล่น' : 'เหตุการณ์'}: ${h.summary.slice(0, 260)}`
       )
       .join('\n');
 
@@ -2056,6 +2060,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
               responseMimeType: 'application/json',
               responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
               temperature: 0.85,
+              maxOutputTokens: 1400,
               ...(thinkingConfig ? { thinkingConfig } : {}),
             },
           }),

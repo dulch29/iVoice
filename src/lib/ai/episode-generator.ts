@@ -9,7 +9,12 @@ import {
   AmbientProfileSchema,
   CastMemberSchema,
   CastRegisterSchema,
+  CompanionConfigSchema,
+  MapItemStatusSchema,
+  MapNodeKindSchema,
+  MapNodeStatusSchema,
   MoodTypeSchema,
+  SceneMapStateSchema,
   SegmentSchema,
   SfxCueSchema,
   SpeakerIdSchema,
@@ -22,6 +27,7 @@ import {
 import { getStoryDesignRulesPrompt } from './story-rules';
 
 const GENERATOR_TIMEOUT_MS = 35_000;
+const DEFAULT_COMPANION_NAME = 'ไพม่อน';
 const CAR_ONLY_SFX = new Set<SfxCue>([
   'car_horn_distant',
   'brakes_screech',
@@ -36,6 +42,8 @@ export interface CustomEpisodeOptions {
   knightName?: string;
   startingInventory?: string[];
   specialRule?: string;
+  enableCompanion?: boolean;
+  companionName?: string;
 }
 
 const GeneratedBlueprintSchema = z.object({
@@ -51,6 +59,7 @@ const GeneratedBlueprintSchema = z.object({
   premise: z.string().min(10).max(1000),
   openingSummary: z.string().min(5).max(500),
   ambience: AmbientProfileSchema,
+  companionMode: CompanionConfigSchema.optional(),
   truthSheet: z.string().min(20).max(4000),
   initialWorldState: WorldStateSchema,
   cast: z.object({
@@ -111,8 +120,15 @@ function normalizeOptions(
   input: string | CustomEpisodeOptions
 ): CustomEpisodeOptions {
   if (typeof input === 'string') {
-    return { prompt: input.trim() };
+    return {
+      prompt: input.trim(),
+      enableCompanion: true,
+      companionName: DEFAULT_COMPANION_NAME,
+    };
   }
+  const enableCompanion = input.enableCompanion !== false;
+  const companionName =
+    input.companionName?.trim().slice(0, 80) || DEFAULT_COMPANION_NAME;
   return {
     ...input,
     prompt: input.prompt.trim(),
@@ -123,7 +139,431 @@ function normalizeOptions(
       ?.map((item) => item.trim())
       .filter(Boolean)
       .slice(0, 6),
+    enableCompanion,
+    companionName,
   };
+}
+
+function buildDefaultCompanionMode(companionName: string) {
+  const safeName = companionName.trim().slice(0, 80) || DEFAULT_COMPANION_NAME;
+  return {
+    enabled: true,
+    name: safeName,
+    personality:
+      'เพื่อนร่วมทางตัวจิ๋วลอยอยู่ข้างๆ ขี้ตกใจ ปากไว ช่างสังเกต ชอบบินไปสอดแนมล่วงหน้าแล้วกลับมารายงานและเตือนภัยให้ผู้เล่น',
+    speechStyle: `ภาษาไทยพูดธรรมชาติ เป็นกันเอง แทนตัวเองว่า "${safeName}" เสมอ ห้ามใช้ กู ฉัน หรือ เรา แทนตัวเอง พูดกระชับท่อนละไม่เกิน 2 ประโยคสั้น และคอยชี้จุดสำคัญบนแผนที่`,
+  };
+}
+
+function buildDefaultSceneMap(params: {
+  location: string;
+  locationLabel: string;
+  ambience: StoryBlueprint['ambience'];
+  inventory: string[];
+  enableCompanion: boolean;
+  companionName: string;
+}): z.infer<typeof SceneMapStateSchema> {
+  const {
+    location,
+    locationLabel,
+    ambience,
+    inventory,
+    enableCompanion,
+    companionName,
+  } = params;
+  const startId = location.trim().slice(0, 80) || 'main_room';
+  const startLabel = locationLabel.trim().slice(0, 120) || 'จุดเริ่มต้น';
+
+  const nodeTemplates =
+    ambience === 'car'
+      ? {
+          startKind: 'outdoor' as const,
+          mid: {
+            id: 'roadside_shoulder',
+            label: 'ไหล่ทางมืดริมถนน',
+            kind: 'outdoor' as const,
+            description: 'ขอบถนนที่พอจอดรถและส่องดูรอบคันได้',
+          },
+          far: {
+            id: 'emergency_booth',
+            label: 'ตู้โทรศัพท์ฉุกเฉิน',
+            kind: 'landmark' as const,
+            description: 'ตู้สัญญาณข้างทางที่มีไฟกะพริบอยู่ไกลๆ',
+          },
+        }
+      : ambience === 'condo'
+        ? {
+            startKind: 'room' as const,
+            mid: {
+              id: 'upper_corridor',
+              label: 'โถงทางเดินชั้นบน',
+              kind: 'room' as const,
+              description: 'โถงทางเดินเงียบสงัดหน้าห้องพักที่ไฟติดๆ ดับๆ',
+            },
+            far: {
+              id: 'fire_exit',
+              label: 'บันไดหนีไฟ',
+              kind: 'danger' as const,
+              description: 'ประตูเหล็กหนีไฟที่มีเสียงก้องดังมาจากชั้นล่าง',
+            },
+          }
+        : ambience === 'forest'
+          ? {
+              startKind: 'outdoor' as const,
+              mid: {
+                id: 'forest_trail',
+                label: 'ทางเดินลึกเข้าป่า',
+                kind: 'outdoor' as const,
+                description: 'เส้นทางดินชื้นที่ทอดยาวเข้าไปในความมืด',
+              },
+              far: {
+                id: 'abandoned_hut',
+                label: 'เพิงไม้ร้าง',
+                kind: 'landmark' as const,
+                description: 'เพิงไม้เก่าที่อาจมีของใช้หรือร่องรอยซ่อนอยู่',
+              },
+            }
+          : {
+              startKind: 'room' as const,
+              mid: {
+                id: 'adjacent_corridor',
+                label: 'โถงทางเดินเชื่อมต่อ',
+                kind: 'room' as const,
+                description: 'โถงทางเดินมืดที่เชื่อมไปยังห้องข้างเคียงและทางออก',
+              },
+              far: {
+                id: 'control_room',
+                label: 'ห้องควบคุมระบบ',
+                kind: 'landmark' as const,
+                description: 'ห้องแผงไฟและอุปกรณ์บันทึกเสียงที่อาจเก็บหลักฐานไว้',
+              },
+            };
+
+  const midId = nodeTemplates.mid.id === startId ? `${nodeTemplates.mid.id}_next` : nodeTemplates.mid.id;
+  const farId =
+    nodeTemplates.far.id === startId || nodeTemplates.far.id === midId
+      ? `${nodeTemplates.far.id}_far`
+      : nodeTemplates.far.id;
+
+  const carriedName = (inventory[0] || 'ไฟฉายขนาดเล็ก').trim().slice(0, 120);
+  const spottedName = 'เครื่องบันทึกเสียงหลักฐาน';
+
+  return {
+    currentNodeId: startId,
+    nodes: [
+      {
+        id: startId,
+        label: startLabel,
+        kind: nodeTemplates.startKind,
+        status: 'visited',
+        gridX: 0,
+        gridY: 0,
+        description: 'จุดเริ่มต้นของเหตุการณ์คืนนี้',
+      },
+      {
+        id: midId,
+        label: nodeTemplates.mid.label,
+        kind: nodeTemplates.mid.kind,
+        status: 'hinted',
+        gridX: 0,
+        gridY: -1,
+        description: nodeTemplates.mid.description,
+      },
+      {
+        id: farId,
+        label: nodeTemplates.far.label,
+        kind: nodeTemplates.far.kind,
+        status: 'hinted',
+        gridX: 1,
+        gridY: -1,
+        description: nodeTemplates.far.description,
+      },
+    ],
+    edges: [
+      { from: startId, to: midId },
+      { from: midId, to: farId },
+    ],
+    items: [
+      {
+        id: 'item_start_1',
+        name: carriedName,
+        nodeId: startId,
+        status: 'carried',
+        hint: 'พกติดตัวไว้ใช้สำรวจและเอาตัวรอด',
+      },
+      {
+        id: 'item_spotted_1',
+        name: spottedName,
+        nodeId: midId,
+        status: 'spotted',
+        hint: `สังเกตเห็นร่องรอยอยู่แถว${nodeTemplates.mid.label}`,
+      },
+    ],
+    scoutNodeId: midId,
+    scoutNote: enableCompanion
+      ? `${companionName}บินโฉบไปสอดแนมที่${nodeTemplates.mid.label}แล้ว — เห็นทางเชื่อมต่อไปยัง${nodeTemplates.far.label}`.slice(
+          0,
+          240
+        )
+      : `มองเห็นทางเชื่อมต่อไปยัง${nodeTemplates.mid.label}และ${nodeTemplates.far.label}`.slice(
+          0,
+          240
+        ),
+  };
+}
+
+function findFreeGridCoordinate(
+  preferredX: number,
+  preferredY: number,
+  usedCoords: Set<string>
+): { gridX: number; gridY: number } {
+  const startKey = `${preferredX},${preferredY}`;
+  if (!usedCoords.has(startKey)) {
+    usedCoords.add(startKey);
+    return { gridX: preferredX, gridY: preferredY };
+  }
+  const offsets: Array<[number, number]> = [
+    [0, -1],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [1, -1],
+    [-1, -1],
+    [1, 1],
+    [-1, 1],
+    [0, -2],
+    [2, 0],
+    [-2, 0],
+    [0, 2],
+    [2, -1],
+    [-2, -1],
+    [1, -2],
+    [-1, -2],
+  ];
+  for (const [dx, dy] of offsets) {
+    const cx = preferredX + dx;
+    const cy = preferredY + dy;
+    const key = `${cx},${cy}`;
+    if (!usedCoords.has(key)) {
+      usedCoords.add(key);
+      return { gridX: cx, gridY: cy };
+    }
+  }
+  for (let radius = 3; radius <= 20; radius++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dy = -radius; dy <= radius; dy++) {
+        const cx = preferredX + dx;
+        const cy = preferredY + dy;
+        const key = `${cx},${cy}`;
+        if (!usedCoords.has(key)) {
+          usedCoords.add(key);
+          return { gridX: cx, gridY: cy };
+        }
+      }
+    }
+  }
+  const fallbackKey = `${preferredX + 99},${preferredY}`;
+  usedCoords.add(fallbackKey);
+  return { gridX: preferredX + 99, gridY: preferredY };
+}
+
+function sanitizeSceneMap(
+  rawSceneMap: unknown,
+  fallbackSceneMap: z.infer<typeof SceneMapStateSchema>,
+  enableCompanion: boolean,
+  companionName: string
+): z.infer<typeof SceneMapStateSchema> {
+  if (!rawSceneMap || typeof rawSceneMap !== 'object') {
+    return fallbackSceneMap;
+  }
+  const src = rawSceneMap as Record<string, unknown>;
+  const usedCoords = new Set<string>();
+  const seenNodeIds = new Set<string>();
+  const nodes: z.infer<typeof SceneMapStateSchema>['nodes'] = [];
+
+  if (Array.isArray(src.nodes)) {
+    for (let i = 0; i < src.nodes.length && nodes.length < 16; i++) {
+      const rawNode = src.nodes[i];
+      if (!rawNode || typeof rawNode !== 'object') continue;
+      const n = rawNode as Record<string, unknown>;
+      const rawId = typeof n.id === 'string' ? n.id.trim().slice(0, 80) : '';
+      const id = rawId && !seenNodeIds.has(rawId) ? rawId : `node_${nodes.length + 1}`;
+      if (seenNodeIds.has(id)) continue;
+      seenNodeIds.add(id);
+
+      const kindCheck = MapNodeKindSchema.safeParse(n.kind);
+      const statusCheck = MapNodeStatusSchema.safeParse(n.status);
+      const prefX = clampInt(n.gridX, -10, 10, nodes.length === 0 ? 0 : nodes.length);
+      const prefY = clampInt(n.gridY, -10, 10, nodes.length === 0 ? 0 : -1);
+      const { gridX, gridY } = findFreeGridCoordinate(prefX, prefY, usedCoords);
+
+      const label = ensureStringLength(n.label, 1, 120, `จุดที่ ${nodes.length + 1}`);
+      const description =
+        typeof n.description === 'string' && n.description.trim()
+          ? n.description.trim().slice(0, 300)
+          : undefined;
+      const imageKey =
+        typeof n.imageKey === 'string' && n.imageKey.trim()
+          ? n.imageKey.trim().slice(0, 120)
+          : undefined;
+
+      nodes.push({
+        id,
+        label,
+        kind: kindCheck.success ? kindCheck.data : 'room',
+        status: statusCheck.success ? statusCheck.data : nodes.length === 0 ? 'visited' : 'hinted',
+        gridX,
+        gridY,
+        ...(imageKey ? { imageKey } : {}),
+        ...(description ? { description } : {}),
+      });
+    }
+  }
+
+  // Ensure at least 2 nodes by supplementing from fallbackSceneMap
+  for (const fbNode of fallbackSceneMap.nodes) {
+    if (nodes.length >= 2) break;
+    const candidateId = seenNodeIds.has(fbNode.id) ? `${fbNode.id}_${nodes.length + 1}` : fbNode.id;
+    seenNodeIds.add(candidateId);
+    const { gridX, gridY } = findFreeGridCoordinate(fbNode.gridX, fbNode.gridY, usedCoords);
+    nodes.push({
+      ...fbNode,
+      id: candidateId,
+      gridX,
+      gridY,
+      status: nodes.length === 0 ? 'visited' : fbNode.status,
+    });
+  }
+
+  const nodeIdSet = new Set(nodes.map((n) => n.id));
+  const rawCurrent =
+    typeof src.currentNodeId === 'string' ? src.currentNodeId.trim() : '';
+  const currentNodeId = nodeIdSet.has(rawCurrent) ? rawCurrent : nodes[0].id;
+  const currentNode = nodes.find((n) => n.id === currentNodeId);
+  if (currentNode) {
+    currentNode.status = 'visited';
+  }
+
+  // Repair edges: keep valid edges between distinct existing nodes and ensure connectivity
+  const edgeKeys = new Set<string>();
+  const edges: z.infer<typeof SceneMapStateSchema>['edges'] = [];
+  if (Array.isArray(src.edges)) {
+    for (const rawEdge of src.edges) {
+      if (!rawEdge || typeof rawEdge !== 'object') continue;
+      const e = rawEdge as Record<string, unknown>;
+      const from = typeof e.from === 'string' ? e.from.trim() : '';
+      const to = typeof e.to === 'string' ? e.to.trim() : '';
+      if (!from || !to || from === to) continue;
+      if (!nodeIdSet.has(from) || !nodeIdSet.has(to)) continue;
+      const canonical = [from, to].sort().join('::');
+      if (edgeKeys.has(canonical)) continue;
+      edgeKeys.add(canonical);
+      edges.push({
+        from,
+        to,
+        ...(typeof e.blocked === 'boolean' ? { blocked: e.blocked } : {}),
+      });
+    }
+  }
+
+  // BFS from currentNodeId to guarantee all nodes are connected
+  const adjacency = new Map<string, Set<string>>();
+  for (const id of nodeIdSet) adjacency.set(id, new Set());
+  for (const e of edges) {
+    adjacency.get(e.from)?.add(e.to);
+    adjacency.get(e.to)?.add(e.from);
+  }
+  const reachable = new Set<string>([currentNodeId]);
+  const queue = [currentNodeId];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    for (const next of adjacency.get(curr) ?? []) {
+      if (!reachable.has(next)) {
+        reachable.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  let anchorId = currentNodeId;
+  for (const node of nodes) {
+    if (!reachable.has(node.id)) {
+      const canonical = [anchorId, node.id].sort().join('::');
+      if (!edgeKeys.has(canonical)) {
+        edgeKeys.add(canonical);
+        edges.push({ from: anchorId, to: node.id });
+      }
+      reachable.add(node.id);
+      anchorId = node.id;
+    }
+  }
+
+  // Repair tactical items (at least 1 item)
+  const seenItemIds = new Set<string>();
+  const items: z.infer<typeof SceneMapStateSchema>['items'] = [];
+  if (Array.isArray(src.items)) {
+    for (let i = 0; i < src.items.length && items.length < 8; i++) {
+      const rawItem = src.items[i];
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const it = rawItem as Record<string, unknown>;
+      const name = typeof it.name === 'string' ? it.name.trim().slice(0, 120) : '';
+      if (!name) continue;
+      const rawId = typeof it.id === 'string' ? it.id.trim().slice(0, 80) : '';
+      const id = rawId && !seenItemIds.has(rawId) ? rawId : `item_${items.length + 1}`;
+      if (seenItemIds.has(id)) continue;
+      seenItemIds.add(id);
+      const rawNodeId = typeof it.nodeId === 'string' ? it.nodeId.trim() : '';
+      const nodeId = nodeIdSet.has(rawNodeId) ? rawNodeId : currentNodeId;
+      const statusCheck = MapItemStatusSchema.safeParse(it.status);
+      const hint =
+        typeof it.hint === 'string' && it.hint.trim()
+          ? it.hint.trim().slice(0, 240)
+          : undefined;
+      items.push({
+        id,
+        name,
+        nodeId,
+        status: statusCheck.success ? statusCheck.data : 'spotted',
+        ...(hint ? { hint } : {}),
+      });
+    }
+  }
+  const finalItems =
+    items.length > 0
+      ? items
+      : fallbackSceneMap.items.map((item, idx) => ({
+          ...item,
+          nodeId: idx === 0 ? currentNodeId : (nodes[1]?.id ?? currentNodeId),
+        }));
+
+  const rawThreat =
+    typeof src.threatNodeId === 'string' ? src.threatNodeId.trim() : '';
+  const threatNodeId = nodeIdSet.has(rawThreat) ? rawThreat : undefined;
+
+  const rawScout =
+    typeof src.scoutNodeId === 'string' ? src.scoutNodeId.trim() : '';
+  const defaultScoutNode = nodes.find((n) => n.id !== currentNodeId) ?? nodes[0];
+  const scoutNodeId = nodeIdSet.has(rawScout) ? rawScout : defaultScoutNode.id;
+  const scoutNode = nodes.find((n) => n.id === scoutNodeId) ?? defaultScoutNode;
+  const scoutNote =
+    typeof src.scoutNote === 'string' && src.scoutNote.trim()
+      ? src.scoutNote.trim().slice(0, 240)
+      : (enableCompanion
+          ? `${companionName}บินโฉบไปสอดแนมที่${scoutNode.label}แล้ว — พบเส้นทางไปต่อ`
+          : `มองเห็นทางเชื่อมต่อไปยัง${scoutNode.label}`
+        ).slice(0, 240);
+
+  const repaired: z.infer<typeof SceneMapStateSchema> = {
+    currentNodeId,
+    nodes,
+    edges,
+    items: finalItems,
+    ...(threatNodeId ? { threatNodeId } : {}),
+    scoutNodeId,
+    scoutNote,
+  };
+
+  const checked = SceneMapStateSchema.safeParse(repaired);
+  return checked.success ? checked.data : fallbackSceneMap;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -160,11 +600,22 @@ function buildGeneratorPrompt(options: CustomEpisodeOptions): string {
   const storyDesignRules = getStoryDesignRulesPrompt();
   const durationMinutes = options.durationMinutes ?? 15;
   const endMinuteStr = String(durationMinutes).padStart(2, '0');
+  const enableCompanion = options.enableCompanion !== false;
+  const companionName = options.companionName?.trim() || DEFAULT_COMPANION_NAME;
   const customConstraints: string[] = [];
   if (options.theme) {
     customConstraints.push(`- ธีมที่ผู้เล่นเลือก (ต้องใช้ค่านี้): '${options.theme}'`);
   }
   customConstraints.push(`- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, เส้นตาย 01:00 -> 01:${endMinuteStr} น.)`);
+  if (enableCompanion) {
+    customConstraints.push(
+      `- โหมดเพื่อนร่วมทาง + แผนที่เรียลไทม์: เปิดใช้งาน — ชื่อคู่หูนำทาง "${companionName}" (ต้องใส่ companionMode: { enabled: true, name: "${companionName}", personality, speechStyle } และให้ cast.narrator เป็น "${companionName}" ที่คอยสอดแนมล่วงหน้า)`
+    );
+  } else {
+    customConstraints.push(
+      '- โหมดเพื่อนร่วมทาง: ปิดใช้งาน (ไม่ต้องใส่ companionMode ให้ cast.narrator เป็นผู้บรรยายปกติ)'
+    );
+  }
   if (options.mintName) {
     customConstraints.push(`- ชื่อตัวละครคู่หู (cast.mint.name): "${options.mintName}"`);
   }
@@ -202,6 +653,12 @@ ${storyDesignRules}
    - lightsOn: true หรือ false ตามฉาก
    - inventory: ของติดตัวสมจริง 2-4 ชิ้นที่นำไปใช้แก้ปัญหาหรือเอาตัวรอดได้จริง
    - activeThreads: ปมเริ่มต้น 2-3 ข้อ (ข้อแรกต้องขึ้นต้นด้วย "เป้าหมาย: ..." ให้ชัดเจน)
+   - sceneMap: แผนที่เรียลไทม์เริ่มต้นที่สมบูรณ์
+     * currentNodeId ต้องตรงกับ initialWorldState.location
+     * nodes: 2-3 โหนดที่เชื่อมถึงกัน มีพิกัด gridX, gridY เป็นจำนวนเต็มไม่ซ้ำกัน (เช่น (0,0), (0,-1), (1,-1)) โหนดเริ่มต้นเป็น status: 'visited' โหนดถัดไปเป็น 'hinted' หรือ 'discovered'
+     * edges: เชื่อมโหนดทั้งหมดให้ต่อกันครบ
+     * items: ไอเทมสำคัญ 1-2 ชิ้น (status: 'carried' หรือ 'spotted')
+     * scoutNodeId และ scoutNote: ระบุโหนดที่${enableCompanion ? companionName + 'บินไปสอดแนมล่วงหน้า' : 'มองเห็นเป็นจุดหมายถัดไป'}พร้อมโน้ตสั้นๆ
 8. beats: 5 ช่วงเวลา (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า (เช่น 01:00 -> 01:${endMinuteStr})
 9. endings: 4 ฉากจบครบ 4 แบบ (True Ending, Survival Ending, Dark Twist, Bad Ending) ที่มี id, title, conditionSummary ชัดเจน
 10. truthSheet: ความจริง 5-8 ข้อที่ห้ามขัดแย้ง (ระบุต้นตอเหตุการณ์ ผู้ก่อเหตุ/ความลับของแต่ละตัวละคร วัตถุสำคัญ และวิธีคลี่คลายชัดเจน)
@@ -231,6 +688,8 @@ export function buildFallbackCustomBlueprint(
   const userPrompt = options.prompt;
   const durationMinutes = options.durationMinutes ?? 15;
   const endMinuteStr = String(durationMinutes).padStart(2, '0');
+  const enableCompanion = options.enableCompanion !== false;
+  const companionName = options.companionName || DEFAULT_COMPANION_NAME;
   const mintName = options.mintName || 'มิน';
   const knightName = options.knightName || 'ก้อง';
   const isCar = /รถ|ทางด่วน|ขับ|ถนน/.test(userPrompt);
@@ -241,6 +700,7 @@ export function buildFallbackCustomBlueprint(
       ? 'condo'
       : 'room';
   const safeTitle = cleanShortTitle(userPrompt);
+  const locationId = isCar ? 'car_cabin' : 'main_room';
   const locationLabel = isCar
     ? 'ห้องโดยสารรถ · ถนนสายเปลี่ยว'
     : isCondo
@@ -254,14 +714,29 @@ export function buildFallbackCustomBlueprint(
       : ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'];
   const specialRules = [
     ...(options.specialRule ? [options.specialRule] : []),
+    ...(enableCompanion
+      ? [
+          `${companionName}เป็นเพื่อนร่วมทางตัวจิ๋วที่บินไปสอดแนมล่วงหน้าและอัปเดตแผนที่เรียลไทม์ให้ผู้เล่นได้ทุกเทิร์น`,
+        ]
+      : []),
     'การทำลายอุปกรณ์สื่อสารไม่ได้ทำให้ปัญหาหายไป แต่จะตัดช่องทางขอความช่วยเหลือและเพิ่มความเสี่ยงทันที',
     'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้คนรอบข้างเริ่มระวังตัวมากขึ้น',
   ].slice(0, 6);
+  const sceneMap = buildDefaultSceneMap({
+    location: locationId,
+    locationLabel,
+    ambience,
+    inventory: startingInventory,
+    enableCompanion,
+    companionName,
+  });
 
   return {
     id,
     title: safeTitle,
-    subtitle: 'Custom Episode',
+    subtitle: enableCompanion
+      ? `Custom Episode · ${companionName}นำทาง · แผนที่เรียลไทม์`
+      : 'Custom Episode · แผนที่เรียลไทม์',
     theme: options.theme ?? 'mystery',
     goal: goalText,
     deadline: `${durationMinutes} นาที (01:00 → 01:${endMinuteStr} น.) ก่อนที่ทางออกและสัญญาณช่วยเหลือจะถูกตัดขาด`,
@@ -277,6 +752,9 @@ export function buildFallbackCustomBlueprint(
     setting: `01:00 น. บรรยากาศเงียบผิดปกติภายใน${locationLabel} ท่ามกลางสถานการณ์ "${safeTitle}" ที่ทุกอย่างดูเหมือนถูกจัดฉากไว้ล่วงหน้า`,
     premise: `คุณติดอยู่ในเหตุการณ์ "${safeTitle}" โดยมี${mintName}อยู่ด้วยและมีข้อความเตือนจาก${knightName}ที่ขัดแย้งกับคำพูดของคนตรงหน้าอย่างน่าสงสัย`,
     ambience,
+    ...(enableCompanion
+      ? { companionMode: buildDefaultCompanionMode(companionName) }
+      : {}),
     openingSummary: `01:00 เริ่มต้นเหตุการณ์ "${safeTitle}" ภายใน${locationLabel} พร้อมสัญญาณเตือนที่ขัดแย้งกับคำพูดของคนใกล้ตัว`,
     truthSheet: `ความจริงที่ห้ามขัดแย้ง (Truth Sheet):
 1. ต้นตอและผู้ก่อเหตุ: เมื่อหนึ่งปีก่อนเกิดเหตุปกปิดหลักฐานสำคัญในพื้นที่นี้ โดย "${mintName}" เป็นหนึ่งในผู้ร่วมรู้เห็นที่แอบย้อนกลับมาคืนนี้เพื่อทำลายเครื่องบันทึกเสียงหลักฐานก่อนจะถูกเปิดเผย
@@ -285,7 +763,7 @@ export function buildFallbackCustomBlueprint(
 4. บทบาทของเสียงบันทึก: เครื่องบันทึกเสียงที่ถูกเปิดทิ้งไว้เก็บหลักฐานเสียงสนทนาในคืนเกิดเหตุเมื่อหนึ่งปีก่อนซึ่งระบุชื่อผู้ก่อเหตุชัดเจน
 5. วิธีคลี่คลายก่อน 01:${endMinuteStr} น.: หากผู้เล่นจับพิรุธคำให้การของ${mintName} เก็บหลักฐานจากเครื่องบันทึกเสียง และประสานกับ${knightName}ได้ทันก่อน 01:${endMinuteStr} น. จะเปิดโปงความจริงและรอดออกมาได้อย่างปลอดภัย`,
     initialWorldState: {
-      location: isCar ? 'car_cabin' : 'main_room',
+      location: locationId,
       locationLabel,
       tapeState: 'playing',
       doorState: 'locked',
@@ -299,18 +777,31 @@ export function buildFallbackCustomBlueprint(
       ],
       minutesLeft: durationMinutes,
       narrativeFrame: 'storyline',
+      sceneMap,
     },
     cast: {
-      narrator: {
-        id: 'narrator',
-        name: 'ผู้บรรยาย',
-        gender: 'male',
-        role: 'Narrator',
-        voiceName: 'Charon',
-        voiceDescription: 'ทุ้ม ต่ำ นิ่ง เล่าบรรยากาศชวนระแวง',
-        register: 'narrator',
-        dspProfile: 'room_human',
-      },
+      narrator: enableCompanion
+        ? {
+            id: 'narrator',
+            name: companionName,
+            gender: 'female',
+            role: 'เพื่อนร่วมทางตัวจิ๋วลอยนำทางและคอยสอดแนม',
+            voiceName: 'Aoede',
+            voiceDescription:
+              'ใส ร่าเริง ขี้ตกใจ ปากไว คอยรายงานสิ่งที่เห็นและสอดแนมเส้นทางบนแผนที่แบบสดๆ',
+            register: 'peer',
+            dspProfile: 'room_human',
+          }
+        : {
+            id: 'narrator',
+            name: 'ผู้บรรยาย',
+            gender: 'male',
+            role: 'Narrator',
+            voiceName: 'Charon',
+            voiceDescription: 'ทุ้ม ต่ำ นิ่ง เล่าบรรยากาศชวนระแวง',
+            register: 'narrator',
+            dspProfile: 'room_human',
+          },
       mint: {
         id: 'mint',
         name: mintName,
@@ -422,11 +913,14 @@ export function sanitizeGeneratedBlueprint(
   const parsed = JSON.parse(cleaned) as Record<string, unknown>;
   if (!parsed || typeof parsed !== 'object') return parsed;
 
-  const fallback = buildFallbackCustomBlueprint('sanitize-ref', fallbackOptions);
-  const durationMinutes = fallbackOptions.durationMinutes ?? 15;
+  const normalizedOptions = normalizeOptions(fallbackOptions);
+  const fallback = buildFallbackCustomBlueprint('sanitize-ref', normalizedOptions);
+  const durationMinutes = normalizedOptions.durationMinutes ?? 15;
+  const enableCompanion = normalizedOptions.enableCompanion !== false;
+  const companionName = normalizedOptions.companionName || DEFAULT_COMPANION_NAME;
 
   const themeCheck = StoryThemeSchema.safeParse(parsed.theme);
-  const theme = fallbackOptions.theme ?? (themeCheck.success ? themeCheck.data : fallback.theme!);
+  const theme = normalizedOptions.theme ?? (themeCheck.success ? themeCheck.data : fallback.theme!);
 
   const ambienceCheck = AmbientProfileSchema.safeParse(parsed.ambience);
   const ambience = ambienceCheck.success ? ambienceCheck.data : (fallback.ambience ?? 'room');
@@ -436,8 +930,8 @@ export function sanitizeGeneratedBlueprint(
         .filter((r): r is string => typeof r === 'string' && r.trim().length >= 4)
         .map((r) => r.trim().slice(0, 300))
     : [];
-  if (fallbackOptions.specialRule && !rawRules.some((r) => r.includes(fallbackOptions.specialRule!))) {
-    rawRules.unshift(fallbackOptions.specialRule.slice(0, 300));
+  if (normalizedOptions.specialRule && !rawRules.some((r) => r.includes(normalizedOptions.specialRule!))) {
+    rawRules.unshift(normalizedOptions.specialRule.slice(0, 300));
   }
   const specialRules = (rawRules.length >= 1 ? rawRules : fallback.specialRules!).slice(0, 6);
 
@@ -450,6 +944,22 @@ export function sanitizeGeneratedBlueprint(
     ...rawClues,
     ...(fallback.keyClues ?? []),
   ].slice(0, Math.max(3, Math.min(6, rawClues.length || 3)));
+
+  // Repair companionMode (always present when enableCompanion !== false, omitted when false)
+  let companionMode: z.infer<typeof CompanionConfigSchema> | undefined;
+  if (enableCompanion) {
+    const defaultComp = buildDefaultCompanionMode(companionName);
+    const rawComp =
+      parsed.companionMode && typeof parsed.companionMode === 'object'
+        ? (parsed.companionMode as Record<string, unknown>)
+        : {};
+    companionMode = {
+      enabled: true,
+      name: companionName,
+      personality: ensureStringLength(rawComp.personality, 4, 300, defaultComp.personality),
+      speechStyle: ensureStringLength(rawComp.speechStyle, 4, 300, defaultComp.speechStyle),
+    };
+  }
 
   // Repair cast (enforce exact 4 keys + valid enums + user custom names)
   const rawCast = (parsed.cast && typeof parsed.cast === 'object'
@@ -477,9 +987,9 @@ export function sanitizeGeneratedBlueprint(
   };
 
   const cast = {
-    narrator: repairCastMember('narrator'),
-    mint: repairCastMember('mint', fallbackOptions.mintName),
-    knight: repairCastMember('knight', fallbackOptions.knightName),
+    narrator: repairCastMember('narrator', enableCompanion ? companionName : undefined),
+    mint: repairCastMember('mint', normalizedOptions.mintName),
+    knight: repairCastMember('knight', normalizedOptions.knightName),
     tape: repairCastMember('tape'),
   };
 
@@ -496,7 +1006,7 @@ export function sanitizeGeneratedBlueprint(
     : [];
   const mergedInv = Array.from(
     new Set([
-      ...(fallbackOptions.startingInventory ?? []),
+      ...(normalizedOptions.startingInventory ?? []),
       ...(rawInv.length > 0 ? rawInv : fallback.initialWorldState.inventory),
     ])
   ).slice(0, 20);
@@ -505,9 +1015,35 @@ export function sanitizeGeneratedBlueprint(
         .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
         .map((t) => t.trim().slice(0, 200))
     : [];
+  const resolvedLocation = ensureStringLength(
+    rawWorld.location,
+    1,
+    120,
+    fallback.initialWorldState.location
+  );
+  const resolvedLocationLabel = ensureStringLength(
+    rawWorld.locationLabel,
+    1,
+    120,
+    fallback.initialWorldState.locationLabel
+  );
+  const defaultSceneMapForWorld = buildDefaultSceneMap({
+    location: resolvedLocation,
+    locationLabel: resolvedLocationLabel,
+    ambience,
+    inventory: mergedInv,
+    enableCompanion,
+    companionName,
+  });
+  const sceneMap = sanitizeSceneMap(
+    rawWorld.sceneMap,
+    defaultSceneMapForWorld,
+    enableCompanion,
+    companionName
+  );
   const initialWorldState = {
-    location: ensureStringLength(rawWorld.location, 1, 120, fallback.initialWorldState.location),
-    locationLabel: ensureStringLength(rawWorld.locationLabel, 1, 120, fallback.initialWorldState.locationLabel),
+    location: resolvedLocation,
+    locationLabel: resolvedLocationLabel,
     tapeState:
       typeof rawWorld.tapeState === 'string' && validTapeStates.has(rawWorld.tapeState)
         ? rawWorld.tapeState
@@ -523,6 +1059,7 @@ export function sanitizeGeneratedBlueprint(
     activeThreads: (rawThreads.length > 0 ? rawThreads : fallback.initialWorldState.activeThreads).slice(0, 20),
     minutesLeft: durationMinutes,
     narrativeFrame: 'storyline',
+    sceneMap,
   };
 
   // Repair beats (3..8)
@@ -645,6 +1182,7 @@ export function sanitizeGeneratedBlueprint(
     premise: ensureStringLength(parsed.premise, 10, 1000, fallback.premise),
     openingSummary: ensureStringLength(parsed.openingSummary, 5, 500, fallback.openingSummary!),
     ambience,
+    ...(companionMode ? { companionMode } : {}),
     truthSheet: ensureStringLength(parsed.truthSheet, 20, 4000, fallback.truthSheet),
     initialWorldState,
     cast,
@@ -690,6 +1228,7 @@ function normalizeGeneratedBlueprint(
     premise: parsed.premise,
     openingSummary: parsed.openingSummary,
     ambience: parsed.ambience,
+    ...(parsed.companionMode?.enabled ? { companionMode: parsed.companionMode } : {}),
     truthSheet: parsed.truthSheet,
     initialWorldState: {
       ...parsed.initialWorldState,

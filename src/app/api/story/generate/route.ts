@@ -14,6 +14,8 @@ const GenerateRequestSchema = z.object({
   knightName: z.string().trim().max(40).optional(),
   startingInventory: z.array(z.string().trim().min(1).max(60)).max(6).optional(),
   specialRule: z.string().trim().max(240).optional(),
+  enableCompanion: z.boolean().optional(),
+  companionName: z.string().trim().max(40).optional(),
 });
 
 export async function POST(request: Request) {

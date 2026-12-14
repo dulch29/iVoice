@@ -71,6 +71,8 @@ export function CustomEpisodeStudio({
   const [prompt, setPrompt] = useState('');
   const [theme, setTheme] = useState<StoryTheme | 'auto'>('auto');
   const [durationMinutes, setDurationMinutes] = useState<10 | 15 | 20>(15);
+  const [enableCompanion, setEnableCompanion] = useState(true);
+  const [companionName, setCompanionName] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [mintName, setMintName] = useState('');
   const [knightName, setKnightName] = useState('');
@@ -162,6 +164,10 @@ export function CustomEpisodeStudio({
           prompt: trimmed,
           ...(theme !== 'auto' ? { theme } : {}),
           durationMinutes,
+          enableCompanion,
+          ...(enableCompanion && companionName.trim()
+            ? { companionName: companionName.trim() }
+            : {}),
           ...(mintName.trim() ? { mintName: mintName.trim() } : {}),
           ...(knightName.trim() ? { knightName: knightName.trim() } : {}),
           ...(startingInventory.length > 0 ? { startingInventory } : {}),
@@ -222,6 +228,8 @@ export function CustomEpisodeStudio({
     const bp = preview.blueprint;
     const isAi = preview.mode === 'gemini';
     const themeLabel = bp.theme ? STORY_THEME_LABELS[bp.theme] : null;
+    const companionLabel = bp.companionMode?.enabled ? bp.companionMode.name : null;
+    const mapNodeCount = bp.initialWorldState.sceneMap?.nodes.length ?? 0;
 
     return (
       <div
@@ -255,6 +263,19 @@ export function CustomEpisodeStudio({
             </Badge>
           )}
         </div>
+
+        {(companionLabel || mapNodeCount > 0) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {companionLabel && (
+              <Badge variant="crimson">คู่หู: {companionLabel}</Badge>
+            )}
+            {mapNodeCount > 0 && (
+              <Badge variant="default">
+                แผนที่เรียลไทม์ · {mapNodeCount} จุด
+              </Badge>
+            )}
+          </div>
+        )}
 
         {!isAi && (
           <p className="rounded border border-amber-800/60 bg-amber-950/20 px-2.5 py-2 text-xs leading-relaxed text-amber-200">
@@ -464,6 +485,60 @@ export function CustomEpisodeStudio({
             );
           })}
         </div>
+      </div>
+
+      {/* Companion + Realtime Map Toggle */}
+      <div className="flex flex-col gap-2 rounded border border-border bg-card p-2">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enableCompanion}
+          disabled={isGenerating}
+          onClick={() => {
+            onUiClick?.('select');
+            setEnableCompanion((prev) => !prev);
+          }}
+          className="flex min-h-[36px] w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+        >
+          <span className="flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-zinc-100">
+              เปิดใช้ไพม่อน + แผนที่เรียลไทม์
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {enableCompanion
+                ? 'คู่หูช่วยสอดแนมและอัปเดตแผนที่จุดเกิดเหตุแบบสด'
+                : 'โหมดผู้บรรยายปกติ (ยังคงแผนที่จุดเกิดเหตุ)'}
+            </span>
+          </span>
+          <span
+            aria-hidden="true"
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded border transition-colors duration-150 ${
+              enableCompanion
+                ? 'border-accent bg-red-950/60'
+                : 'border-border bg-zinc-900'
+            }`}
+          >
+            <span
+              className={`h-3.5 w-3.5 rounded-sm transition-transform duration-150 ${
+                enableCompanion
+                  ? 'translate-x-4 bg-red-600'
+                  : 'translate-x-0.5 bg-zinc-500'
+              }`}
+            />
+          </span>
+        </button>
+
+        {enableCompanion && (
+          <Input
+            value={companionName}
+            onChange={(e) => setCompanionName(e.target.value)}
+            maxLength={40}
+            disabled={isGenerating}
+            placeholder="ชื่อคู่หูนำทาง (ไม่บังคับ · ค่าเริ่มต้น: ไพม่อน)"
+            aria-label="ชื่อคู่หูนำทาง"
+            className="min-h-[40px] border-zinc-800 bg-zinc-950 text-xs"
+          />
+        )}
       </div>
 
       {/* Collapsible Advanced Custom Builder */}

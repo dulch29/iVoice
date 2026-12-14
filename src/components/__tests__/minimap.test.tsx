@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
 import { StageHeader } from '@/components/stage/StageHeader';
+import { VisualModeToggle } from '@/components/stage/VisualModeToggle';
 import { resolveEndingSfx } from '@/components/stage/useVoicePlayback';
 import { getGameOptions, updateGameOptions } from '@/lib/storage/options';
 import type { SceneMapState } from '@/stories/types';
@@ -96,6 +97,13 @@ describe('MinimalMinimap, StageHeader visualMode toggle, and options persistence
         'ไพม่อน: ทางลำธารเงียบกว่า แต่มีรอยเท้าเปียกอยู่ใกล้หิน!'
       )
     ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('คำอธิบายสัญลักษณ์แผนที่')
+    ).toBeInTheDocument();
+    expect(screen.getByText('ตำแหน่งคุณ')).toBeInTheDocument();
+    expect(screen.getByText('ไพม่อน')).toBeInTheDocument();
+    expect(screen.getByText('อันตราย')).toBeInTheDocument();
+    expect(screen.getByText('ของที่พบ')).toBeInTheDocument();
 
     const itemChip = screen.getByTestId('minimap-item-item_torch');
     expect(itemChip).toHaveTextContent('เก็บ: ไฟฉายเก่า');
@@ -176,63 +184,87 @@ describe('MinimalMinimap, StageHeader visualMode toggle, and options persistence
     expect(container.querySelector('svg[data-testid="minimap-svg"]')).toBeInTheDocument();
   });
 
-  it('renders visualMode toggle button in StageHeader, reflects aria-pressed, and calls onToggleVisualMode on click', () => {
-    const onToggleVisualMode = vi.fn();
+  it('auto-collapses MinimalMinimap on mobile viewports (< 640px) when defaultExpanded is omitted', () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 639px)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
 
-    const { rerender } = render(
-      <StageHeader
-        episodeTitle="คืนในสวนยาง"
-        clockTime="23:10"
-        locationLabel="กระท่อมรีดยาง"
-        isLiveIndicatorActive={false}
-        cluesCount={0}
-        clueFlash={false}
-        showNotes={false}
-        isMuted={false}
-        onBack={vi.fn()}
-        backLabel="เมนู"
-        backAriaLabel="กลับเมนู"
-        onToggleNotes={vi.fn()}
-        onToggleMute={vi.fn()}
-        visualMode="visual-minimap"
-        onToggleVisualMode={onToggleVisualMode}
-      />
+    try {
+      const sceneMap = makeSceneMap();
+      const { container } = render(<MinimalMinimap sceneMap={sceneMap} />);
+      const toggleBtn = screen.getByRole('button', {
+        name: 'เปิดหรือปิดแผนที่ย่อ',
+      });
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(
+        container.querySelector('svg[data-testid="minimap-svg"]')
+      ).not.toBeInTheDocument();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it('renders Back on far left and combined Audio popover (slider + mute) on right in StageHeader, plus VisualModeToggle', () => {
+    const onVolumeChange = vi.fn();
+    const onToggleMute = vi.fn();
+
+    render(
+      <>
+        <StageHeader
+          episodeTitle="คืนในสวนยาง"
+          clockTime="23:10"
+          locationLabel="กระท่อมรีดยาง"
+          isLiveIndicatorActive={false}
+          cluesCount={0}
+          clueFlash={false}
+          showNotes={false}
+          isMuted={false}
+          onBack={vi.fn()}
+          backLabel="เมนู"
+          backAriaLabel="กลับเมนู"
+          onToggleNotes={vi.fn()}
+          onToggleMute={onToggleMute}
+          masterVolume={0.8}
+          onVolumeChange={onVolumeChange}
+        />
+        <VisualModeToggle />
+      </>
     );
 
-    const toggleVisualBtn = screen.getByRole('button', {
-      name: /ภาพ\+แมพ|เสียงล้วน|โหมดแสดงผล/,
-    });
-    expect(toggleVisualBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(toggleVisualBtn).toHaveTextContent('ภาพ+แมพ');
+    // Header has Back on far left, Notes + Audio on right (no visualMode/drivingMode buttons)
+    const header = screen.getByRole('banner');
+    const headerButtons = header.querySelectorAll('button');
+    expect(headerButtons).toHaveLength(3);
+    expect(headerButtons[0]).toHaveAttribute('aria-label', 'กลับเมนู');
 
-    fireEvent.click(toggleVisualBtn);
-    expect(onToggleVisualMode).toHaveBeenCalledTimes(1);
+    const audioBtn = screen.getByRole('button', { name: 'ปรับระดับเสียง' });
+    fireEvent.click(audioBtn);
+    const dialog = screen.getByRole('dialog', { name: 'ปรับระดับเสียงหลัก' });
+    expect(dialog).toBeInTheDocument();
+    const muteInsidePopover = screen.getByRole('button', { name: 'ปิดเสียง' });
+    fireEvent.click(muteInsidePopover);
+    expect(onToggleMute).toHaveBeenCalledTimes(1);
 
-    rerender(
-      <StageHeader
-        episodeTitle="คืนในสวนยาง"
-        clockTime="23:10"
-        locationLabel="กระท่อมรีดยาง"
-        isLiveIndicatorActive={false}
-        cluesCount={0}
-        clueFlash={false}
-        showNotes={false}
-        isMuted={false}
-        onBack={vi.fn()}
-        backLabel="เมนู"
-        backAriaLabel="กลับเมนู"
-        onToggleNotes={vi.fn()}
-        onToggleMute={vi.fn()}
-        visualMode="audio-only"
-        onToggleVisualMode={onToggleVisualMode}
-      />
-    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(
+      screen.queryByRole('dialog', { name: 'ปรับระดับเสียงหลัก' })
+    ).not.toBeInTheDocument();
 
-    const audioOnlyBtn = screen.getByRole('button', {
-      name: /ภาพ\+แมพ|เสียงล้วน|โหมดแสดงผล/,
-    });
-    expect(audioOnlyBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(audioOnlyBtn).toHaveTextContent('เสียงล้วน');
+    // VisualModeToggle persists via updateGameOptions
+    const audioOnlyBtn = screen.getByRole('button', { name: 'เสียงล้วน' });
+    const visualBtn = screen.getByRole('button', { name: 'ภาพ + แผนที่' });
+    expect(visualBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(audioOnlyBtn);
+    expect(getGameOptions().visualMode).toBe('audio-only');
+    expect(audioOnlyBtn).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('persists visualMode via updateGameOptions and reads it back via getGameOptions', () => {

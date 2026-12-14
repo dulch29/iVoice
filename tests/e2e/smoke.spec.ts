@@ -2,6 +2,7 @@ import path from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { CLUBROOM_404_BLUEPRINT, createInitialGameState } from '../../src/stories/clubroom-404';
 import { RUBBER_PLANTATION_BLUEPRINT } from '../../src/stories/rubber-plantation';
+import { createGameState } from '../../src/stories/state';
 import type { RoomPublicView } from '../../src/lib/multiplayer/types';
 import type { DirectorTurnResponse } from '../../src/stories/types';
 
@@ -199,7 +200,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
           trustDelta: { mint: 10, knight: 0 },
           newClues: ['ชื่อที่ถูกขูดบนตลับเทปคือ "นลิน"'],
           worldState: {
-            ...createInitialGameState().worldState,
+            ...createGameState(RUBBER_PLANTATION_BLUEPRINT).worldState,
             locationLabel: 'โต๊ะเครื่องเล่นเทป 404',
             tapeState: 'playing',
             lightsOn: true,
@@ -235,7 +236,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
         trustDelta: { mint: 20, knight: 15 },
         newClues: [],
         worldState: {
-          ...createInitialGameState().worldState,
+          ...createGameState(RUBBER_PLANTATION_BLUEPRINT).worldState,
           locationLabel: 'ห้องชมรมวิทยุ 404',
           tapeState: 'stopped',
           lightsOn: true,
@@ -267,7 +268,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
 
-    const firstChoiceLabel = CLUBROOM_404_BLUEPRINT.openingTurn.choices[0].label;
+    const firstChoiceLabel = RUBBER_PLANTATION_BLUEPRINT.openingTurn.choices[0].label;
     await expect(
       page.getByRole('button', { name: firstChoiceLabel })
     ).toBeVisible();

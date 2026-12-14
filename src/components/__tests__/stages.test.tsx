@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
 import { MultiplayerStage } from '@/components/MultiplayerStage';
 import { StartScreen } from '@/components/StartScreen';
+import { InventoryPanel } from '@/components/stage/InventoryPanel';
+import { SecretRoleReveal } from '@/components/stage/SecretRoleReveal';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
 import { formatSpeakerLabel } from '@/components/stage/useVoicePlayback';
@@ -721,7 +723,7 @@ describe('Phase C Stage Regression Tests', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('renders stage-scene-bg and MinimalMinimap in visual-minimap mode and toggles via StageHeader', async () => {
+  it('renders stage-scene-bg, MinimalMinimap, and InventoryPanel in visual-minimap mode and updates when visualMode changes', async () => {
     updateGameOptions({ visualMode: 'visual-minimap' });
     fetchMock.mockResolvedValue({
       ok: true,
@@ -760,12 +762,14 @@ describe('Phase C Stage Regression Tests', () => {
     expect(
       screen.getByRole('region', { name: 'แผนที่ย่อ' })
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: 'ของติดตัว' })
+    ).toBeInTheDocument();
 
-    // Toggling visualMode via StageHeader hides both immediately without resetting stage
-    const toggleBtn = screen.getByRole('button', {
-      name: /โหมดแสดงผล: ภาพ\+แมพ/,
+    // Switching options externally updates stage reactively without resetting stage
+    act(() => {
+      updateGameOptions({ visualMode: 'audio-only' });
     });
-    fireEvent.click(toggleBtn);
 
     expect(getGameOptions().visualMode).toBe('audio-only');
     expect(screen.queryByTestId('stage-scene-bg')).not.toBeInTheDocument();
@@ -773,15 +777,326 @@ describe('Phase C Stage Regression Tests', () => {
       screen.queryByRole('region', { name: 'แผนที่ย่อ' })
     ).not.toBeInTheDocument();
 
-    // Toggling back restores both immediately
-    fireEvent.click(
-      screen.getByRole('button', { name: /โหมดแสดงผล: เสียงล้วน/ })
-    );
-    expect(getGameOptions().visualMode).toBe('visual-minimap');
+    act(() => {
+      updateGameOptions({ visualMode: 'visual-minimap' });
+    });
     expect(screen.getByTestId('stage-scene-bg')).toBeInTheDocument();
     expect(
       screen.getByRole('region', { name: 'แผนที่ย่อ' })
     ).toBeInTheDocument();
+  });
+
+  it('hides StageActionBar while audio is playing and reveals it immediately on skip', async () => {
+    updateGameOptions({ visualMode: 'audio-only' });
+    let resolveAudio!: () => void;
+    const mockEngine = createMockEngine({
+      playBrowserTtsFallback: vi.fn().mockImplementation(
+        (_text, _speaker, _mood, opts) =>
+          new Promise<void>((resolve) => {
+            opts?.onPlaybackStart?.(4000);
+            resolveAudio = resolve;
+          })
+      ),
+    });
+    const engineRef = { current: mockEngine };
+    const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+
+    render(
+      <MultiplayerStage
+        initialRoom={makeRoom()}
+        playerId="player-secret-12345678"
+        ensureEngine={ensureEngine}
+        engineRef={engineRef}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    // While audio is playing, StageActionBar is hidden and status footer is visible
+    expect(
+      screen.queryByLabelText('พิมพ์การกระทำของคุณในเทิร์นนี้')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบน/)
+    ).toBeInTheDocument();
+
+    // Skipping audio reveals StageActionBar immediately
+    fireEvent.click(screen.getByRole('button', { name: 'ข้ามเสียงพากย์ปัจจุบัน' }));
+    resolveAudio?.();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(
+      screen.getByLabelText('พิมพ์การกระทำของคุณในเทิร์นนี้')
+    ).toBeInTheDocument();
+  });
+
+  it('ignores stale in-flight poll responses that resolve after submitAction mutates room', async () => {
+    updateGameOptions({ visualMode: 'audio-only' });
+    let resolveStalePoll!: (val: unknown) => void;
+    let pollCount = 0;
+
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/voice/tts')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ fallback: true, provider: 'browser' }),
+        };
+      }
+      if (init?.method === 'POST' && url.includes('/api/rooms/ABCD/action')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            room: makeRoom({
+              selfHasSubmitted: true,
+              selfSubmittedText: 'เปิดตู้เหล็ก',
+              readyCount: 1,
+            }),
+          }),
+        };
+      }
+      pollCount += 1;
+      if (pollCount === 1) {
+        // First poll stays in-flight while mutation occurs
+        return new Promise((resolve) => {
+          resolveStalePoll = resolve;
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          room: makeRoom({
+            selfHasSubmitted: true,
+            selfSubmittedText: 'เปิดตู้เหล็ก',
+            readyCount: 1,
+          }),
+        }),
+      };
+    });
+
+    const mockEngine = createMockEngine();
+    const engineRef = { current: mockEngine };
+    const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+
+    render(
+      <MultiplayerStage
+        initialRoom={makeRoom()}
+        playerId="player-secret-12345678"
+        ensureEngine={ensureEngine}
+        engineRef={engineRef}
+        onExit={vi.fn()}
+      />
+    );
+
+    // Let initial playback finish & advance 2000ms so first poll starts in-flight
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2050);
+    });
+    expect(pollCount).toBe(1);
+
+    // Submit action while poll #1 is in-flight
+    const input = screen.getByLabelText('พิมพ์การกระทำของคุณในเทิร์นนี้');
+    fireEvent.change(input, { target: { value: 'เปิดตู้เหล็ก' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'ส่งการกระทำ' }));
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(screen.getByText('ส่งการกระทำของคุณแล้ว')).toBeInTheDocument();
+
+    // Now stale poll #1 resolves with pre-mutation room (selfHasSubmitted: false)
+    await act(async () => {
+      resolveStalePoll({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          room: makeRoom({ selfHasSubmitted: false, readyCount: 0 }),
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    // Mutated state MUST be preserved (stale poll ignored)
+    expect(screen.getByText('ส่งการกระทำของคุณแล้ว')).toBeInTheDocument();
+  });
+
+  it('shows SecretRoleReveal once on entry, hides on dismiss without reopening on poll, and reopens on rematch', async () => {
+    updateGameOptions({ visualMode: 'audio-only' });
+    const saboteurRole = {
+      id: 'saboteur' as const,
+      title: 'หนอนบ่อนไส้',
+      objective: 'ขัดขวางไม่ให้ทีมเปิดเผยความจริงทันเวลา',
+      intel: 'กุญแจห้องเก็บเสียงซ่อนอยู่หลังชั้นวาง',
+    };
+
+    const initialRoom = makeRoom({
+      isHost: true,
+      turnVersion: 1,
+      selfSecretRole: saboteurRole,
+      gameState: {
+        ...createInitialGameState(),
+        turnCount: 0,
+      },
+    });
+
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/voice/tts')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ fallback: true, provider: 'browser' }),
+        };
+      }
+      if (init?.method === 'POST' && url.includes('/api/rooms/ABCD')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            room: makeRoom({
+              isHost: true,
+              turnVersion: 1,
+              selfSecretRole: saboteurRole,
+              gameState: {
+                ...createInitialGameState(),
+                turnCount: 0,
+              },
+            }),
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ room: initialRoom }),
+      };
+    });
+
+    const mockEngine = createMockEngine();
+    const engineRef = { current: mockEngine };
+    const ensureEngine = vi.fn().mockResolvedValue(mockEngine);
+
+    const { rerender } = render(
+      <MultiplayerStage
+        initialRoom={initialRoom}
+        playerId="player-secret-12345678"
+        ensureEngine={ensureEngine}
+        engineRef={engineRef}
+        onExit={vi.fn()}
+      />
+    );
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('ผู้บ่อนทำลาย');
+    expect(dialog).toHaveTextContent('หนอนบ่อนไส้');
+    expect(dialog).toHaveTextContent('กุญแจห้องเก็บเสียงซ่อนอยู่หลังชั้นวาง');
+
+    // Dismiss modal
+    fireEvent.click(screen.getByRole('button', { name: 'รับทราบและซ่อนบทบาท' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Advance 2500ms for a poll -> modal must NOT reopen
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Standalone SecretRoleReveal survivor styling + Escape close
+    const onDismiss = vi.fn();
+    rerender(
+      <SecretRoleReveal
+        open={true}
+        role={{
+          id: 'survivor',
+          title: 'สมาชิกชมรม',
+          objective: 'ร่วมมือกันหาความจริง',
+        }}
+        onDismiss={onDismiss}
+      />
+    );
+    expect(screen.getByText('ผู้รอดชีวิต')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders InventoryPanel items with mapped icons and focuses StageActionBar input on minimap/inventory click', () => {
+    const onUseItem = vi.fn();
+    const { rerender } = render(
+      <>
+        <InventoryPanel
+          items={['ไฟฉายพวงกุญแจ', 'กุญแจห้องชมรม', 'วัตถุปริศนา']}
+          onUseItem={onUseItem}
+        />
+        <StageActionBar
+          micSupported={false}
+          isListening={false}
+          interimTranscript=""
+          micError=""
+          onToggleMic={vi.fn()}
+          micIdleLabel="กดเพื่อพูด"
+          customInput=""
+          onCustomInputChange={vi.fn()}
+          maxInputLength={500}
+          inputPlaceholder="พิมพ์คำสั่ง"
+          inputAriaLabel="พิมพ์คำสั่ง"
+          submitAriaLabel="ส่ง"
+          isDisabled={false}
+          onSubmitText={vi.fn()}
+          choices={[]}
+          onSelectChoice={vi.fn()}
+          focusSignal={0}
+        />
+      </>
+    );
+
+    const itemBtn = screen.getByRole('button', { name: 'ใช้ไฟฉายพวงกุญแจ' });
+    fireEvent.click(itemBtn);
+    expect(onUseItem).toHaveBeenCalledWith('ไฟฉายพวงกุญแจ');
+
+    const input = screen.getByLabelText('พิมพ์คำสั่ง');
+    expect(input).not.toHaveFocus();
+
+    rerender(
+      <>
+        <InventoryPanel
+          items={['ไฟฉายพวงกุญแจ', 'กุญแจห้องชมรม', 'วัตถุปริศนา']}
+          onUseItem={onUseItem}
+        />
+        <StageActionBar
+          micSupported={false}
+          isListening={false}
+          interimTranscript=""
+          micError=""
+          onToggleMic={vi.fn()}
+          micIdleLabel="กดเพื่อพูด"
+          customInput="ใช้ไฟฉายพวงกุญแจ "
+          onCustomInputChange={vi.fn()}
+          maxInputLength={500}
+          inputPlaceholder="พิมพ์คำสั่ง"
+          inputAriaLabel="พิมพ์คำสั่ง"
+          submitAriaLabel="ส่ง"
+          isDisabled={false}
+          onSubmitText={vi.fn()}
+          choices={[]}
+          onSelectChoice={vi.fn()}
+          focusSignal={1}
+        />
+      </>
+    );
+
+    expect(input).toHaveFocus();
   });
 
   it('renders visualMode segmented selector in StartScreen and MultiplayerLobby', () => {

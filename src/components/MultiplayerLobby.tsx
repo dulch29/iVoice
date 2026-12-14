@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { CustomEpisodeStudio } from '@/components/CustomEpisodeStudio';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
+import { VisualModeToggle } from '@/components/stage/VisualModeToggle';
 import { StorySelector } from '@/components/StorySelector';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,7 +22,7 @@ import { Input } from '@/components/ui/input';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { copyText } from '@/lib/share';
-import { updateGameOptions, useGameOptions } from '@/lib/storage/options';
+import { useGameOptions } from '@/lib/storage/options';
 import { useCustomStories } from '@/lib/storage/progress';
 import {
   getStoryBackgroundImage,
@@ -562,47 +563,7 @@ export function MultiplayerLobby({
               </ul>
             </div>
 
-            <div className="flex flex-col gap-2">
-              <span className="text-xs text-muted-foreground">
-                โหมดการแสดงผล (ตั้งค่าเฉพาะเครื่องของคุณ)
-              </span>
-              <div
-                role="group"
-                aria-label="โหมดการแสดงผล"
-                className="grid grid-cols-2 gap-1 rounded-md border border-border bg-zinc-950 p-1"
-              >
-                <Button
-                  type="button"
-                  variant={
-                    options.visualMode === 'audio-only' ? 'default' : 'ghost'
-                  }
-                  size="sm"
-                  aria-pressed={options.visualMode === 'audio-only'}
-                  onClick={() =>
-                    updateGameOptions({ visualMode: 'audio-only' })
-                  }
-                  className="min-h-[36px] text-xs"
-                >
-                  เสียงล้วน
-                </Button>
-                <Button
-                  type="button"
-                  variant={
-                    options.visualMode === 'visual-minimap'
-                      ? 'default'
-                      : 'ghost'
-                  }
-                  size="sm"
-                  aria-pressed={options.visualMode === 'visual-minimap'}
-                  onClick={() =>
-                    updateGameOptions({ visualMode: 'visual-minimap' })
-                  }
-                  className="min-h-[36px] text-xs"
-                >
-                  ภาพ + แผนที่
-                </Button>
-              </div>
-            </div>
+            <VisualModeToggle label="โหมดการแสดงผล (ตั้งค่าเฉพาะเครื่องของคุณ)" />
 
             {!audioUnlocked && (
               <Button
@@ -663,47 +624,7 @@ export function MultiplayerLobby({
               </p>
             </div>
 
-            <div className="flex flex-col gap-2">
-              <span className="text-xs text-muted-foreground">
-                โหมดการแสดงผล
-              </span>
-              <div
-                role="group"
-                aria-label="โหมดการแสดงผล"
-                className="grid grid-cols-2 gap-1 rounded-md border border-border bg-zinc-950 p-1"
-              >
-                <Button
-                  type="button"
-                  variant={
-                    options.visualMode === 'audio-only' ? 'default' : 'ghost'
-                  }
-                  size="sm"
-                  aria-pressed={options.visualMode === 'audio-only'}
-                  onClick={() =>
-                    updateGameOptions({ visualMode: 'audio-only' })
-                  }
-                  className="min-h-[36px] text-xs"
-                >
-                  เสียงล้วน
-                </Button>
-                <Button
-                  type="button"
-                  variant={
-                    options.visualMode === 'visual-minimap'
-                      ? 'default'
-                      : 'ghost'
-                  }
-                  size="sm"
-                  aria-pressed={options.visualMode === 'visual-minimap'}
-                  onClick={() =>
-                    updateGameOptions({ visualMode: 'visual-minimap' })
-                  }
-                  className="min-h-[36px] text-xs"
-                >
-                  ภาพ + แผนที่
-                </Button>
-              </div>
-            </div>
+            <VisualModeToggle label="โหมดการแสดงผล" />
 
             <div
               role="tablist"

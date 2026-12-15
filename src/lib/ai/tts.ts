@@ -860,14 +860,13 @@ function resolveVoiceStudioSpeed(req: TtsRequest): number {
 
 async function synthesizeWithVoiceStudio(
   req: TtsRequest,
+  gender: 'male' | 'female',
   rawBaseUrl: string
 ): Promise<{ result: TtsResult | null; reason?: string }> {
   const endpoint = resolveVoiceStudioEndpoint(rawBaseUrl);
-  const model = process.env.VOICESTUDIO_MODEL?.trim() || 'voxcpm2';
-  const keepTags = model.toLowerCase().includes('omnivoice');
-  const sourceText = keepTags ? req.spokenText?.trim() || req.text : req.text;
-  const input = normalizeThaiForTts(sourceText, {
-    keepAudioTags: keepTags,
+  const model = process.env.VOICESTUDIO_MODEL?.trim() || 'omnivoice';
+  const input = normalizeThaiForTts(req.text, {
+    keepAudioTags: false,
     keepEllipsis: true,
   });
   const deliveryNote = buildEffectiveDeliveryNote(req);
@@ -890,6 +889,9 @@ async function synthesizeWithVoiceStudio(
       body: JSON.stringify({
         model,
         voice,
+        speaker: req.speaker,
+        gender,
+        mood: req.mood,
         input,
         language: 'th',
         response_format: 'wav',
@@ -965,7 +967,7 @@ async function synthesizeWithLocalTts(
   }
 
   if (voiceStudioUrl) {
-    return synthesizeWithVoiceStudio(req, voiceStudioUrl);
+    return synthesizeWithVoiceStudio(req, gender, voiceStudioUrl);
   }
 
   const text = normalizeThaiForTts(req.text, {

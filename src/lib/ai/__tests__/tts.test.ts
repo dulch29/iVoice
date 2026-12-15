@@ -890,9 +890,11 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       expect(capturedHeaders?.Authorization).toBe('Bearer vs-secret');
       expect(capturedBody?.model).toBe('voxcpm2');
       expect(capturedBody?.voice).toBe('paimon_clone_01');
+      expect(capturedBody?.speaker).toBe('narrator');
+      expect(capturedBody?.mood).toBe('panic');
       expect(capturedBody?.language).toBe('th');
       expect(capturedBody?.response_format).toBe('wav');
-      // VoxCPM2 strips [gasps] and passes deliveryNote as instructions
+      // Strips [gasps] and passes mood + deliveryNote as instructions
       expect(capturedBody?.input).toBe('เฮ้ย ระวังเรือคว่ำ!');
       expect(typeof capturedBody?.instructions).toBe('string');
 

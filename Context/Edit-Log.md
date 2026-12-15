@@ -4,6 +4,7 @@
 
 | วันที่ | ขอบเขต | สรุปการเปลี่ยนแปลง | อ้างอิง / ผลตรวจ |
 | --- | --- | --- | --- |
+| 2026-12-16 | Voice-to-Text & Server STT | แก้ `useVoiceInput` (start แบบ synchronous เมื่อไม่ barge-in สำหรับ Safari/iOS, stale-instance guard, `rec.stop()` หลัง final), เพิ่ม `MediaRecorder` auto-fallback ไป `POST /api/voice/stt` (Gemini → OpenAI → ElevenLabs Scribe) และเชื่อม `StageActionBar`/`GameStage`/`MultiplayerStage`/`StartScreen`/`CustomEpisodeStudio` | `tsc`, `lint`, `vitest` (`28` files / `277` tests), `test:story`, `build` ผ่านครบ |
 | 2026-12-15 | Knowledge Graph Refresh | รัน `graphify update .` (AST-only, zero LLM cost) อัปเดต `graphify-out/` จาก commit `babc0037` (`1442` nodes, `3657` edges, `64` communities) | `graphify update .` exit `0` (`0` input/output tokens) |
 | 2026-12-15 | E2E Coverage Expansion | เพิ่ม `tests/e2e/coverage.spec.ts` (`5` เคส, zero paid API): Custom Episode Studio, Driving Mode (`SpeechRecognition` mock), `/sdk` Playground, Volume Popover non-occlusion + `StageHeader` guard, Notes Drawer focus trap/restore | `tsc`, `lint`, `vitest` (`265` tests), `test:e2e` (`13/13`) ผ่านครบ |
 | 2026-12-15 | Strict Design Polish | ลบ `progressbar`/pill badges ใน `StageHeader` เหลือ hairline `border-b` + inline monospace, ปรับ choice เป็น quiet `border-l-2` (`button.tsx`), และคุมโทน Zinc + Crimson ทั่วแอป (`ivoice.md`) | `tsc`, `lint`, `vitest` (`265` tests), `test:story`, `build`, `test:e2e` (`8/8`) + Live QA ผ่านครบ |

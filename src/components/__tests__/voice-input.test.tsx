@@ -7,10 +7,11 @@ import {
 } from '@/components/stage/useVoiceInput';
 import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
 
-describe('useVoiceInput barge-in echo guard', () => {
+describe('useVoiceInput', () => {
   const startSpy = vi.fn();
   const stopSpy = vi.fn();
   const speechCancelSpy = vi.fn();
+  let instances: MockSpeechRecognition[] = [];
 
   class MockSpeechRecognition {
     lang = '';
@@ -21,6 +22,10 @@ describe('useVoiceInput barge-in echo guard', () => {
     onend: (() => void) | null = null;
     start = startSpy;
     stop = stopSpy;
+
+    constructor() {
+      instances.push(this);
+    }
   }
 
   function makeEngineRef() {
@@ -33,6 +38,7 @@ describe('useVoiceInput barge-in echo guard', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    instances = [];
     startSpy.mockReset();
     stopSpy.mockReset();
     speechCancelSpy.mockReset();
@@ -83,6 +89,28 @@ describe('useVoiceInput barge-in echo guard', () => {
       vi.advanceTimersByTime(1);
     });
     expect(startSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts SpeechRecognition synchronously inside user gesture when audio is NOT playing (Safari fix)', () => {
+    const engineRef = makeEngineRef();
+
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        engineRef,
+        disabled: false,
+        spacePttEnabled: false,
+        isAudioPlaying: () => false,
+        onTranscript: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.startListening();
+    });
+
+    // Must start immediately without setTimeout so iOS/macOS Safari preserves user gesture
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.isListening).toBe(true);
   });
 
   it('cancels pending rec.start() cleanly if stopListening() is called during the echo guard window', () => {
@@ -138,5 +166,144 @@ describe('useVoiceInput barge-in echo guard', () => {
       vi.advanceTimersByTime(MIC_ECHO_GUARD_MS + 100);
     });
     expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale onend from a previous SpeechRecognition instance and calls rec.stop() on final result', () => {
+    const engineRef = makeEngineRef();
+    const onTranscript = vi.fn();
+
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        engineRef,
+        disabled: false,
+        spacePttEnabled: false,
+        isAudioPlaying: () => false,
+        onTranscript,
+      })
+    );
+
+    act(() => {
+      result.current.startListening();
+    });
+    const firstRec = instances[0];
+    expect(firstRec).toBeDefined();
+
+    // Stop first session, then immediately start second before firstRec.onend fires
+    act(() => {
+      result.current.stopListening();
+      result.current.startListening();
+    });
+    const secondRec = instances[1];
+    expect(secondRec).toBeDefined();
+    expect(result.current.isListening).toBe(true);
+
+    // Delayed onend from firstRec must NOT kill the active second session
+    act(() => {
+      firstRec.onend?.();
+    });
+    expect(result.current.isListening).toBe(true);
+
+    // Final result on secondRec commits transcript and stops recognition
+    stopSpy.mockClear();
+    act(() => {
+      secondRec.onresult?.({
+        results: [
+          Object.assign([{ transcript: 'เปิดประตู' }], { isFinal: true }),
+        ],
+      });
+    });
+    expect(onTranscript).toHaveBeenCalledWith('เปิดประตู');
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.isListening).toBe(false);
+  });
+
+  it('falls back to MediaRecorder + /api/voice/stt when SpeechRecognition fails with network error', async () => {
+    vi.useRealTimers();
+    const engineRef = makeEngineRef();
+    const onTranscript = vi.fn();
+    const trackStopSpy = vi.fn();
+
+    const mockStream = {
+      getTracks: () => [{ stop: trackStopSpy }],
+    } as unknown as MediaStream;
+
+    const recorders: MockMediaRecorder[] = [];
+    class MockMediaRecorder {
+      static isTypeSupported = vi.fn(() => true);
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+
+      constructor() {
+        recorders.push(this);
+      }
+
+      start() {
+        this.state = 'recording';
+      }
+
+      stop() {
+        this.state = 'inactive';
+        const chunk = new Blob([new Uint8Array(256)], { type: 'audio/webm' });
+        this.ondataavailable?.({ data: chunk });
+        this.onstop?.();
+      }
+    }
+
+    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(mockStream),
+      },
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ transcript: 'วิ่งหนีไปที่เรือ', provider: 'gemini' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        engineRef,
+        disabled: false,
+        spacePttEnabled: false,
+        isAudioPlaying: () => false,
+        onTranscript,
+      })
+    );
+
+    act(() => {
+      result.current.startListening();
+    });
+
+    // Simulate Brave/Arc Web Speech 'network' error -> auto-switches to MediaRecorder
+    await act(async () => {
+      instances[0].onerror?.({ error: 'network' });
+      await Promise.resolve();
+    });
+
+    expect(recorders).toHaveLength(1);
+    expect(result.current.isListening).toBe(true);
+
+    // Stop recording -> uploads to /api/voice/stt and releases mic tracks
+    await act(async () => {
+      result.current.stopListening();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(trackStopSpy).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/voice/stt',
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(onTranscript).toHaveBeenCalledWith('วิ่งหนีไปที่เรือ');
+    expect(result.current.isTranscribing).toBe(false);
+    expect(result.current.micError).toBe('');
   });
 });

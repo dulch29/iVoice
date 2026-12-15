@@ -27,6 +27,7 @@ import { CustomEpisodeStudio } from '@/components/CustomEpisodeStudio';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { VisualModeToggle } from '@/components/stage/VisualModeToggle';
 import { StorySelector } from '@/components/StorySelector';
+import { isVoiceInputSupported } from '@/components/stage/useVoiceInput';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -218,7 +219,7 @@ export function StartScreen({
 
   const micSupported = useSyncExternalStore(
     () => () => {},
-    () => 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
+    () => isVoiceInputSupported(),
     () => false
   );
 

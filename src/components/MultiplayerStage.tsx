@@ -234,6 +234,7 @@ export function MultiplayerStage({
     activeSegment,
     activeDurationMs,
     isPlayingQueue,
+    isPlayingQueueRef,
     isBuffering,
     voiceProvider,
     noThaiVoice,
@@ -775,6 +776,7 @@ export function MultiplayerStage({
       !isResolving &&
       !isRoleRevealOpen &&
       !needsPasscode,
+    isAudioPlaying: () => isPlayingQueueRef.current,
     onBeforeStart: () => {
       interruptQueue();
     },
@@ -786,6 +788,7 @@ export function MultiplayerStage({
   const {
     micSupported,
     isListening,
+    isTranscribing,
     interimTranscript,
     micError,
     stopListening,
@@ -1495,6 +1498,7 @@ export function MultiplayerStage({
                   <StageActionBar
                   micSupported={micSupported}
                   isListening={isListening}
+                  isTranscribing={isTranscribing}
                   interimTranscript={interimTranscript}
                   micError={micError}
                   onToggleMic={toggleListening}

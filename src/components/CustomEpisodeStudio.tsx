@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -10,26 +10,15 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
+import { useVoiceInput } from '@/components/stage/useVoiceInput';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { saveCustomStory } from '@/lib/storage/progress';
 import { STORY_THEME_LABELS } from '@/stories/registry';
 import type { StoryBlueprint, StoryTheme } from '@/stories/types';
-
-interface SpeechRecLike {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  start: () => void;
-  stop: () => void;
-  onresult:
-    | ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void)
-    | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
 
 const THEME_OPTIONS: Array<{ id: StoryTheme | 'auto'; label: string }> = [
   { id: 'auto', label: 'ให้ AI เลือก' },
@@ -79,64 +68,38 @@ export function CustomEpisodeStudio({
   const [inventoryText, setInventoryText] = useState('');
   const [specialRule, setSpecialRule] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<GeneratedPreview | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const recRef = useRef<SpeechRecLike | null>(null);
+  const nullEngineRef = useRef<HorrorAudioEngine | null>(null);
 
-  const micSupported = useSyncExternalStore(
-    () => () => {},
-    () => 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
-    () => false
-  );
+  const {
+    micSupported,
+    isListening,
+    isTranscribing,
+    micError,
+    toggleListening,
+  } = useVoiceInput({
+    engineRef: nullEngineRef,
+    disabled: isGenerating,
+    spacePttEnabled: false,
+    echoGuardMs: 0,
+    onTranscript: (spoken) => {
+      setPrompt(spoken);
+      setError('');
+    },
+  });
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
-      recRef.current?.stop();
     };
   }, []);
 
   const handleToggleMic = () => {
     onUiClick?.('select');
-    if (isListening) {
-      recRef.current?.stop();
-      setIsListening(false);
-      return;
-    }
-
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecLike })
-        .SpeechRecognition ||
-      (window as unknown as {
-        webkitSpeechRecognition?: new () => SpeechRecLike;
-      }).webkitSpeechRecognition;
-    if (!SpeechRec) return;
-
-    const rec = new SpeechRec();
-    rec.lang = 'th-TH';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (event) => {
-      const spoken = event.results?.[0]?.[0]?.transcript;
-      if (spoken) {
-        setPrompt(spoken);
-        setError('');
-      }
-      setIsListening(false);
-    };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
-
-    recRef.current = rec;
-    setIsListening(true);
-    try {
-      rec.start();
-    } catch {
-      setIsListening(false);
-    }
+    toggleListening();
   };
 
   const handleGenerate = async () => {
@@ -414,7 +377,7 @@ export function CustomEpisodeStudio({
             type="button"
             variant="secondary"
             size="icon"
-            disabled={isGenerating}
+            disabled={isGenerating || isTranscribing}
             onClick={handleToggleMic}
             aria-label="พูดธีมเรื่องใหม่"
             aria-pressed={isListening}
@@ -423,11 +386,20 @@ export function CustomEpisodeStudio({
             {isListening ? (
               <MicOff className="h-4 w-4 text-red-400" aria-hidden="true" />
             ) : (
-              <Mic className="h-4 w-4" aria-hidden="true" />
+              <Mic
+                className={isTranscribing ? 'h-4 w-4 animate-pulse' : 'h-4 w-4'}
+                aria-hidden="true"
+              />
             )}
           </Button>
         )}
       </div>
+
+      {micError && (
+        <p role="alert" className="text-xs text-red-400">
+          {micError}
+        </p>
+      )}
 
       {/* Theme Selector */}
       <div className="flex flex-col gap-1.5">

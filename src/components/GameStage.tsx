@@ -365,6 +365,7 @@ export function GameStage() {
     engineRef,
     disabled: !started || isLoadingTurn || gameState.ended || needsPasscode,
     spacePttEnabled: started && !gameState.ended && !showNotes && !needsPasscode,
+    isAudioPlaying: () => isPlayingQueueRef.current,
     onBeforeStart: handleInterruptForInput,
     onTranscript: handleVoiceTranscript,
     onAutoSilentEnd: handleAutoSilentEnd,
@@ -374,6 +375,7 @@ export function GameStage() {
   const {
     micSupported,
     isListening,
+    isTranscribing,
     interimTranscript,
     micError,
     startListening,
@@ -1232,13 +1234,15 @@ export function GameStage() {
           type="button"
           variant={isListening ? 'default' : 'secondary'}
           onClick={handleToggleMic}
-          disabled={isLoadingTurn}
+          disabled={isLoadingTurn || isTranscribing}
           aria-label="แตะเพื่อพูดหรือแทรกเสียงในโหมดขับรถ"
           className="min-h-[44px] w-full max-w-md whitespace-normal px-4 py-3 text-xs leading-relaxed"
         >
-          {drivingPaused
-            ? 'พักโหมดขับรถแล้ว · แตะที่นี่เพื่อฟังต่อ'
-            : 'โหมดขับรถเปิดอยู่ · แตะที่นี่เพื่อพูด (คำสั่ง: "ฟังซ้ำ", "หยุดก่อน", "ขอคำใบ้")'}
+          {isTranscribing
+            ? 'กำลังแปลงเสียงเป็นข้อความ...'
+            : drivingPaused
+              ? 'พักโหมดขับรถแล้ว · แตะที่นี่เพื่อฟังต่อ'
+              : 'โหมดขับรถเปิดอยู่ · แตะที่นี่เพื่อพูด (คำสั่ง: "ฟังซ้ำ", "หยุดก่อน", "ขอคำใบ้")'}
         </Button>
       )}
 
@@ -1358,6 +1362,7 @@ export function GameStage() {
               <StageActionBar
               micSupported={micSupported}
               isListening={isListening}
+              isTranscribing={isTranscribing}
               interimTranscript={interimTranscript}
               micError={micError}
               onToggleMic={handleToggleMic}

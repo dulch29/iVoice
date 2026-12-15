@@ -9,6 +9,7 @@ import type { StoryChoice, VoiceProviderType } from '@/stories/types';
 export interface StageActionBarProps {
   micSupported: boolean;
   isListening: boolean;
+  isTranscribing?: boolean;
   interimTranscript: string;
   micError: string;
   onToggleMic: () => void;
@@ -37,6 +38,7 @@ export interface StageActionBarProps {
 export function StageActionBar({
   micSupported,
   isListening,
+  isTranscribing = false,
   interimTranscript,
   micError,
   onToggleMic,
@@ -168,10 +170,14 @@ export function StageActionBar({
             variant={isListening ? 'default' : 'secondary'}
             size="lg"
             onClick={onToggleMic}
-            disabled={isDisabled}
+            disabled={isDisabled || isTranscribing}
             aria-pressed={isListening}
             aria-label={
-              isListening ? 'หยุดฟังเสียงไมโครโฟน' : 'กดเพื่อพูดโต้ตอบด้วยไมโครโฟน'
+              isTranscribing
+                ? 'กำลังแปลงเสียงพูดเป็นข้อความ'
+                : isListening
+                  ? 'หยุดฟังเสียงไมโครโฟน'
+                  : 'กดเพื่อพูดโต้ตอบด้วยไมโครโฟน'
             }
             className={
               isListening
@@ -179,7 +185,12 @@ export function StageActionBar({
                 : 'min-h-[44px] w-full border-red-900/50 bg-accent text-accent-foreground hover:bg-red-800'
             }
           >
-            {isListening ? (
+            {isTranscribing ? (
+              <>
+                <Mic className="h-4 w-4 animate-pulse" aria-hidden="true" />
+                <span>กำลังแปลงเสียงเป็นข้อความ...</span>
+              </>
+            ) : isListening ? (
               <>
                 <MicOff className="h-4 w-4 text-red-300" aria-hidden="true" />
                 <span>กำลังฟังเสียงของคุณ... (กดเพื่อหยุด)</span>

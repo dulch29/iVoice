@@ -276,10 +276,10 @@
     "semantic_hash": "65a6dbcfb951a908f6cbc938e1ee6f59"
   },
   "src/components/stage/useVoiceInput.ts": {
-    "mtime": 1796927824.369882,
-    "seen": 1797271507.0030243,
-    "ast_hash": "2e43771312a34e0a02ff20f19f5499b1",
-    "semantic_hash": "2e43771312a34e0a02ff20f19f5499b1"
+    "mtime": 1797313128.5460513,
+    "seen": 1797315974.5410757,
+    "ast_hash": "29e9e9b9ed8fea1fe2a80de19ae9e37d",
+    "semantic_hash": ""
   },
   "src/components/stage/useVoicePlayback.ts": {
     "mtime": 1797271193.892844,
@@ -336,9 +336,9 @@
     "semantic_hash": ""
   },
   "src/lib/ai/__tests__/tts.test.ts": {
-    "mtime": 1797307604.2854705,
-    "seen": 1797307883.791969,
-    "ast_hash": "e2655cb984fd2e9969b7e371c96d5ed7",
+    "mtime": 1797315479.897552,
+    "seen": 1797315974.5410757,
+    "ast_hash": "9ab799b1695d089d297ec38237de89be",
     "semantic_hash": ""
   },
   "src/lib/ai/__tests__/wav.test.ts": {
@@ -402,9 +402,9 @@
     "semantic_hash": "b15c54a7bc641c6f7d6962b2fc0017d1"
   },
   "src/lib/ai/tts.ts": {
-    "mtime": 1797307604.2922533,
-    "seen": 1797307883.791969,
-    "ast_hash": "e8f119c5a1e3983bb4f4e3c41b95a9ed",
+    "mtime": 1797315479.7384193,
+    "seen": 1797315974.5410757,
+    "ast_hash": "4e9e83ed0926c064aba9a2fd26e748b7",
     "semantic_hash": ""
   },
   "src/lib/ai/wav.ts": {
@@ -1233,6 +1233,12 @@
     "mtime": 1797307095.4517517,
     "seen": 1797307883.791969,
     "ast_hash": "7bd85814f4ce6b9624005a09ffbba77d",
+    "semantic_hash": ""
+  },
+  "src/components/__tests__/voice-input.test.tsx": {
+    "mtime": 1797313105.0987482,
+    "seen": 1797315974.5410757,
+    "ast_hash": "c05f1ce63f8bb62e17b639e766d2a4be",
     "semantic_hash": ""
   }
 }

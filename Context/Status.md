@@ -35,7 +35,8 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`) | **P2 Polish เสร็จแล้ว** (`561365d`) | **Strict Design Polish เสร็จแล้ว** (`3142cee`)
-- **Playwright E2E Coverage Expansion เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
-  - เพิ่ม [tests/e2e/coverage.spec.ts](../tests/e2e/coverage.spec.ts) (`5` เคส, zero paid API spend): Custom Episode Studio (Mobile `390×844` + error alert + preview -> Stage), Driving Mode (mock `SpeechRecognition` auto-listen + voice turn + `"หยุดก่อน"`), `/sdk` Playground (Desktop + Mobile `390×844`), Volume Popover hit-test non-occlusion + Strict `StageHeader` guard, และ Notes Drawer keyboard focus trap & focus restore
-- **รออนุมัติรอบถัดไป:** Full playthrough game-feel sweep (`375×667`) หรือ refresh `graphify-out/`
+- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`) | **P2 Polish เสร็จแล้ว** (`561365d`) | **Strict Design Polish เสร็จแล้ว** (`3142cee`) | **E2E Coverage (`13/13`) เสร็จแล้ว** (`babc003`)
+- **Refresh Knowledge Graph (`graphify-out/`) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
+  - รัน `graphify update .` (AST-only, `0` LLM tokens) บน commit `babc0037` ได้ `1442` nodes, `3657` edges, `64` communities ([GRAPH_REPORT.md](../graphify-out/GRAPH_REPORT.md))
+  - หมายเหตุ: `graphify` สำรองชุดก่อนหน้าไว้ที่ `graphify-out/2026-12-15/` (untracked)
+- **รออนุมัติรอบถัดไป:** Full playthrough game-feel sweep (`375×667`), Lighthouse & Accessibility Audit, หรือ Mobile WebKit E2E project

@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateCustomEpisode } from '@/lib/ai/episode-generator';
+import {
+  extractByokGeminiKey,
+  runWithByokGeminiKey,
+} from '@/lib/ai/gemini-keys';
 import { StoryThemeSchema } from '@/lib/ai/story-schema';
 import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
 
@@ -37,7 +41,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await generateCustomEpisode(parsed.data);
+    const byokGeminiKey = extractByokGeminiKey(request);
+    const result = await runWithByokGeminiKey(byokGeminiKey, () =>
+      generateCustomEpisode(parsed.data)
+    );
     return NextResponse.json(result);
   } catch (error) {
     console.error('[API /story/generate] Error:', error);

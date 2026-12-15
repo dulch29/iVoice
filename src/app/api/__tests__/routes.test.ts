@@ -10,6 +10,7 @@ vi.mock('next/server', async () => {
 
 vi.mock('@/lib/ai/tts', () => ({
   synthesizeSpeech: vi.fn(),
+  prewarmFirstSegmentTts: vi.fn(),
   getTtsRoutingMode: vi.fn(() => 'balanced'),
   isLocalTtsConfigured: vi.fn(() => false),
   isAzureTtsConfigured: vi.fn(() => false),
@@ -20,8 +21,19 @@ vi.mock('@/lib/ai/director', () => ({
   generateNextTurn: vi.fn(),
 }));
 
-import { synthesizeSpeech } from '@/lib/ai/tts';
+import { prewarmFirstSegmentTts, synthesizeSpeech } from '@/lib/ai/tts';
 import { generateNextTurn } from '@/lib/ai/director';
+import {
+  BYOK_ELEVENLABS_HEADER,
+  getByokElevenLabsKey,
+  resetElevenLabsKeysForTests,
+} from '@/lib/ai/elevenlabs-keys';
+import {
+  BYOK_GEMINI_HEADER,
+  getByokGeminiKey,
+  resetGeminiKeysForTests,
+} from '@/lib/ai/gemini-keys';
+import { DEFAULT_STORY_ID } from '@/stories/registry';
 import { resetRoomStoreForTests, createRoom } from '@/lib/multiplayer/room-store';
 import { resetRateLimitStoreForTests } from '@/lib/security/rate-limit';
 import { GET as healthGet } from '../health/route';
@@ -32,29 +44,49 @@ import { maxDuration as generateMaxDuration } from '../story/generate/route';
 import { POST as ttsPost, maxDuration as ttsMaxDuration } from '../voice/tts/route';
 
 const mockedSynthesizeSpeech = vi.mocked(synthesizeSpeech);
+const mockedPrewarmFirstSegmentTts = vi.mocked(prewarmFirstSegmentTts);
 const mockedGenerateNextTurn = vi.mocked(generateNextTurn);
 
 describe('API route hardening', () => {
   const origNodeEnv = process.env.NODE_ENV;
   const origAccessCode = process.env.IVOICE_ACCESS_CODE;
+  const origGeminiKeys = process.env.GEMINI_API_KEYS;
+  const origGeminiKey = process.env.GEMINI_API_KEY;
+  const origElKeys = process.env.ELEVENLABS_API_KEYS;
+  const origElKey = process.env.ELEVENLABS_API_KEY;
+  const origPluginKeys = process.env.IVOICE_PLUGIN_API_KEYS;
 
   beforeEach(() => {
     resetRateLimitStoreForTests();
     resetRoomStoreForTests();
+    resetGeminiKeysForTests();
+    resetElevenLabsKeysForTests();
     mockedSynthesizeSpeech.mockReset();
+    mockedPrewarmFirstSegmentTts.mockReset();
     mockedGenerateNextTurn.mockReset();
     delete process.env.IVOICE_ACCESS_CODE;
+    delete process.env.IVOICE_PLUGIN_API_KEYS;
   });
 
   afterEach(() => {
     resetRateLimitStoreForTests();
     resetRoomStoreForTests();
+    resetGeminiKeysForTests();
+    resetElevenLabsKeysForTests();
+    vi.restoreAllMocks();
     vi.stubEnv('NODE_ENV', origNodeEnv ?? 'test');
-    if (origAccessCode === undefined) {
-      delete process.env.IVOICE_ACCESS_CODE;
-    } else {
-      process.env.IVOICE_ACCESS_CODE = origAccessCode;
-    }
+    if (origAccessCode === undefined) delete process.env.IVOICE_ACCESS_CODE;
+    else process.env.IVOICE_ACCESS_CODE = origAccessCode;
+    if (origGeminiKeys === undefined) delete process.env.GEMINI_API_KEYS;
+    else process.env.GEMINI_API_KEYS = origGeminiKeys;
+    if (origGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = origGeminiKey;
+    if (origElKeys === undefined) delete process.env.ELEVENLABS_API_KEYS;
+    else process.env.ELEVENLABS_API_KEYS = origElKeys;
+    if (origElKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = origElKey;
+    if (origPluginKeys === undefined) delete process.env.IVOICE_PLUGIN_API_KEYS;
+    else process.env.IVOICE_PLUGIN_API_KEYS = origPluginKeys;
   });
 
   describe('maxDuration exports', () => {
@@ -183,37 +215,94 @@ describe('API route hardening', () => {
       expect(data.passcodeEnabled).toBeUndefined();
       expect(data.geminiKeysCount).toBeUndefined();
       expect(data.elevenLabsKeysCount).toBeUndefined();
+      expect(data.pools).toBeUndefined();
+      expect(data.pluginLicenseEnabled).toBeUndefined();
+      expect(data.probe).toBeUndefined();
+    });
+
+    it('exposes pools, pluginLicenseEnabled, and ?probe=1 live probe in diagnostics mode without leaking keys', async () => {
+      vi.stubEnv('NODE_ENV', 'test');
+      process.env.GEMINI_API_KEYS = 'gem-secret-1,gem-secret-2';
+      process.env.ELEVENLABS_API_KEYS = 'el-secret-1';
+      process.env.IVOICE_PLUGIN_API_KEYS = 'iv_live_testkey';
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('api.elevenlabs.io/v1/user/subscription')) {
+          return new Response(
+            JSON.stringify({ character_count: 2500, character_limit: 10000 }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes('generativelanguage.googleapis.com/v1beta/models')) {
+          return new Response(JSON.stringify({ models: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response('not found', { status: 404 });
+      });
+
+      const req = new Request('http://localhost/api/health?probe=1');
+      const res = await healthGet(req);
+      expect(res.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      const data = (await res.json()) as Record<string, unknown>;
+      const rawJson = JSON.stringify(data);
+      expect(rawJson).not.toContain('gem-secret-1');
+      expect(rawJson).not.toContain('el-secret-1');
+      expect(rawJson).not.toContain('iv_live_testkey');
+
+      expect(data.pluginLicenseEnabled).toBe(true);
+      expect(data.pools).toEqual({
+        gemini: { total: 2, ready: 2, coolingDown: 0 },
+        elevenlabs: { total: 1, ready: 1, coolingDown: 0 },
+      });
+      expect(data.probe).toEqual({
+        elevenlabsRemainingChars: 7500,
+        elevenlabsKeys: [{ index: 1, status: 'ok', remainingChars: 7500 }],
+        geminiLiveOk: true,
+      });
     });
   });
 
-  describe('/api/story/turn schema', () => {
-    it('accepts optional crisisCount and whisperCount in GameState', async () => {
-      mockedGenerateNextTurn.mockResolvedValueOnce({
-        clockTime: '23:25',
-        currentBeat: 2,
-        tensionDelta: 5,
-        segments: [
-          {
-            speaker: 'narrator',
-            mood: 'tense',
-            deliveryNote: 'low',
-            text: 'ทดสอบ',
-            pauseMs: 300,
-          },
-        ],
-        choices: [{ id: '1', label: 'ต่อ' }],
-        ended: false,
-        mode: 'demo',
+  describe('/api/story/turn schema, prewarm, and BYOK headers', () => {
+    it('accepts optional crisisCount/whisperCount, calls prewarmFirstSegmentTts, and propagates BYOK headers', async () => {
+      let seenByokGemini: string | undefined;
+      mockedGenerateNextTurn.mockImplementationOnce(async (blueprint) => {
+        seenByokGemini = getByokGeminiKey();
+        expect(blueprint.id).toBe(DEFAULT_STORY_ID);
+        return {
+          clockTime: '23:25',
+          currentBeat: 2,
+          tensionDelta: 5,
+          segments: [
+            {
+              speaker: 'narrator',
+              mood: 'tense',
+              deliveryNote: 'low',
+              text: 'ทดสอบ',
+              pauseMs: 300,
+            },
+          ],
+          choices: [{ id: '1', label: 'ต่อ' }],
+          ended: false,
+          mode: 'demo',
+        };
       });
 
       const req = new Request('http://localhost/api/story/turn', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [BYOK_GEMINI_HEADER]: 'byok-gem-header',
+          [BYOK_ELEVENLABS_HEADER]: 'byok-el-header',
+        },
         body: JSON.stringify({
-          storyId: 'clubroom-404',
           playerInput: 'สำรวจห้อง',
           state: {
-            storyId: 'clubroom-404',
+            storyId: DEFAULT_STORY_ID,
             clockTime: '23:20',
             currentBeat: 1,
             turnCount: 1,
@@ -230,10 +319,47 @@ describe('API route hardening', () => {
       const res = await turnPost(req);
       expect(res.status).toBe(200);
       expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      expect(seenByokGemini).toBe('byok-gem-header');
+      expect(mockedPrewarmFirstSegmentTts).toHaveBeenCalledTimes(1);
+      expect(mockedPrewarmFirstSegmentTts.mock.calls[0]?.[2]).toEqual({
+        byokElevenLabsKey: 'byok-el-header',
+        byokGeminiKey: 'byok-gem-header',
+      });
     });
   });
 
-  describe('/api/voice/tts provider headers', () => {
+  describe('/api/voice/tts provider headers & BYOK', () => {
+    it('propagates BYOK headers into AsyncLocalStorage for synthesizeSpeech', async () => {
+      let seenEl: string | undefined;
+      let seenGem: string | undefined;
+      mockedSynthesizeSpeech.mockImplementationOnce(async () => {
+        seenEl = getByokElevenLabsKey();
+        seenGem = getByokGeminiKey();
+        return {
+          audioBase64: 'AAAA',
+          mimeType: 'audio/mpeg',
+          provider: 'elevenlabs',
+        };
+      });
+
+      const req = new Request('http://localhost/api/voice/tts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [BYOK_ELEVENLABS_HEADER]: 'el-from-header',
+          [BYOK_GEMINI_HEADER]: 'gem-from-header',
+        },
+        body: JSON.stringify({
+          text: 'ทดสอบ BYOK header',
+          speaker: 'mint',
+          mood: 'calm',
+        }),
+      });
+      const res = await ttsPost(req);
+      expect(res.status).toBe(200);
+      expect(seenEl).toBe('el-from-header');
+      expect(seenGem).toBe('gem-from-header');
+    });
     it('returns X-TTS-Provider and X-TTS-Fallback headers on synthesized and fallback responses', async () => {
       const { synthesizeSpeech } = await import('@/lib/ai/tts');
       const mockedSynth = vi.mocked(synthesizeSpeech);

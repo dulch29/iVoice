@@ -3,16 +3,26 @@ import { GoogleGenAI } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { getStoryById } from '@/stories/registry';
-import type { MoodType, SpeakerId, VoiceProviderType } from '@/stories/types';
+import type {
+  DirectorTurnResponse,
+  MoodType,
+  SpeakerId,
+  StoryBlueprint,
+  VoiceProviderType,
+} from '@/stories/types';
 import {
   getAvailableElevenLabsKeys,
+  getByokElevenLabsKey,
   getElevenLabsKeyCount,
   markElevenLabsKeyCooldown,
+  runWithByokElevenLabsKey,
 } from './elevenlabs-keys';
 import {
   getAllGeminiKeys,
+  getByokGeminiKey,
   getGeminiKeyCount,
   isRateLimitError,
+  runWithByokGeminiKey,
 } from './gemini-keys';
 import { normalizeThaiForTts, splitThaiForGtts } from './thai-tts-normalize';
 import {
@@ -323,10 +333,12 @@ async function synthesizeWithElevenLabs(
         : 0.52;
   }
 
+  const byokKey = getByokElevenLabsKey();
   let lastReason = 'elevenlabs_exhausted';
 
   for (let keyIdx = 0; keyIdx < availableKeys.length; keyIdx++) {
     const apiKey = availableKeys[keyIdx];
+    const isByok = Boolean(byokKey && apiKey === byokKey);
     let voiceId = getElevenLabsVoiceId(req.speaker, gender, isCompanionNarrator);
     let retriedFallbackVoice = false;
 
@@ -354,7 +366,9 @@ async function synthesizeWithElevenLabs(
         }
 
         if (res.status === 429) {
-          markElevenLabsKeyCooldown(apiKey, 'rate_limit');
+          if (!isByok) {
+            markElevenLabsKeyCooldown(apiKey, 'rate_limit');
+          }
           lastReason = 'elevenlabs_http_429';
           // Never immediately retry the same cooled-down key; move to next key or fall back
           break;
@@ -370,7 +384,7 @@ async function synthesizeWithElevenLabs(
         }
 
         const errText = await res.text().catch(() => '');
-        if (res.status === 401 || res.status === 402) {
+        if ((res.status === 401 || res.status === 402) && !isByok) {
           markElevenLabsKeyCooldown(apiKey, 'quota');
         }
         console.warn(
@@ -401,11 +415,18 @@ async function synthesizeWithGemini(
   if (getGeminiKeyCount() === 0) {
     return { result: null, reason: 'missing_gemini_key' };
   }
-  if (Date.now() < geminiTtsCooldownUntil) {
+  const byokKey = getByokGeminiKey();
+  const serverInCooldown = Date.now() < geminiTtsCooldownUntil;
+  if (serverInCooldown && !byokKey) {
     return { result: null, reason: 'gemini_tts_cooldown' };
   }
 
-  const keys = getAvailableGeminiTtsKeys().slice(0, 3);
+  const serverKeys = serverInCooldown ? [] : getAvailableGeminiTtsKeys();
+  const keys = (
+    byokKey
+      ? [byokKey, ...serverKeys.filter((k) => k !== byokKey)]
+      : serverKeys
+  ).slice(0, 3);
   if (keys.length === 0) {
     return { result: null, reason: 'gemini_tts_all_keys_cooldown' };
   }
@@ -423,10 +444,13 @@ async function synthesizeWithGemini(
 [อารมณ์: ${req.mood} | วิธีพากย์: ${effectiveDeliveryNote}]
 "${cleanText}"`;
 
-  let rateLimitedCount = 0;
+  let serverKeysTried = 0;
+  let serverRateLimitedCount = 0;
 
   for (let i = 0; i < keys.length; i++) {
     const apiKey = keys[i];
+    const isByok = Boolean(byokKey && apiKey === byokKey);
+    if (!isByok) serverKeysTried += 1;
     const abortController = new AbortController();
     const timeoutId = setTimeout(
       () => abortController.abort(),
@@ -496,8 +520,10 @@ async function synthesizeWithGemini(
         return { result: null, reason: 'gemini_tts_timeout' };
       }
       if (isRateLimitError(error)) {
-        rateLimitedCount += 1;
-        geminiTtsKeyCooldowns.set(apiKey, Date.now() + GEMINI_TTS_COOLDOWN_MS);
+        if (!isByok) {
+          serverRateLimitedCount += 1;
+          geminiTtsKeyCooldowns.set(apiKey, Date.now() + GEMINI_TTS_COOLDOWN_MS);
+        }
         console.warn(`[iVoice TTS] Gemini TTS key#${i + 1} rate-limited`);
         continue;
       }
@@ -509,7 +535,7 @@ async function synthesizeWithGemini(
     }
   }
 
-  if (rateLimitedCount >= keys.length) {
+  if (serverKeysTried > 0 && serverRateLimitedCount >= serverKeysTried) {
     geminiTtsCooldownUntil = Date.now() + GEMINI_TTS_COOLDOWN_MS;
     return { result: null, reason: 'gemini_rate_limited' };
   }
@@ -1005,6 +1031,11 @@ type ProviderStep = {
   run: () => Promise<{ result: TtsResult | null; reason?: string }>;
 };
 
+export interface TtsByokOptions {
+  byokElevenLabsKey?: string;
+  byokGeminiKey?: string;
+}
+
 /**
  * Provider-agnostic speech synthesis with L1 RAM + L2 Vercel Blob cache,
  * server-side singleflight deduplication, Smart Routing, ElevenLabs multi-key failover,
@@ -1013,8 +1044,18 @@ type ProviderStep = {
  *   Male narration (balanced): Gemini -> OpenAI -> Azure -> ElevenLabs -> Edge (M/F) -> gTTS
  */
 export async function synthesizeSpeech(
-  req: TtsRequest
+  req: TtsRequest,
+  opts?: TtsByokOptions
 ): Promise<TtsResult | null> {
+  if (opts?.byokElevenLabsKey || opts?.byokGeminiKey) {
+    return runWithByokElevenLabsKey(opts.byokElevenLabsKey, () =>
+      runWithByokGeminiKey(opts.byokGeminiKey, () => synthesizeSpeechCore(req))
+    );
+  }
+  return synthesizeSpeechCore(req);
+}
+
+async function synthesizeSpeechCore(req: TtsRequest): Promise<TtsResult | null> {
   const startedAt = Date.now();
   const routingMode = getTtsRoutingMode();
   const { gender, voiceName } = resolveCastMetadata(req);
@@ -1032,6 +1073,12 @@ export async function synthesizeSpeech(
       : 'tier2_primary';
   const cacheKey = getTtsCacheKey(req, voiceName, gender, providerTier);
 
+  // Fast-path singleflight check before async L2 cache lookup (e.g. turn pre-warm already running)
+  const earlyInFlight = inFlightTts.get(cacheKey);
+  if (earlyInFlight) {
+    return earlyInFlight;
+  }
+
   const cached = await getCachedTtsAudio(cacheKey);
   if (cached) {
     logTtsTelemetry({
@@ -1045,7 +1092,7 @@ export async function synthesizeSpeech(
     return cached.result;
   }
 
-  // Server-side singleflight: deduplicate concurrent identical requests (e.g. 4 Co-op players)
+  // Re-check singleflight after cache await to collapse concurrent identical requests
   const existingInFlight = inFlightTts.get(cacheKey);
   if (existingInFlight) {
     return existingInFlight;
@@ -1120,4 +1167,52 @@ export async function synthesizeSpeech(
   });
   inFlightTts.set(cacheKey, promise);
   return promise;
+}
+
+/**
+ * Non-blocking, detached pre-warm for the first narration segment of a newly generated turn.
+ * Shares the server-side singleflight map (`inFlightTts`) so when the client immediately
+ * calls `/api/voice/tts` for segment 0, it joins the in-flight synthesis with zero duplicate
+ * provider burn and zero delay to `/api/story/turn`.
+ */
+export function prewarmFirstSegmentTts(
+  blueprint: StoryBlueprint,
+  turn: DirectorTurnResponse,
+  opts?: TtsByokOptions
+): void {
+  try {
+    const first = turn.segments?.[0];
+    if (!first || !first.text?.trim() || first.audioUrl) {
+      return;
+    }
+
+    const hasServerOrByokProvider =
+      isLocalTtsConfigured() ||
+      getElevenLabsKeyCount() > 0 ||
+      getGeminiKeyCount() > 0 ||
+      isOpenAiTtsConfigured() ||
+      isAzureTtsConfigured() ||
+      Boolean(opts?.byokElevenLabsKey?.trim()) ||
+      Boolean(opts?.byokGeminiKey?.trim());
+    if (!hasServerOrByokProvider) {
+      return;
+    }
+
+    const castMember = blueprint.cast?.[first.speaker];
+    const req: TtsRequest = {
+      storyId: blueprint.id,
+      speaker: first.speaker,
+      mood: first.mood,
+      deliveryNote: first.deliveryNote ?? '',
+      text: first.text,
+      spokenText: first.spokenText,
+      voiceName: castMember?.voiceName,
+      gender: castMember?.gender,
+      nextText: turn.segments[1]?.text,
+    };
+
+    void synthesizeSpeech(req, opts).catch(() => {});
+  } catch {
+    // Strictly best-effort: never throw or delay the story turn response
+  }
 }

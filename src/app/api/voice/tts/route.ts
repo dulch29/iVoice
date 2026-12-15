@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
+  extractByokElevenLabsKey,
+  runWithByokElevenLabsKey,
+} from '@/lib/ai/elevenlabs-keys';
+import {
+  extractByokGeminiKey,
+  runWithByokGeminiKey,
+} from '@/lib/ai/gemini-keys';
+import {
   MoodTypeSchema,
   SpeakerIdSchema,
 } from '@/lib/ai/story-schema';
@@ -61,7 +69,12 @@ export async function POST(request: Request) {
       nextText?: string;
     } = parsed.data;
 
-    const result = await synthesizeSpeech(ttsPayload);
+    const byokElevenLabsKey = extractByokElevenLabsKey(request);
+    const byokGeminiKey = extractByokGeminiKey(request);
+
+    const result = await runWithByokElevenLabsKey(byokElevenLabsKey, () =>
+      runWithByokGeminiKey(byokGeminiKey, () => synthesizeSpeech(ttsPayload))
+    );
     if (!result) {
       return NextResponse.json(
         { fallback: true, provider: 'browser' },

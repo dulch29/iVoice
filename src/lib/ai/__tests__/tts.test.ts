@@ -47,9 +47,18 @@ vi.mock('msedge-tts', () => ({
   },
 }));
 
-import { resetElevenLabsKeysForTests } from '../elevenlabs-keys';
+import {
+  getElevenLabsPoolHealth,
+  resetElevenLabsKeysForTests,
+} from '../elevenlabs-keys';
 import { getOrderedGeminiKeys, resetGeminiKeysForTests } from '../gemini-keys';
-import { resetTtsStateForTests, synthesizeSpeech } from '../tts';
+import {
+  prewarmFirstSegmentTts,
+  resetTtsStateForTests,
+  synthesizeSpeech,
+} from '../tts';
+import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
+import type { DirectorTurnResponse } from '@/stories/types';
 import {
   getCachedTtsAudio,
   resetTtsCacheForTests,
@@ -713,6 +722,140 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       );
       expect(azSsml).toContain('rate="+5%"');
       expect(azSsml).toContain('pitch="+5Hz"');
+    });
+  });
+
+  describe('prewarmFirstSegmentTts & BYOK TTS override', () => {
+    function makeTurn(overrides?: Partial<DirectorTurnResponse>): DirectorTurnResponse {
+      return {
+        clockTime: '23:25',
+        currentBeat: 2,
+        tensionDelta: 5,
+        segments: [
+          {
+            speaker: 'mint',
+            mood: 'whisper',
+            deliveryNote: 'กระซิบเบาๆ',
+            text: 'เสียงประตูเปิดอีกแล้ว...',
+            spokenText: '[whispers] เสียงประตูเปิดอีกแล้ว...',
+            pauseMs: 300,
+          },
+        ],
+        choices: [{ id: '1', label: 'ไปดู' }],
+        ended: false,
+        mode: 'gemini',
+        ...overrides,
+      };
+    }
+
+    it('shares one ElevenLabs fetch between prewarmFirstSegmentTts and an immediate synthesizeSpeech call', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-prewarm-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+
+      let resolveFetch!: (res: Response) => void;
+      fetchSpy.mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          })
+      );
+
+      const turn = makeTurn();
+      prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, turn);
+
+      // Client immediately requests TTS for segment 0 while prewarm is still in-flight
+      const clientPromise = synthesizeSpeech({
+        storyId: CLUBROOM_404_BLUEPRINT.id,
+        speaker: 'mint',
+        mood: 'whisper',
+        deliveryNote: 'กระซิบเบาๆ',
+        text: 'เสียงประตูเปิดอีกแล้ว...',
+        spokenText: '[whispers] เสียงประตูเปิดอีกแล้ว...',
+        voiceName: CLUBROOM_404_BLUEPRINT.cast.mint.voiceName,
+        gender: CLUBROOM_404_BLUEPRINT.cast.mint.gender,
+      });
+
+      await new Promise((r) => setTimeout(r, 10));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      resolveFetch(makeAudioResponse([11, 22, 33], 'audio/mpeg'));
+      const res = await clientPromise;
+      expect(res?.provider).toBe('elevenlabs');
+      expect(res?.audioBase64).toBe(Buffer.from([11, 22, 33]).toString('base64'));
+    });
+
+    it('skips prewarm when segment 0 has static audioUrl or when no server/BYOK provider is configured', async () => {
+      const turnWithStatic = makeTurn({
+        segments: [
+          {
+            speaker: 'mint',
+            mood: 'calm',
+            deliveryNote: 'ปกติ',
+            text: 'มีไฟล์เสียงแล้ว',
+            audioUrl: '/audio/static.mp3',
+            pauseMs: 300,
+          },
+        ],
+      });
+
+      process.env.ELEVENLABS_API_KEY = 'el-key';
+      prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, turnWithStatic);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // No server keys and no BYOK keys -> must not fire
+      delete process.env.ELEVENLABS_API_KEY;
+      prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, makeTurn());
+      await new Promise((r) => setTimeout(r, 10));
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('never throws from prewarmFirstSegmentTts even when synthesis fetch rejects', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-err-key';
+      fetchSpy.mockRejectedValue(new Error('network_boom'));
+      mockEdgeToStream.mockImplementation(() => {
+        throw new Error('edge_down');
+      });
+
+      expect(() =>
+        prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, makeTurn())
+      ).not.toThrow();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    it('tries BYOK ElevenLabs key first and never cools down BYOK key in shared server pool', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-server-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+
+      const seenKeys: string[] = [];
+      fetchSpy.mockImplementation(async (_input: string | URL | Request, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string> | undefined;
+        const usedKey = headers?.['xi-api-key'] ?? '';
+        seenKeys.push(usedKey);
+        if (usedKey === 'el-byok-key') {
+          return new Response('rate limited', { status: 429 });
+        }
+        return makeAudioResponse([7, 7, 7], 'audio/mpeg');
+      });
+
+      const res = await synthesizeSpeech(
+        {
+          storyId: 'clubroom-404',
+          speaker: 'mint',
+          mood: 'tense',
+          deliveryNote: 'เร่ง',
+          text: 'ทดสอบ BYOK',
+        },
+        { byokElevenLabsKey: 'el-byok-key' }
+      );
+
+      expect(res?.provider).toBe('elevenlabs');
+      expect(seenKeys).toEqual(['el-byok-key', 'el-server-key']);
+      expect(getElevenLabsPoolHealth()).toEqual({
+        total: 1,
+        ready: 1,
+        coolingDown: 0,
+      });
     });
   });
 });

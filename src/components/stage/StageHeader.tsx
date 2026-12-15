@@ -130,7 +130,7 @@ export function StageHeader({
     typeof masterVolume === 'number' ? masterVolume : 0.88;
 
   return (
-    <header className="relative z-20 flex flex-col gap-2 pb-3">
+    <header className="relative z-30 flex flex-col gap-2 pb-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button
@@ -257,7 +257,7 @@ export function StageHeader({
                         )
                       }
                       aria-label="ระดับเสียงหลัก"
-                      className="ivoice-range w-full cursor-pointer"
+                      className="ivoice-range w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                     />
                   </div>
                   <Button

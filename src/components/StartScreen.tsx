@@ -628,7 +628,7 @@ export function StartScreen({
                       <Button
                         type="button"
                         variant="default"
-                        className="min-h-[44px] flex-1"
+                        className="h-12 min-h-[48px] flex-1"
                         onClick={() => {
                           onUiClick?.('select');
                           onResume(savedRun, blueprint);
@@ -640,7 +640,7 @@ export function StartScreen({
                       <Button
                         type="button"
                         variant="secondary"
-                        className="min-h-[44px] flex-1"
+                        className="h-12 min-h-[48px] flex-1"
                         onClick={() => {
                           onUiClick?.('select');
                           onNewGame(blueprint);
@@ -653,7 +653,7 @@ export function StartScreen({
                     <Button
                       type="button"
                       variant="default"
-                      className="min-h-[44px] w-full"
+                      className="h-12 min-h-[48px] w-full"
                       onClick={() => {
                         onUiClick?.('select');
                         onNewGame(blueprint);
@@ -757,7 +757,7 @@ export function StartScreen({
                         <Button
                           type="button"
                           variant="default"
-                          className="min-h-[44px] flex-1"
+                          className="h-12 min-h-[48px] flex-1"
                           onClick={() => {
                             onUiClick?.('select');
                             onResume(savedRun, blueprint);
@@ -769,7 +769,7 @@ export function StartScreen({
                         <Button
                           type="button"
                           variant="secondary"
-                          className="min-h-[44px] flex-1"
+                          className="h-12 min-h-[48px] flex-1"
                           onClick={() => {
                             onUiClick?.('select');
                             onNewGame(blueprint);
@@ -782,7 +782,7 @@ export function StartScreen({
                       <Button
                         type="button"
                         variant="default"
-                        className="min-h-[44px] w-full"
+                        className="h-12 min-h-[48px] w-full"
                         onClick={() => {
                           onUiClick?.('select');
                           onNewGame(blueprint);

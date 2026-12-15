@@ -24,9 +24,10 @@
 ## ผล Baseline Check ล่าสุด (2026-12-15)
 - `npx tsc --noEmit` — ผ่าน (exit `0`)
 - `npm run lint` — ผ่าน (exit `0`)
-- `npm test` — ผ่าน (exit `0`, `24` test files / `224` tests)
+- `npm test` — ผ่าน (exit `0`, `26` test files / `265` tests)
 - `npm run test:story` — ผ่าน (exit `0`, `3` paths: `ending_release`, `ending_no_shadow`, `ending_same_tape`)
-- `npm run build`, `npm run test:e2e` — ยังไม่ได้รันในรอบ setup เอกสารนี้
+- `npm run build` — ผ่าน (exit `0`)
+- `npm run test:e2e` — ผ่าน (exit `0`, `8/8` tests)
 
 ## ข้อจำกัดและข้อควรระวัง
 - Next.js 16 มี breaking changes จากเวอร์ชันเก่า — ต้องเช็ก `node_modules/next/dist/docs/` ก่อนแก้ routing/API/config
@@ -34,4 +35,5 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- รอผู้ใช้ตรวจโครงสร้าง `AGENTS.md` และ `Context/` และสั่งงานถัดไป
+- **P0 เสร็จแล้ว** (Volume Popover stacking & slider focus ring, Mobile CTA height `48px`, Co-op E2E `TurnProcessingBeat`, `CaseTapeSummary` alert tokens, `PasscodePrompt` PTT guard)
+- **รออนุมัติรอบถัดไป:** P1 (โหมดเสียงล้วนล้นจอ, Minimap a11y/contrast/`companionName`, dialog focus trap, touch target >= 44px, `/sdk` `<select>`) และ P2 Polish ตามลำดับ

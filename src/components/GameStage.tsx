@@ -363,8 +363,8 @@ export function GameStage() {
 
   const voiceInput = useVoiceInput({
     engineRef,
-    disabled: !started || isLoadingTurn || gameState.ended,
-    spacePttEnabled: started && !gameState.ended && !showNotes,
+    disabled: !started || isLoadingTurn || gameState.ended || needsPasscode,
+    spacePttEnabled: started && !gameState.ended && !showNotes && !needsPasscode,
     onBeforeStart: handleInterruptForInput,
     onTranscript: handleVoiceTranscript,
     onAutoSilentEnd: handleAutoSilentEnd,

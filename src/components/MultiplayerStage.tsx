@@ -766,13 +766,15 @@ export function MultiplayerStage({
       isResolving ||
       room.selfHasSubmitted ||
       gameState.ended ||
-      isRoleRevealOpen,
+      isRoleRevealOpen ||
+      needsPasscode,
     spacePttEnabled:
       !gameState.ended &&
       !room.selfHasSubmitted &&
       !showNotes &&
       !isResolving &&
-      !isRoleRevealOpen,
+      !isRoleRevealOpen &&
+      !needsPasscode,
     onBeforeStart: () => {
       interruptQueue();
     },

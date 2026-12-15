@@ -784,4 +784,36 @@ describe('Phase 1 QA Regression & Component Suite', () => {
       expect(onDismiss).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('8. StageHeader Popover Layer & Volume Slider Focus Ring', () => {
+    it('elevates StageHeader above z-20 stage cards and adds focus-visible ring to the volume slider', () => {
+      render(
+        <StageHeader
+          clockTime="23:45"
+          episodeTitle="บ้านร้างในป่ายาง"
+          locationLabel="ห้องโถง"
+          backLabel="กลับ"
+          backAriaLabel="กลับหน้าเมนูหลัก"
+          tension={35}
+          isLiveIndicatorActive={true}
+          cluesCount={0}
+          clueFlash={false}
+          showNotes={false}
+          isMuted={false}
+          masterVolume={0.8}
+          onBack={vi.fn()}
+          onToggleNotes={vi.fn()}
+          onToggleMute={vi.fn()}
+          onVolumeChange={vi.fn()}
+        />
+      );
+
+      const header = screen.getByRole('banner');
+      expect(header.className).toContain('z-30');
+
+      fireEvent.click(screen.getByRole('button', { name: 'ปรับระดับเสียง' }));
+      const slider = screen.getByRole('slider', { name: 'ระดับเสียงหลัก' });
+      expect(slider.className).toContain('focus-visible:ring-2');
+    });
+  });
 });

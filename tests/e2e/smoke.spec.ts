@@ -616,7 +616,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
 
       // Verify TurnProcessingBeat renders during resolution
       await expect(
-        guestPage.getByText('กำลังดำเนินเหตุการณ์', { exact: true })
+        guestPage.getByRole('status').filter({ hasText: 'รับคำสั่งแล้ว' })
       ).toBeVisible();
 
       // Verify turn resolves to turnVersion 2 on both players

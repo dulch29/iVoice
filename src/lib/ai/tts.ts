@@ -118,8 +118,15 @@ export function getTtsRoutingMode(): TtsRoutingMode {
   return 'balanced';
 }
 
+export function isVoiceStudioConfigured(): boolean {
+  return Boolean(process.env.VOICESTUDIO_BASE_URL?.trim());
+}
+
 export function isLocalTtsConfigured(): boolean {
-  return Boolean(process.env.IVOICE_LOCAL_TTS_URL?.trim());
+  return Boolean(
+    process.env.VOICESTUDIO_BASE_URL?.trim() ||
+      process.env.IVOICE_LOCAL_TTS_URL?.trim()
+  );
 }
 
 export function isOpenAiTtsConfigured(): boolean {
@@ -816,16 +823,149 @@ async function synthesizeEdgeChunk(
   return Buffer.concat(chunks);
 }
 
+function resolveVoiceStudioEndpoint(rawBaseUrl: string): string {
+  const trimmed = rawBaseUrl.trim().replace(/\/+$/, '');
+  if (trimmed.endsWith('/audio/speech')) return trimmed;
+  if (trimmed.endsWith('/v1')) return `${trimmed}/audio/speech`;
+  return `${trimmed}/v1/audio/speech`;
+}
+
+function resolveVoiceStudioSpeaker(req: TtsRequest): string {
+  if (req.speaker === 'narrator' && isCompanionPlayfulNarrator(req)) {
+    const paimon = process.env.VOICESTUDIO_VOICE_PAIMON?.trim();
+    if (paimon) return paimon;
+  }
+  const envMap: Record<SpeakerId, string | undefined> = {
+    narrator: process.env.VOICESTUDIO_VOICE_NARRATOR,
+    mint: process.env.VOICESTUDIO_VOICE_MINT,
+    knight: process.env.VOICESTUDIO_VOICE_KNIGHT,
+    tape: process.env.VOICESTUDIO_VOICE_TAPE,
+  };
+  return envMap[req.speaker]?.trim() || 'default';
+}
+
+function resolveVoiceStudioSpeed(req: TtsRequest): number {
+  const baseByMood: Record<MoodType, number> = {
+    panic: 1.12,
+    tense: 1.05,
+    whisper: 0.9,
+    eerie: 0.94,
+    revelation: 0.98,
+    calm: 1.0,
+  };
+  const base = baseByMood[req.mood] ?? 1.0;
+  const companionBump = isCompanionPlayfulNarrator(req) ? 0.04 : 0;
+  return Number(Math.min(1.25, Math.max(0.8, base + companionBump)).toFixed(2));
+}
+
+async function synthesizeWithVoiceStudio(
+  req: TtsRequest,
+  rawBaseUrl: string
+): Promise<{ result: TtsResult | null; reason?: string }> {
+  const endpoint = resolveVoiceStudioEndpoint(rawBaseUrl);
+  const model = process.env.VOICESTUDIO_MODEL?.trim() || 'voxcpm2';
+  const keepTags = model.toLowerCase().includes('omnivoice');
+  const sourceText = keepTags ? req.spokenText?.trim() || req.text : req.text;
+  const input = normalizeThaiForTts(sourceText, {
+    keepAudioTags: keepTags,
+    keepEllipsis: true,
+  });
+  const deliveryNote = buildEffectiveDeliveryNote(req);
+  const voice = resolveVoiceStudioSpeaker(req);
+  const speed = resolveVoiceStudioSpeed(req);
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const apiKey = process.env.VOICESTUDIO_API_KEY?.trim();
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
+      body: JSON.stringify({
+        model,
+        voice,
+        input,
+        language: 'th',
+        response_format: 'wav',
+        speed,
+        ...(deliveryNote ? { instructions: deliveryNote } : {}),
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(
+        `[iVoice TTS] VoiceStudio HTTP ${res.status}: ${errText.slice(0, 200)}`
+      );
+      if (res.status >= 500) {
+        localTtsCooldownUntil = Date.now() + LOCAL_TTS_COOLDOWN_MS;
+      }
+      return { result: null, reason: `voicestudio_http_${res.status}` };
+    }
+
+    const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+      };
+      if (!data.audioBase64) {
+        return { result: null, reason: 'voicestudio_empty_audio' };
+      }
+      return {
+        result: {
+          audioBase64: data.audioBase64,
+          mimeType: data.mimeType || 'audio/wav',
+          provider: 'local',
+        },
+      };
+    }
+
+    if (!contentType.startsWith('audio/')) {
+      return { result: null, reason: 'voicestudio_invalid_content_type' };
+    }
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      return { result: null, reason: 'voicestudio_empty_audio' };
+    }
+
+    const mimeType = contentType.split(';')[0] || 'audio/wav';
+    return {
+      result: {
+        audioBase64: buf.toString('base64'),
+        mimeType,
+        provider: 'local',
+      },
+    };
+  } catch (error) {
+    localTtsCooldownUntil = Date.now() + LOCAL_TTS_COOLDOWN_MS;
+    console.warn('[iVoice TTS] VoiceStudio unavailable, falling back:', error);
+    return { result: null, reason: 'voicestudio_unavailable' };
+  }
+}
+
 async function synthesizeWithLocalTts(
   req: TtsRequest,
   gender: 'male' | 'female'
 ): Promise<{ result: TtsResult | null; reason?: string }> {
+  const voiceStudioUrl = process.env.VOICESTUDIO_BASE_URL?.trim();
   const baseUrl = process.env.IVOICE_LOCAL_TTS_URL?.trim().replace(/\/+$/, '');
-  if (!baseUrl) {
+  if (!voiceStudioUrl && !baseUrl) {
     return { result: null, reason: 'missing_local_tts_url' };
   }
   if (Date.now() < localTtsCooldownUntil) {
     return { result: null, reason: 'local_tts_cooldown' };
+  }
+
+  if (voiceStudioUrl) {
+    return synthesizeWithVoiceStudio(req, voiceStudioUrl);
   }
 
   const text = normalizeThaiForTts(req.text, {

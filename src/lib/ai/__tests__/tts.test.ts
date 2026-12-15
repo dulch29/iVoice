@@ -857,5 +857,50 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
         coolingDown: 0,
       });
     });
+
+    it('routes VOICESTUDIO_BASE_URL to /v1/audio/speech with Thai language, Paimon voice, and falls back when offline', async () => {
+      process.env.VOICESTUDIO_BASE_URL = 'https://demo-tts.trycloudflare.com';
+      process.env.VOICESTUDIO_API_KEY = 'vs-secret';
+      process.env.VOICESTUDIO_MODEL = 'voxcpm2';
+      process.env.VOICESTUDIO_VOICE_PAIMON = 'paimon_clone_01';
+
+      let capturedUrl = '';
+      let capturedHeaders: Record<string, string> | undefined;
+      let capturedBody: Record<string, unknown> | undefined;
+
+      fetchSpy.mockImplementationOnce(async (input: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(input);
+        capturedHeaders = init?.headers as Record<string, string> | undefined;
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return makeAudioResponse([82, 73, 70, 70], 'audio/wav');
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'rubber-plantation',
+        speaker: 'narrator',
+        mood: 'panic',
+        deliveryNote: 'ไพม่อนตกใจรีบเตือน',
+        text: 'เฮ้ย ระวังเรือคว่ำ!',
+        spokenText: '[gasps] เฮ้ย ระวังเรือคว่ำ!',
+      });
+
+      expect(res?.provider).toBe('local');
+      expect(res?.mimeType).toBe('audio/wav');
+      expect(capturedUrl).toBe('https://demo-tts.trycloudflare.com/v1/audio/speech');
+      expect(capturedHeaders?.Authorization).toBe('Bearer vs-secret');
+      expect(capturedBody?.model).toBe('voxcpm2');
+      expect(capturedBody?.voice).toBe('paimon_clone_01');
+      expect(capturedBody?.language).toBe('th');
+      expect(capturedBody?.response_format).toBe('wav');
+      // VoxCPM2 strips [gasps] and passes deliveryNote as instructions
+      expect(capturedBody?.input).toBe('เฮ้ย ระวังเรือคว่ำ!');
+      expect(typeof capturedBody?.instructions).toBe('string');
+
+      // Cleanup env for subsequent tests
+      delete process.env.VOICESTUDIO_BASE_URL;
+      delete process.env.VOICESTUDIO_API_KEY;
+      delete process.env.VOICESTUDIO_MODEL;
+      delete process.env.VOICESTUDIO_VOICE_PAIMON;
+    });
   });
 });

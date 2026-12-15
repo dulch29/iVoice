@@ -64,6 +64,18 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
     );
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain(
+      'x-ivoice-api-key'
+    );
+    expect(preflight.headers.get('access-control-allow-headers')).toContain(
+      'Authorization'
+    );
+    expect(preflight.headers.get('access-control-expose-headers')).toContain(
+      'X-iVoice-Tenant'
+    );
+    expect(preflight.headers.get('access-control-expose-headers')).toContain(
+      'X-iVoice-Metered-Units'
+    );
 
     const res = await storiesGet(new Request('http://localhost/api/v1/stories'));
     expect(res.status).toBe(200);

@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:story": "node scripts/test-ink.mjs",
+    "eval:director": "node scripts/eval-director.mjs",
     "test:e2e": "playwright test",
     "generate:sfx": "node scripts/generate-sfx.mjs"
   },

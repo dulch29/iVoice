@@ -445,7 +445,7 @@ export function CustomEpisodeStudio({
                   setTheme(opt.id);
                 }}
                 aria-pressed={active}
-                className={`min-h-[32px] cursor-pointer rounded border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                className={`min-h-[44px] cursor-pointer rounded border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
                   active
                     ? 'border-accent bg-red-950/40 text-zinc-100'
                     : 'border-border bg-card text-muted-foreground hover:border-zinc-600 hover:text-zinc-200'
@@ -474,7 +474,7 @@ export function CustomEpisodeStudio({
                   setDurationMinutes(mins);
                 }}
                 aria-pressed={active}
-                className={`min-h-[32px] cursor-pointer rounded border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                className={`min-h-[44px] cursor-pointer rounded border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
                   active
                     ? 'border-accent bg-red-950/40 text-zinc-100'
                     : 'border-border bg-card text-muted-foreground hover:border-zinc-600 hover:text-zinc-200'
@@ -498,7 +498,7 @@ export function CustomEpisodeStudio({
             onUiClick?.('select');
             setEnableCompanion((prev) => !prev);
           }}
-          className="flex min-h-[36px] w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+          className="flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
         >
           <span className="flex flex-col gap-0.5">
             <span className="text-xs font-medium text-zinc-100">
@@ -536,7 +536,7 @@ export function CustomEpisodeStudio({
             disabled={isGenerating}
             placeholder="ชื่อคู่หูนำทาง (ไม่บังคับ · ค่าเริ่มต้น: ไพม่อน)"
             aria-label="ชื่อคู่หูนำทาง"
-            className="min-h-[40px] border-zinc-800 bg-zinc-950 text-xs"
+            className="min-h-[44px] border-zinc-800 bg-zinc-950 text-xs"
           />
         )}
       </div>
@@ -547,7 +547,7 @@ export function CustomEpisodeStudio({
           type="button"
           aria-expanded={showAdvanced}
           onClick={() => setShowAdvanced((v) => !v)}
-          className="flex min-h-[36px] w-full cursor-pointer items-center justify-between text-xs text-muted-foreground transition-colors duration-150 hover:text-zinc-200"
+          className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded text-xs text-muted-foreground transition-colors duration-150 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span>ปรับแต่งตัวละคร / ของติดตัว / กฎพิเศษ (ไม่บังคับ)</span>
           {showAdvanced ? (
@@ -567,7 +567,7 @@ export function CustomEpisodeStudio({
                 disabled={isGenerating}
                 placeholder="ชื่อคู่หูในฉาก (เช่น แพรว)"
                 aria-label="ชื่อคู่หูในฉาก"
-                className="min-h-[40px] border-zinc-800 bg-transparent text-xs"
+                className="min-h-[44px] border-zinc-800 bg-transparent text-xs"
               />
               <Input
                 value={knightName}
@@ -576,7 +576,7 @@ export function CustomEpisodeStudio({
                 disabled={isGenerating}
                 placeholder="ชื่อบุคคลที่สาม (เช่น ยามเอก)"
                 aria-label="ชื่อบุคคลที่สาม"
-                className="min-h-[40px] border-zinc-800 bg-transparent text-xs"
+                className="min-h-[44px] border-zinc-800 bg-transparent text-xs"
               />
             </div>
             <Input
@@ -586,7 +586,7 @@ export function CustomEpisodeStudio({
               disabled={isGenerating}
               placeholder="ของติดตัวเริ่มต้น คั่นด้วย , (เช่น ไฟฉาย, มีดพับ, วิทยุ)"
               aria-label="ของติดตัวเริ่มต้น"
-              className="min-h-[40px] border-zinc-800 bg-transparent text-xs"
+              className="min-h-[44px] border-zinc-800 bg-transparent text-xs"
             />
             <Input
               value={specialRule}
@@ -595,7 +595,7 @@ export function CustomEpisodeStudio({
               disabled={isGenerating}
               placeholder="กฎพิเศษของตอน (เช่น ห้ามเอ่ยชื่อผี, ห้ามเปิดไฟเกิน 2 ครั้ง)"
               aria-label="กฎพิเศษของตอน"
-              className="min-h-[40px] border-zinc-800 bg-transparent text-xs"
+              className="min-h-[44px] border-zinc-800 bg-transparent text-xs"
             />
           </div>
         )}

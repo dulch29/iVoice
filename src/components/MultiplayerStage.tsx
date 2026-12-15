@@ -1156,7 +1156,7 @@ export function MultiplayerStage({
     ) : null;
 
   const voiceStageSection = (
-    <section className="relative z-20 my-auto flex flex-col items-center gap-6 py-8 text-center">
+    <section className="relative z-20 my-auto flex flex-col items-center gap-3 py-3 text-center sm:gap-5 sm:py-5">
       {needsAudioTap && (
         <Button
           type="button"
@@ -1182,7 +1182,7 @@ export function MultiplayerStage({
             <span className="inline-flex items-center gap-1 font-mono text-xs text-red-400">
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
+                className="h-1.5 w-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-red-500"
               />
               REC
             </span>
@@ -1216,7 +1216,7 @@ export function MultiplayerStage({
         tension={gameState.tension}
       />
 
-      <div className="min-h-20 w-full max-w-lg">
+      <div className="min-h-12 w-full max-w-lg sm:min-h-14">
         {isResolving ? (
           <TurnProcessingBeat
             actions={
@@ -1361,7 +1361,7 @@ export function MultiplayerStage({
   );
 
   const stageFooter = (
-    <footer className="relative z-20 border-t border-border pt-5">
+    <footer className="relative z-20 border-t border-border pt-3 sm:pt-4">
       {gameState.ended ? (
         !endingRevealed && (isPlayingQueue || isBuffering) ? (
           <div
@@ -1546,7 +1546,7 @@ export function MultiplayerStage({
 
   return (
     <main
-      className={`mx-auto flex min-h-dvh flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 ${
+      className={`mx-auto flex min-h-dvh flex-col justify-between px-4 py-3 sm:px-6 sm:py-4 ${
         isVisualMinimap && !gameState.ended
           ? 'max-w-2xl lg:max-w-7xl'
           : 'max-w-2xl'

@@ -83,7 +83,7 @@ export function StageActionBar({
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2.5 sm:gap-3">
       {/* Suggested Choices (Above Mic/Input so Primary Voice CTA sits in mobile thumb zone) */}
       {choices.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -91,7 +91,7 @@ export function StageActionBar({
             <span>ตัวเลือกเฉพาะหน้า หรือพูด/พิมพ์สั่งทำอะไรก็ได้</span>
             <span className="hidden font-mono sm:inline">กด 1–3</span>
           </div>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5">
             {choices.map((choice, index) => (
               <Button
                 key={choice.id}
@@ -99,7 +99,7 @@ export function StageActionBar({
                 variant="choice"
                 disabled={isDisabled}
                 onClick={() => onSelectChoice(choice, index)}
-                className="min-h-[44px] text-sm"
+                className="min-h-[44px] py-2 text-sm"
               >
                 <kbd className="hidden h-5 w-5 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-950 font-mono text-xs text-muted-foreground sm:inline-flex">
                   {index + 1}
@@ -156,9 +156,9 @@ export function StageActionBar({
       )}
 
       {/* Primary Voice + Freeform Text Input (Bottom Thumb Zone) */}
-      <div className="flex flex-col gap-2.5">
+      <div className="sticky bottom-0 z-20 -mx-1 flex flex-col gap-2 bg-background/95 px-1 pt-2 pb-1">
         {showFreeformTip && !isDisabled && (
-          <p className="text-center text-xs text-muted-foreground">
+          <p className="hidden text-center text-xs text-muted-foreground sm:block">
             เคล็ดลับ: กดตัวเลือกด้านบน หรือพูด/พิมพ์สั่งทำอะไรนอกกรอบก็ได้ — ระบบจะเล่นตามผลลัพธ์จริง
           </p>
         )}

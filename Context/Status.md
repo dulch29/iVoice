@@ -35,5 +35,6 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 เสร็จแล้ว** (Volume Popover stacking & slider focus ring, Mobile CTA height `48px`, Co-op E2E `TurnProcessingBeat`, `CaseTapeSummary` alert tokens, `PasscodePrompt` PTT guard)
-- **รออนุมัติรอบถัดไป:** P1 (โหมดเสียงล้วนล้นจอ, Minimap a11y/contrast/`companionName`, dialog focus trap, touch target >= 44px, `/sdk` `<select>`) และ P2 Polish ตามลำดับ
+- **P0 เสร็จแล้ว** (`5c6369c`): Volume Popover stacking & slider focus ring, Mobile CTA height `48px`, Co-op E2E `TurnProcessingBeat`, `CaseTapeSummary` alert tokens, `PasscodePrompt` PTT guard
+- **P1 เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):** โหมดเสียงล้วน + sticky bottom action bar, `MinimalMinimap` contrast (`fontSize 10` / `#a1a1aa`) & `companionName`, modal/drawer focus trap & restore focus ([focus-trap.ts](../src/lib/a11y/focus-trap.ts)), `TypewriterSubtitle` `aria-live="polite"` บน `sr-only`, `motion-reduce:animate-none`, touch target `>= 44px`, และ `#sdk-story` `<select>` + `color-scheme: dark`
+- **รออนุมัติรอบถัดไป:** P2 Polish (mobile safe-area, truncation/wrapping, visual token consistency) และข้อขัดกติกา [ivoice.md](../.agent/rules/ivoice.md) หากต้องการปรับ

@@ -154,8 +154,11 @@ export function TypewriterSubtitle({
       <p aria-hidden="true" className="invisible select-none">
         {text}
       </p>
-      <p aria-live="polite" className="absolute inset-0">
+      <p aria-hidden="true" className="absolute inset-0">
         {visibleText}
+      </p>
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
+        {text}
       </p>
     </div>
   );

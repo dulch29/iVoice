@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { trapTabKey } from '@/lib/a11y/focus-trap';
 import { setStoredPasscode } from '@/lib/security/client-auth';
 
 export function PasscodePrompt({
@@ -15,21 +16,26 @@ export function PasscodePrompt({
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!onCancel) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && onCancel) {
         e.preventDefault();
         onCancel();
+        return;
       }
+      trapTabKey(e, formRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocus && document.contains(previousFocus)) {
+        previousFocus.focus();
+      }
+    };
   }, [onCancel]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -57,6 +63,7 @@ export function PasscodePrompt({
       className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-6"
     >
       <form
+        ref={formRef}
         onSubmit={handleSubmit}
         className="ivoice-popover-enter w-full max-w-sm rounded-md border border-border bg-card p-6 shadow-md"
       >

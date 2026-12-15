@@ -458,7 +458,7 @@ export function SdkPlayground() {
                 id="sdk-story"
                 value={selectedStoryId}
                 onChange={(e) => setSelectedStoryId(e.target.value)}
-                className="h-11 w-full truncate rounded-md border border-border bg-zinc-950 px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="min-h-[44px] w-full rounded-md border border-border bg-zinc-950 px-3 py-2.5 text-xs leading-5 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {stories.length > 0 ? (
                   stories.map((s) => (
@@ -724,7 +724,7 @@ export function SdkPlayground() {
             )}
 
             <details className="rounded border border-border bg-zinc-950/80 p-2.5 text-xs">
-              <summary className="cursor-pointer font-mono text-muted-foreground hover:text-foreground">
+              <summary className="cursor-pointer rounded font-mono text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 ดู Raw JSON Response ล่าสุด
               </summary>
               <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-zinc-300">
@@ -745,7 +745,7 @@ export function SdkPlayground() {
                 variant="ghost"
                 size="sm"
                 onClick={() => void handleCopySnippet()}
-                className="min-h-[36px] text-xs text-muted-foreground"
+                className="min-h-[44px] text-xs text-muted-foreground"
               >
                 {copiedCode ? (
                   <>
@@ -769,7 +769,7 @@ export function SdkPlayground() {
                   role="tab"
                   aria-selected={activeTab === t.id}
                   onClick={() => setActiveTab(t.id)}
-                  className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`min-h-[44px] cursor-pointer rounded border px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     activeTab === t.id
                       ? 'border-accent bg-accent/15 text-foreground'
                       : 'border-border bg-zinc-950 text-muted-foreground hover:text-foreground'

@@ -230,14 +230,14 @@ export function MinimalMinimap({
                       x={cx}
                       y={cy + 23}
                       textAnchor="middle"
-                      fontSize={9}
+                      fontSize={10}
                       fontWeight={isCurrent ? 600 : 400}
                       fill={
                         isCurrent
                           ? '#f4f4f5'
                           : isVisited
-                            ? '#a1a1aa'
-                            : '#71717a'
+                            ? '#d4d4d8'
+                            : '#a1a1aa'
                       }
                     >
                       {truncateLabel(node.label)}
@@ -260,13 +260,15 @@ export function MinimalMinimap({
               />
               ตำแหน่งคุณ
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-amber-500"
-              />
-              ไพม่อน
-            </span>
+            {(companionName?.trim() || sceneMap.scoutNodeId) && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-amber-500"
+                />
+                {companionName?.trim() || 'ไพม่อน'}
+              </span>
+            )}
             <span className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"

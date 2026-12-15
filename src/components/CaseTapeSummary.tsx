@@ -338,7 +338,7 @@ export function CaseTapeSummary({
 
       {actionTimeline && actionTimeline.length > 0 && (
         <details className="rounded-md border border-border bg-zinc-950/80 p-3 text-xs">
-          <summary className="cursor-pointer select-none font-medium text-zinc-200 hover:text-foreground">
+          <summary className="cursor-pointer select-none rounded font-medium text-zinc-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             ไทม์ไลน์การกระทำลับหลังเพื่อน ({actionTimeline.length} เทิร์น)
           </summary>
           <ol className="mt-2.5 max-h-56 space-y-2.5 overflow-y-auto pr-1">
@@ -409,7 +409,7 @@ export function CaseTapeSummary({
             type="button"
             variant="secondary"
             size="sm"
-            className="min-h-[40px] border border-border"
+            className="min-h-[44px] border border-border"
             disabled={recapLoading}
             aria-expanded={recapExpanded}
             onClick={handleGenerateRecap}
@@ -491,7 +491,7 @@ export function CaseTapeSummary({
                 type="button"
                 variant="secondary"
                 size="sm"
-                className="min-h-[40px] border border-border"
+                className="min-h-[44px] border border-border"
                 onClick={handleCopyRecap}
               >
                 {recapCopied ? 'คัดลอกสำหรับ Discord / LINE แล้ว' : 'คัดลอกสำหรับ Discord / LINE'}

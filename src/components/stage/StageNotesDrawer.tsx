@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { Button } from '@/components/ui/button';
+import { trapTabKey } from '@/lib/a11y/focus-trap';
 import type { StoryBlueprint, WorldState } from '@/stories/types';
 
 export interface StageTranscriptEntry {
@@ -31,21 +32,31 @@ export function StageNotesDrawer({
   transcript,
 }: StageNotesDrawerProps) {
   const transcriptBoxRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+        return;
       }
+      trapTabKey(e, drawerRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
+      if (previousFocus && document.contains(previousFocus)) {
+        previousFocus.focus();
+      }
     };
   }, [open, onClose]);
 
@@ -99,7 +110,11 @@ export function StageNotesDrawer({
       />
 
       {/* Right Slide-Over Drawer on Desktop, Full-Height Sheet on Mobile */}
-      <div className="ivoice-drawer-enter fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card text-xs shadow-md sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0">
+      <div
+        ref={drawerRef}
+        tabIndex={-1}
+        className="ivoice-drawer-enter fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card text-xs shadow-md focus:outline-none sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0"
+      >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-col gap-0.5">
             <h2 className="truncate text-sm font-medium tracking-tight text-zinc-100">
@@ -114,6 +129,7 @@ export function StageNotesDrawer({
           </div>
 
           <Button
+            ref={closeButtonRef}
             type="button"
             variant="ghost"
             size="icon"

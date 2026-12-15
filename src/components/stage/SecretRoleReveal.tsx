@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { EyeOff, ShieldAlert, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { trapTabKey } from '@/lib/a11y/focus-trap';
 import type { PlayerSecretRole } from '@/lib/multiplayer/types';
 
 export interface SecretRoleRevealProps {
@@ -18,18 +19,27 @@ export function SecretRoleReveal({
   onDismiss,
 }: SecretRoleRevealProps) {
   const dismissButtonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
     dismissButtonRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         onDismiss();
+        return;
       }
+      trapTabKey(e, panelRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocus && document.contains(previousFocus)) {
+        previousFocus.focus();
+      }
+    };
   }, [open, onDismiss]);
 
   if (!open) return null;
@@ -44,6 +54,7 @@ export function SecretRoleReveal({
       className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/95 p-4"
     >
       <div
+        ref={panelRef}
         className={`ivoice-panel-enter flex w-full max-w-md flex-col gap-5 rounded-lg border bg-card p-6 ${
           isSaboteur ? 'border-red-700' : 'border-zinc-700'
         }`}

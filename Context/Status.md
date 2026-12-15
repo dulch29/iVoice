@@ -27,7 +27,7 @@
 - `npm test` — ผ่าน (exit `0`, `26` test files / `265` tests)
 - `npm run test:story` — ผ่าน (exit `0`, `3` paths: `ending_release`, `ending_no_shadow`, `ending_same_tape`)
 - `npm run build` — ผ่าน (exit `0`)
-- `npm run test:e2e` — ผ่าน (exit `0`, `8/8` tests)
+- `npm run test:e2e` — ผ่าน (exit `0`, `13/13` tests)
 
 ## ข้อจำกัดและข้อควรระวัง
 - Next.js 16 มี breaking changes จากเวอร์ชันเก่า — ต้องเช็ก `node_modules/next/dist/docs/` ก่อนแก้ routing/API/config
@@ -35,9 +35,7 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`) | **P2 Polish เสร็จแล้ว** (`561365d`)
-- **Strict Design Polish ตาม [ivoice.md](../.agent/rules/ivoice.md) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
-  - ลบ `role="progressbar"` และ pill badges ออกจาก [StageHeader.tsx](../src/components/stage/StageHeader.tsx) ใช้ hairline `border-b` (`border-red-900/70` เมื่อเร่งด่วน) และ inline monospace แทน
-  - ปรับ `variant="choice"` ([button.tsx](../src/components/ui/button.tsx)) เป็น quiet `border-l-2` (`bg-transparent`) ให้ปุ่มไมค์แดงเด่นเป็น Primary CTA
-  - รวมโทนสี UI ทั้งแอปเป็น Zinc + Crimson `#B91C1C` (ตัด `amber-*`/`emerald-*` นอกเหนือจากจุด 4 สีใน Minimap)
-- **รออนุมัติรอบถัดไป:** ขยาย Playwright E2E coverage (Custom Episode Studio, Driving Mode, `/sdk` Playground, Volume Popover, Modal Focus Trap) หรือ refresh `graphify-out/`
+- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`) | **P2 Polish เสร็จแล้ว** (`561365d`) | **Strict Design Polish เสร็จแล้ว** (`3142cee`)
+- **Playwright E2E Coverage Expansion เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
+  - เพิ่ม [tests/e2e/coverage.spec.ts](../tests/e2e/coverage.spec.ts) (`5` เคส, zero paid API spend): Custom Episode Studio (Mobile `390×844` + error alert + preview -> Stage), Driving Mode (mock `SpeechRecognition` auto-listen + voice turn + `"หยุดก่อน"`), `/sdk` Playground (Desktop + Mobile `390×844`), Volume Popover hit-test non-occlusion + Strict `StageHeader` guard, และ Notes Drawer keyboard focus trap & focus restore
+- **รออนุมัติรอบถัดไป:** Full playthrough game-feel sweep (`375×667`) หรือ refresh `graphify-out/`

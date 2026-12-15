@@ -35,6 +35,9 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 เสร็จแล้ว** (`5c6369c`): Volume Popover stacking & slider focus ring, Mobile CTA height `48px`, Co-op E2E `TurnProcessingBeat`, `CaseTapeSummary` alert tokens, `PasscodePrompt` PTT guard
-- **P1 เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):** โหมดเสียงล้วน + sticky bottom action bar, `MinimalMinimap` contrast (`fontSize 10` / `#a1a1aa`) & `companionName`, modal/drawer focus trap & restore focus ([focus-trap.ts](../src/lib/a11y/focus-trap.ts)), `TypewriterSubtitle` `aria-live="polite"` บน `sr-only`, `motion-reduce:animate-none`, touch target `>= 44px`, และ `#sdk-story` `<select>` + `color-scheme: dark`
-- **รออนุมัติรอบถัดไป:** P2 Polish (mobile safe-area, truncation/wrapping, visual token consistency) และข้อขัดกติกา [ivoice.md](../.agent/rules/ivoice.md) หากต้องการปรับ
+- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`)
+- **P2 Polish เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
+  - Safe-area ล่าง iOS (`StageNotesDrawer`, `StageActionBar`, `GameStage`, `MultiplayerStage`), จำกัดความสูง list ของ `MultiplayerLobby` ให้ `"สร้างห้อง"` อยู่ในจอ 900px, responsive summary grids (`CaseTapeSummary`, `SdkPlayground`)
+  - กันตัดคำภาษาไทยกลางคำ (`StorySelector` split chunk + `whitespace-nowrap`, `CustomEpisodeStudio` duration pills, `MinimalMinimap` `maxLen = 18` + `<title>`)
+  - ความสม่ำเสมอของ token (`bg-card`, `bg-background`, `bg-accent`, `rounded-full` switch, `rounded-md` cards) + `role="alert"` + timer cleanup (`CaseTapeSummary`, `SdkPlayground`)
+- **รออนุมัติรอบถัดไป:** ตรวจความเรียบร้อยหรือแจ้งหากต้องการปรับจุดขัดกติกา [ivoice.md](../.agent/rules/ivoice.md) (badge/progress bar/สีเสริมบน stage) เพิ่มเติม

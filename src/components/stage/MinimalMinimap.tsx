@@ -29,7 +29,7 @@ const PAD_X = 52;
 const PAD_Y = 38;
 const NODE_RADIUS = 11;
 
-function truncateLabel(label: string, maxLen = 14): string {
+function truncateLabel(label: string, maxLen = 18): string {
   const trimmed = label.trim();
   if (trimmed.length <= maxLen) return trimmed;
   return `${trimmed.slice(0, maxLen - 1)}…`;
@@ -205,6 +205,7 @@ export function MinimalMinimap({
                       isAdjacentReachable ? 'cursor-pointer' : undefined
                     }
                   >
+                    <title>{node.label}</title>
                     <circle
                       cx={cx}
                       cy={cy}
@@ -256,7 +257,7 @@ export function MinimalMinimap({
             <span className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-[#B91C1C]"
+                className="h-2 w-2 rounded-full bg-accent"
               />
               ตำแหน่งคุณ
             </span>

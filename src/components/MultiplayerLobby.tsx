@@ -582,7 +582,7 @@ export function MultiplayerLobby({
             )}
 
             {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
-            {error && <p className="text-xs text-red-400">{error}</p>}
+            {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
             {room.isHost ? (
               <div className="flex flex-col gap-2">
@@ -692,11 +692,13 @@ export function MultiplayerLobby({
                   />
                 </div>
 
-                <StorySelector
-                  stories={allSummaries}
-                  selectedId={selectedBlueprint.id}
-                  onSelect={setSelectedStoryId}
-                />
+                <div className="-mr-1 max-h-[min(280px,32vh)] overflow-y-auto pr-1">
+                  <StorySelector
+                    stories={allSummaries}
+                    selectedId={selectedBlueprint.id}
+                    onSelect={setSelectedStoryId}
+                  />
+                </div>
 
                 <div className="flex flex-col gap-2 border-t border-zinc-800 pt-2">
                   <button
@@ -732,7 +734,7 @@ export function MultiplayerLobby({
                 {notice && (
                   <p className="text-xs text-muted-foreground">{notice}</p>
                 )}
-                {error && <p className="text-xs text-red-400">{error}</p>}
+                {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
                 <Button
                   type="submit"
@@ -802,7 +804,7 @@ export function MultiplayerLobby({
                 {notice && (
                   <p className="text-xs text-muted-foreground">{notice}</p>
                 )}
-                {error && <p className="text-xs text-red-400">{error}</p>}
+                {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
                 <Button
                   type="submit"

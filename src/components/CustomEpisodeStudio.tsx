@@ -459,9 +459,9 @@ export function CustomEpisodeStudio({
       </div>
 
       {/* Duration Selector */}
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">ความยาวตอน</span>
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="shrink-0 text-xs text-muted-foreground">ความยาวตอน</span>
+        <div className="flex flex-wrap items-center gap-1.5">
           {DURATION_OPTIONS.map((mins) => {
             const active = durationMinutes === mins;
             return (
@@ -474,7 +474,7 @@ export function CustomEpisodeStudio({
                   setDurationMinutes(mins);
                 }}
                 aria-pressed={active}
-                className={`min-h-[44px] cursor-pointer rounded border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                className={`min-h-[44px] cursor-pointer whitespace-nowrap rounded border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
                   active
                     ? 'border-accent bg-red-950/40 text-zinc-100'
                     : 'border-border bg-card text-muted-foreground hover:border-zinc-600 hover:text-zinc-200'
@@ -512,14 +512,14 @@ export function CustomEpisodeStudio({
           </span>
           <span
             aria-hidden="true"
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded border transition-colors duration-150 ${
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 ${
               enableCompanion
                 ? 'border-accent bg-red-950/60'
                 : 'border-border bg-zinc-900'
             }`}
           >
             <span
-              className={`h-3.5 w-3.5 rounded-sm transition-transform duration-150 ${
+              className={`h-3.5 w-3.5 rounded-full transition-transform duration-150 ${
                 enableCompanion
                   ? 'translate-x-4 bg-red-600'
                   : 'translate-x-0.5 bg-zinc-500'
@@ -601,7 +601,7 @@ export function CustomEpisodeStudio({
         )}
       </div>
 
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       <Button
         type="button"

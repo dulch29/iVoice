@@ -1042,7 +1042,7 @@ export function MultiplayerStage({
         type="button"
         onClick={() => setShowNotes(true)}
         aria-label="เปิดดูเป้าหมายและบันทึกเหตุการณ์"
-        className="relative z-20 flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-3 rounded border border-border/70 bg-card/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative z-20 flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-3 rounded-md border border-border/70 bg-card/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="line-clamp-2">
           <span className="font-medium text-zinc-200">เป้าหมาย: </span>
@@ -1064,7 +1064,7 @@ export function MultiplayerStage({
         aria-label={
           showSecretRole ? 'ซ่อนบทบาทลับของคุณ' : 'เปิดดูบทบาทลับของคุณ'
         }
-        className={`relative z-20 flex min-h-[44px] w-full cursor-pointer flex-col gap-1.5 rounded border px-3 py-2 text-left text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        className={`relative z-20 flex min-h-[44px] w-full cursor-pointer flex-col gap-1.5 rounded-md border px-3 py-2 text-left text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           showSecretRole && room.selfSecretRole.id === 'saboteur'
             ? 'border-red-900/70 bg-red-950/20'
             : 'border-border/80 bg-card/85 hover:border-zinc-700'
@@ -1115,7 +1115,7 @@ export function MultiplayerStage({
       <div
         role="group"
         aria-label="โหวตชี้ตัวผู้ต้องสงสัย"
-        className="relative z-20 flex flex-wrap items-center justify-between gap-2 rounded border border-border/80 bg-card/85 px-3 py-2 text-xs"
+        className="relative z-20 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-card/85 px-3 py-2 text-xs"
       >
         <span className="text-muted-foreground">โหวตผู้ต้องสงสัย:</span>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1487,7 +1487,7 @@ export function MultiplayerStage({
                       role="status"
                       aria-live="polite"
                       data-testid="idle-nudge"
-                      className="rounded border border-border bg-[#111114] px-3 py-2 text-left text-xs text-zinc-300"
+                      className="rounded-md border border-border bg-card px-3 py-2 text-left text-xs text-zinc-300"
                     >
                       {visibleIdleNudge}
                     </p>
@@ -1546,7 +1546,7 @@ export function MultiplayerStage({
 
   return (
     <main
-      className={`mx-auto flex min-h-dvh flex-col justify-between px-4 py-3 sm:px-6 sm:py-4 ${
+      className={`mx-auto flex min-h-dvh flex-col justify-between px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4 ${
         isVisualMinimap && !gameState.ended
           ? 'max-w-2xl lg:max-w-7xl'
           : 'max-w-2xl'

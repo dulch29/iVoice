@@ -164,6 +164,13 @@ export function SdkPlayground() {
   const [activeTab, setActiveTab] = useState<EngineTab>('unity');
   const [copiedCode, setCopiedCode] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -401,7 +408,8 @@ export function SdkPlayground() {
     );
     if (!ok) return;
     setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedCode(false), 2000);
   };
 
   return (
@@ -544,8 +552,8 @@ export function SdkPlayground() {
           )}
 
           {/* Simulated Host World State (Reacting to /api/v1 events[]) */}
-          <div className="grid grid-cols-3 gap-3 rounded-md border border-border bg-zinc-950/80 p-3 text-xs">
-            <div className="flex flex-col gap-1">
+          <div className="grid grid-cols-1 gap-3 rounded-md border border-border bg-zinc-950/80 p-3 text-xs sm:grid-cols-3">
+            <div className="flex min-w-0 flex-col gap-1">
               <span className="text-muted-foreground">ประตูในเกมหลัก</span>
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                 {hostDoorUnlocked ? (
@@ -561,13 +569,13 @@ export function SdkPlayground() {
                 )}
               </span>
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-col gap-1">
               <span className="text-muted-foreground">เบาะแสที่ซิงก์</span>
               <span className="font-mono font-medium text-foreground tabular-nums">
                 {hostSyncedClues.length} ชิ้น
               </span>
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-col gap-1">
               <span className="text-muted-foreground">ของในกระเป๋า</span>
               <span className="font-mono font-medium text-foreground tabular-nums">
                 {sessionState?.worldState.inventory.length ?? 0} ชิ้น

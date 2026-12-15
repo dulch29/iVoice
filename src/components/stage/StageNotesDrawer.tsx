@@ -113,7 +113,7 @@ export function StageNotesDrawer({
       <div
         ref={drawerRef}
         tabIndex={-1}
-        className="ivoice-drawer-enter fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card text-xs shadow-md focus:outline-none sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0"
+        className="ivoice-drawer-enter fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-xs shadow-md focus:outline-none sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0 sm:pb-0"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-col gap-0.5">

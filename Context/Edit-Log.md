@@ -4,6 +4,7 @@
 
 | วันที่ | ขอบเขต | สรุปการเปลี่ยนแปลง | อ้างอิง / ผลตรวจ |
 | --- | --- | --- | --- |
+| 2026-12-15 | Frontend P2 Polish | เพิ่ม iOS safe-area, จำกัด list ใน `MultiplayerLobby`, responsive summary grid, แก้ตัดคำใน `StorySelector`/`CustomEpisodeStudio`/`MinimalMinimap` (`maxLen 18` + `<title>`), รวม token `bg-card`/`bg-background`/`bg-accent`, switch `rounded-full`, `role="alert"` และ cleanup copy timers | `tsc`, `lint`, `vitest` (`265` tests), `test:story`, `build`, `test:e2e` (`8/8`) + Live QA ผ่านครบ |
 | 2026-12-15 | Frontend P1 Fix | ปรับโหมดเสียงล้วน + sticky bottom Voice/Input bar (`StageActionBar`, `WaveformVisualizer`), Minimap contrast & `companionName`, modal/drawer focus trap (`focus-trap.ts`), `TypewriterSubtitle` `sr-only` live region, touch targets `>= 44px`, `color-scheme: dark` & `/sdk` `<select>` | `tsc`, `lint`, `vitest` (`265` tests), `test:story`, `build`, `test:e2e` (`8/8`) + Live QA ผ่านครบ |
 | 2026-12-15 | Frontend P0 Fix | แก้ Volume Popover `z-30` + slider focus ring (`StageHeader`), CTA มือถือ `48px` (`StartScreen`), Co-op E2E assertion (`smoke.spec.ts`), error alert tokens (`CaseTapeSummary`), และปิด Spacebar PTT หลัง `PasscodePrompt` | `tsc`, `lint`, `vitest` (`265` tests), `test:story`, `build`, `test:e2e` (`8/8`) ผ่านครบ |
 | 2026-12-15 | Governance / Setup | ตั้งค่าระบบ Single-PM + Sub-Agent Hybrid (`AGENTS.md`, `Context/Rules.md`, `Context/agents/*`, `Context/Status.md`, `Context/quests/`) โดยใช้ไฟล์ใน repo เป็นตัวติดตามงาน | `tsc`, `lint`, `vitest` (24 files / 224 tests), `test:story` ผ่านครบ |

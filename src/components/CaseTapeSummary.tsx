@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -147,6 +147,13 @@ export function CaseTapeSummary({
   const [recapLoading, setRecapLoading] = useState(false);
   const [recapError, setRecapError] = useState<string | null>(null);
   const [recapCopied, setRecapCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   async function handleGenerateRecap() {
     if (recap) {
@@ -208,7 +215,8 @@ export function CaseTapeSummary({
     try {
       await navigator.clipboard.writeText(recap.shareText);
       setRecapCopied(true);
-      setTimeout(() => setRecapCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setRecapCopied(false), 2000);
     } catch {
       setRecapError('คัดลอกข้อความไม่สำเร็จ ลองเลือกข้อความด้วยตนเอง');
     }
@@ -245,7 +253,7 @@ export function CaseTapeSummary({
         )}
       </div>
 
-      <dl className="grid grid-cols-3 gap-3 border-y border-zinc-800 py-3">
+      <dl className="grid grid-cols-1 gap-3 border-y border-zinc-800 py-3 sm:grid-cols-3">
         <div className="flex min-w-0 flex-col justify-between">
           <dt className="text-xs leading-snug text-muted-foreground">เวลาจบ</dt>
           <dd className="mt-2 font-mono text-sm font-medium text-foreground tabular-nums">

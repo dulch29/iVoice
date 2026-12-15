@@ -74,7 +74,7 @@ export function StorySelector({
               </span>
               <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                 {themeLabel ? (
-                  <span className="font-mono text-xs text-muted-foreground">
+                  <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
                     {themeLabel}
                   </span>
                 ) : (
@@ -85,8 +85,13 @@ export function StorySelector({
                   endingIds={story.endingIds}
                 />
               </span>
-              <span className="mt-0.5 block font-mono text-xs leading-snug text-muted-foreground/90">
-                {story.subtitle}
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs leading-snug text-muted-foreground/90">
+                {story.subtitle.split(' · ').map((part, idx, arr) => (
+                  <span key={`${part}-${idx}`} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span>{part}</span>
+                    {idx < arr.length - 1 && <span aria-hidden="true">·</span>}
+                  </span>
+                ))}
               </span>
             </button>
             {isCustom &&

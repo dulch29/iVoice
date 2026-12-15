@@ -15,6 +15,7 @@ import {
   SDK_VERSION,
 } from '@/lib/sdk/protocol';
 import {
+  checkPluginLicenseGate,
   getEnvLimit,
   guardApiRequest,
   readJsonBodyWithLimit,
@@ -73,6 +74,11 @@ export async function POST(request: Request) {
   });
   if (blocked) return withCors(request, blocked);
 
+  const license = checkPluginLicenseGate(request);
+  if (!license.authorized && license.response) {
+    return withCors(request, license.response);
+  }
+
   try {
     const bodyResult = await readJsonBodyWithLimit(request, 64 * 1024);
     if (!bodyResult.ok) return withCors(request, bodyResult.response);
@@ -127,12 +133,15 @@ export async function POST(request: Request) {
     const nextState = applyTurnToGameState(prevState, turn, playerInput);
     const events = extractSdkGameEvents(prevState, nextState, turn, blueprint);
 
-    return sdkJson(request, {
+    const response = sdkJson(request, {
       version: SDK_VERSION,
       state: nextState,
       turn,
       events,
     });
+    response.headers.set('X-iVoice-Tenant', license.tenantId ?? 'dev-open');
+    response.headers.set('X-iVoice-Metered-Units', '1');
+    return response;
   } catch (error) {
     console.error('[API /v1/sessions/turn] Error:', error);
     return sdkError(

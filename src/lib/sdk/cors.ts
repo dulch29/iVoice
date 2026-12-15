@@ -16,7 +16,9 @@ export function getCorsHeaders(request: Request): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, x-ivoice-code, x-api-key',
+    'Access-Control-Allow-Headers':
+      'Content-Type, x-ivoice-code, x-api-key, x-ivoice-api-key, Authorization',
+    'Access-Control-Expose-Headers': 'X-iVoice-Tenant, X-iVoice-Metered-Units',
     'Access-Control-Max-Age': '86400',
     'Cache-Control': 'no-store',
   };

@@ -4,25 +4,44 @@ vi.mock('@/lib/ai/director', () => ({
   generateNextTurn: vi.fn(),
 }));
 
+vi.mock('@/lib/ai/recap-generator', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/ai/recap-generator')>(
+    '@/lib/ai/recap-generator'
+  );
+  return {
+    ...actual,
+    generateStoryRecap: vi.fn(),
+  };
+});
+
 import { generateNextTurn } from '@/lib/ai/director';
+import { generateStoryRecap } from '@/lib/ai/recap-generator';
 import {
   GET as storiesGet,
   OPTIONS as storiesOptions,
 } from '@/app/api/v1/stories/route';
 import { POST as startPost } from '@/app/api/v1/sessions/start/route';
 import { POST as turnPost } from '@/app/api/v1/sessions/turn/route';
+import {
+  OPTIONS as recapOptions,
+  POST as recapPost,
+} from '@/app/api/v1/sessions/recap/route';
 import { resetRateLimitStoreForTests } from '@/lib/security/rate-limit';
 import { VAULT_B2_BLUEPRINT } from '@/stories/vault-b2';
 
 const mockedGenerateNextTurn = vi.mocked(generateNextTurn);
+const mockedGenerateStoryRecap = vi.mocked(generateStoryRecap);
 
 describe('Headless Plug-in Engine API (/api/v1/*)', () => {
   const origAccessCode = process.env.IVOICE_ACCESS_CODE;
+  const origPluginApiKeys = process.env.IVOICE_PLUGIN_API_KEYS;
 
   beforeEach(() => {
     resetRateLimitStoreForTests();
     mockedGenerateNextTurn.mockReset();
+    mockedGenerateStoryRecap.mockReset();
     delete process.env.IVOICE_ACCESS_CODE;
+    delete process.env.IVOICE_PLUGIN_API_KEYS;
   });
 
   afterEach(() => {
@@ -32,6 +51,11 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
     } else {
       process.env.IVOICE_ACCESS_CODE = origAccessCode;
     }
+    if (origPluginApiKeys === undefined) {
+      delete process.env.IVOICE_PLUGIN_API_KEYS;
+    } else {
+      process.env.IVOICE_PLUGIN_API_KEYS = origPluginApiKeys;
+    }
   });
 
   it('serves CORS preflight and public story catalog without leaking truthSheet', async () => {
@@ -40,10 +64,24 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
     );
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain(
+      'x-ivoice-api-key'
+    );
+    expect(preflight.headers.get('access-control-allow-headers')).toContain(
+      'Authorization'
+    );
+    expect(preflight.headers.get('access-control-expose-headers')).toContain(
+      'X-iVoice-Tenant'
+    );
+    expect(preflight.headers.get('access-control-expose-headers')).toContain(
+      'X-iVoice-Metered-Units'
+    );
 
     const res = await storiesGet(new Request('http://localhost/api/v1/stories'));
     expect(res.status).toBe(200);
     expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(res.headers.get('x-ivoice-tenant')).toBe('dev-open');
+    expect(res.headers.get('x-ivoice-metered-units')).toBe('0');
     const data = (await res.json()) as {
       version: string;
       count: number;
@@ -53,6 +91,19 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
     expect(data.count).toBeGreaterThanOrEqual(4);
     expect(data.stories.some((s) => s.id === 'vault-b2')).toBe(true);
     expect(data.stories.every((s) => !('truthSheet' in s))).toBe(true);
+    expect(
+      data.stories.every((s) => typeof s.hasRealtimeMap === 'boolean')
+    ).toBe(true);
+    expect(
+      data.stories.some(
+        (s) =>
+          s.hasRealtimeMap === true &&
+          typeof s.companionMode === 'object' &&
+          s.companionMode !== null &&
+          'enabled' in s.companionMode &&
+          'name' in s.companionMode
+      )
+    ).toBe(true);
   });
 
   it('starts a session with hostContext and resolves a turn returning structured events[]', async () => {
@@ -116,6 +167,8 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
 
     expect(turnRes.status).toBe(200);
     expect(turnRes.headers.get('access-control-allow-origin')).toBe('*');
+    expect(turnRes.headers.get('x-ivoice-tenant')).toBe('dev-open');
+    expect(turnRes.headers.get('x-ivoice-metered-units')).toBe('1');
     const turnData = (await turnRes.json()) as {
       events: Array<{ type: string }>;
     };
@@ -134,5 +187,102 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
     );
     expect(res.status).toBe(401);
     expect(res.headers.get('access-control-allow-origin')).toBe('*');
+  });
+
+  it('enforces IVOICE_PLUGIN_API_KEYS on /api/v1/stories and attaches tenant metering headers', async () => {
+    process.env.IVOICE_PLUGIN_API_KEYS = 'studio-x:sk_live_studio_x';
+
+    const denied = await storiesGet(
+      new Request('http://localhost/api/v1/stories')
+    );
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get('access-control-allow-origin')).toBe('*');
+    const deniedBody = (await denied.json()) as { error: { code: string } };
+    expect(deniedBody.error.code).toBe('PLUGIN_LICENSE_REQUIRED');
+
+    const allowed = await storiesGet(
+      new Request('http://localhost/api/v1/stories', {
+        headers: { 'x-ivoice-api-key': 'sk_live_studio_x' },
+      })
+    );
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers.get('x-ivoice-tenant')).toBe('studio-x');
+    expect(allowed.headers.get('x-ivoice-metered-units')).toBe('0');
+  });
+
+  it('serves /api/v1/sessions/recap with Zod validation, license gate, and metering headers', async () => {
+    const preflight = await recapOptions(
+      new Request('http://localhost/api/v1/sessions/recap', {
+        method: 'OPTIONS',
+      })
+    );
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
+
+    process.env.IVOICE_PLUGIN_API_KEYS = 'partner-a:sk_partner_a';
+
+    const unauth = await recapPost(
+      new Request('http://localhost/api/v1/sessions/recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storyTitle: 'The Vault B2' }),
+      })
+    );
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get('access-control-allow-origin')).toBe('*');
+    const unauthBody = (await unauth.json()) as { error: { code: string } };
+    expect(unauthBody.error.code).toBe('PLUGIN_LICENSE_REQUIRED');
+
+    const invalid = await recapPost(
+      new Request('http://localhost/api/v1/sessions/recap', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          authorization: 'Bearer sk_partner_a',
+        },
+        body: JSON.stringify({ storyTitle: '' }),
+      })
+    );
+    expect(invalid.status).toBe(400);
+    const invalidBody = (await invalid.json()) as { error: { code: string } };
+    expect(invalidBody.error.code).toBe('VALIDATION_ERROR');
+
+    mockedGenerateStoryRecap.mockResolvedValueOnce({
+      headline: 'รอดพ้นจากห้องนิรภัย B2',
+      logline: 'ทีมไขปริศนาเสียงไฟเลี้ยวจนจับคนร้ายได้ทันเวลา',
+      narrativeRecap: 'คืนนี้จบลงด้วยการเปิดโปงความจริงในห้องนิรภัยชั้น B2',
+      highlights: [{ moment: 'จับพิรุธเสียงไฟเลี้ยวในคลิป', actor: 'Alex' }],
+      mvpTag: 'Alex · นักสืบหูทอง',
+      shareText: '🎬 รอดพ้นจากห้องนิรภัย B2',
+      mode: 'demo',
+    });
+
+    const okRes = await recapPost(
+      new Request('http://localhost/api/v1/sessions/recap', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          authorization: 'Bearer sk_partner_a',
+        },
+        body: JSON.stringify({
+          storyId: 'vault-b2',
+          storyTitle: 'The Vault B2',
+          clockTime: '02:05',
+          cluesCount: 3,
+          peakTension: 82,
+        }),
+      })
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get('access-control-allow-origin')).toBe('*');
+    expect(okRes.headers.get('x-ivoice-tenant')).toBe('partner-a');
+    expect(okRes.headers.get('x-ivoice-metered-units')).toBe('1');
+    const okData = (await okRes.json()) as {
+      version: string;
+      recap: { headline: string; mode: string };
+    };
+    expect(okData.version).toBe('1');
+    expect(okData.recap.headline).toBe('รอดพ้นจากห้องนิรภัย B2');
+    expect(okData.recap.mode).toBe('demo');
   });
 });

@@ -675,9 +675,7 @@ describe('Phase C Stage Regression Tests', () => {
     );
 
     expect(screen.getByText('นอกกรอบ · หนี 45%')).toBeInTheDocument();
-    expect(
-      screen.getByRole('progressbar', { name: 'ความคืบหน้าการหลบหนีนอกกรอบ' })
-    ).toHaveAttribute('aria-valuenow', '45');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
 
     const flashlightBtn = screen.getByRole('button', {
       name: 'ใช้ไฟฉายพวงกุญแจ',

@@ -307,7 +307,7 @@ export function CaseTapeSummary({
         <div
           className={`space-y-1.5 rounded-md border p-3 text-xs ${
             voteVerdict.caughtSaboteur
-              ? 'border-emerald-700/60 bg-emerald-950/20'
+              ? 'border-zinc-600 bg-zinc-900/60'
               : 'border-red-900/70 bg-red-950/20'
           }`}
         >

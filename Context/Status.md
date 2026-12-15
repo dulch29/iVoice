@@ -35,9 +35,9 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`)
-- **P2 Polish เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
-  - Safe-area ล่าง iOS (`StageNotesDrawer`, `StageActionBar`, `GameStage`, `MultiplayerStage`), จำกัดความสูง list ของ `MultiplayerLobby` ให้ `"สร้างห้อง"` อยู่ในจอ 900px, responsive summary grids (`CaseTapeSummary`, `SdkPlayground`)
-  - กันตัดคำภาษาไทยกลางคำ (`StorySelector` split chunk + `whitespace-nowrap`, `CustomEpisodeStudio` duration pills, `MinimalMinimap` `maxLen = 18` + `<title>`)
-  - ความสม่ำเสมอของ token (`bg-card`, `bg-background`, `bg-accent`, `rounded-full` switch, `rounded-md` cards) + `role="alert"` + timer cleanup (`CaseTapeSummary`, `SdkPlayground`)
-- **รออนุมัติรอบถัดไป:** ตรวจความเรียบร้อยหรือแจ้งหากต้องการปรับจุดขัดกติกา [ivoice.md](../.agent/rules/ivoice.md) (badge/progress bar/สีเสริมบน stage) เพิ่มเติม
+- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`) | **P2 Polish เสร็จแล้ว** (`561365d`)
+- **Strict Design Polish ตาม [ivoice.md](../.agent/rules/ivoice.md) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
+  - ลบ `role="progressbar"` และ pill badges ออกจาก [StageHeader.tsx](../src/components/stage/StageHeader.tsx) ใช้ hairline `border-b` (`border-red-900/70` เมื่อเร่งด่วน) และ inline monospace แทน
+  - ปรับ `variant="choice"` ([button.tsx](../src/components/ui/button.tsx)) เป็น quiet `border-l-2` (`bg-transparent`) ให้ปุ่มไมค์แดงเด่นเป็น Primary CTA
+  - รวมโทนสี UI ทั้งแอปเป็น Zinc + Crimson `#B91C1C` (ตัด `amber-*`/`emerald-*` นอกเหนือจากจุด 4 สีใน Minimap)
+- **รออนุมัติรอบถัดไป:** ขยาย Playwright E2E coverage (Custom Episode Studio, Driving Mode, `/sdk` Playground, Volume Popover, Modal Focus Trap) หรือ refresh `graphify-out/`

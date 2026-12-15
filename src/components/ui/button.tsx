@@ -14,7 +14,7 @@ const buttonVariants = cva(
         ghost:
           'text-muted-foreground hover:bg-zinc-900 hover:text-foreground',
         choice:
-          'min-h-[44px] w-full justify-start text-left bg-card text-foreground border border-border hover:bg-zinc-900 hover:border-zinc-600 h-auto py-3 px-4 whitespace-normal leading-relaxed',
+          'min-h-[44px] w-full justify-start text-left rounded-none rounded-r-md border-0 border-l-2 border-zinc-700 bg-transparent text-zinc-200 hover:border-accent hover:bg-zinc-900/50 hover:text-foreground h-auto py-2.5 pl-3.5 pr-3 whitespace-normal leading-relaxed',
       },
       size: {
         default: 'h-10 px-4 py-2',
@@ -26,7 +26,7 @@ const buttonVariants = cva(
     compoundVariants: [
       {
         variant: 'choice',
-        className: 'h-auto min-h-[44px] py-3 px-4',
+        className: 'h-auto min-h-[44px] py-2.5 pl-3.5 pr-3',
       },
     ],
     defaultVariants: {

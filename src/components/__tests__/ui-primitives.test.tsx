@@ -238,9 +238,8 @@ describe('Option 3 Stage UI Polish', () => {
       />
     );
 
-    const progress = screen.getByRole('progressbar');
-    expect(progress).toHaveAttribute('aria-valuenow', '33');
-    expect(progress).toHaveAttribute('aria-valuemax', '100');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getByRole('banner').className).toContain('border-b');
 
     const volBtn = screen.getByRole('button', { name: 'ปรับระดับเสียง' });
     fireEvent.click(volBtn);

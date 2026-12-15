@@ -558,7 +558,7 @@ export function SdkPlayground() {
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                 {hostDoorUnlocked ? (
                   <>
-                    <LockOpen className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    <LockOpen className="h-3.5 w-3.5 text-zinc-200" aria-hidden="true" />
                     ปลดล็อกแล้ว
                   </>
                 ) : (
@@ -757,7 +757,7 @@ export function SdkPlayground() {
               >
                 {copiedCode ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 text-zinc-200" aria-hidden="true" />
                     คัดลอกแล้ว
                   </>
                 ) : (

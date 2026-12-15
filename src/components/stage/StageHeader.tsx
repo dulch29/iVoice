@@ -7,7 +7,6 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { RoomPublicPlayer } from '@/lib/multiplayer/types';
 
@@ -78,7 +77,6 @@ export function StageHeader({
   onToggleNotes,
   onToggleMute,
   minutesLeft,
-  maxMinutes = 15,
   tension = 25,
   narrativeFrame = 'storyline',
   escapeProgress,
@@ -120,17 +118,17 @@ export function StageHeader({
   }, [showVolumePopover]);
 
   const compactLocation = formatCompactLocation(episodeTitle, locationLabel);
-  const elapsedProgress =
-    typeof minutesLeft === 'number' && maxMinutes > 0
-      ? Math.max(0, Math.min(100, ((maxMinutes - minutesLeft) / maxMinutes) * 100))
-      : Math.max(0, Math.min(100, tension));
   const isUrgent =
     (typeof minutesLeft === 'number' && minutesLeft <= 3) || tension >= 75;
   const effectiveVolume =
     typeof masterVolume === 'number' ? masterVolume : 0.88;
 
   return (
-    <header className="relative z-30 flex flex-col gap-2 pb-3">
+    <header
+      className={`relative z-30 flex flex-col gap-2 border-b pb-3 transition-colors duration-300 ${
+        isUrgent ? 'border-red-900/70' : 'border-border'
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button
@@ -154,18 +152,17 @@ export function StageHeader({
             {clockTime}
           </span>
           {roomCode && (
-            <Badge variant="muted" className="shrink-0 font-mono">
+            <span className="shrink-0 border-l border-border pl-2 font-mono text-xs text-muted-foreground">
               {roomCode}
-            </Badge>
+            </span>
           )}
           {narrativeFrame === 'diverged' && (
-            <Badge
-              variant="crimson"
+            <span
               title={threatStatus || 'กำลังอยู่ในเส้นทางนอกกรอบ'}
-              className="shrink-0 font-mono"
+              className="shrink-0 border-l-2 border-accent pl-2 font-mono text-xs text-red-400"
             >
               นอกกรอบ · หนี {Math.max(0, Math.min(100, escapeProgress ?? 0))}%
-            </Badge>
+            </span>
           )}
           <div className="flex min-w-0 items-center gap-2">
             <span className="hidden min-w-0 truncate text-xs font-medium text-zinc-200 sm:inline">
@@ -345,41 +342,6 @@ export function StageHeader({
             )}
         </div>
       )}
-      {/* Diverged Escape Progress Track */}
-      {narrativeFrame === 'diverged' && (
-        <div
-          role="progressbar"
-          aria-label="ความคืบหน้าการหลบหนีนอกกรอบ"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.max(0, Math.min(100, escapeProgress ?? 0))}
-          className="relative h-1 w-full overflow-hidden rounded-full bg-zinc-900"
-        >
-          <div
-            className="h-full bg-red-600 transition-[width] duration-300 ease-out"
-            style={{
-              width: `${Math.max(4, Math.min(100, escapeProgress ?? 0))}%`,
-            }}
-          />
-        </div>
-      )}
-
-      {/* 1px Hairline Deadline / Tension Progress Track */}
-      <div
-        role="progressbar"
-        aria-label="ความคืบหน้าเข้าใกล้เส้นตาย"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(elapsedProgress)}
-        className="relative h-0.5 w-full overflow-hidden bg-zinc-900"
-      >
-        <div
-          className={`h-full transition-[width,background-color] duration-300 ease-out ${
-            isUrgent ? 'bg-red-600' : 'bg-zinc-600'
-          }`}
-          style={{ width: `${Math.max(4, elapsedProgress)}%` }}
-        />
-      </div>
     </header>
   );
 }

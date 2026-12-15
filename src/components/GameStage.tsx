@@ -1122,7 +1122,7 @@ export function GameStage() {
               isTapeSpeaking || activeSegment?.mood === 'panic'
                 ? 'font-medium text-red-400'
                 : activeSegment?.mood === 'revelation'
-                  ? 'font-medium text-amber-400'
+                  ? 'font-medium text-zinc-100'
                   : 'text-muted-foreground'
             }
           >
@@ -1216,7 +1216,7 @@ export function GameStage() {
                 item.tone === 'warning'
                   ? 'border-red-700 text-red-300'
                   : item.tone === 'positive'
-                    ? 'border-emerald-600 text-zinc-200'
+                    ? 'border-zinc-400 text-zinc-200'
                     : 'border-zinc-600 text-muted-foreground'
               }`}
             >

@@ -880,7 +880,7 @@ export function StartScreen({
                         className={`text-xs ${
                           cartridgeNotice.tone === 'error'
                             ? 'text-red-400'
-                            : 'text-emerald-400'
+                            : 'text-zinc-200'
                         }`}
                       >
                         {cartridgeNotice.text}
@@ -1163,7 +1163,7 @@ export function StartScreen({
                       <span
                         aria-hidden="true"
                         className={`h-2 w-2 rounded-full ${
-                          micSupported ? 'bg-emerald-500' : 'bg-zinc-600'
+                          micSupported ? 'bg-zinc-200' : 'bg-zinc-600'
                         }`}
                       />
                       {micSupported

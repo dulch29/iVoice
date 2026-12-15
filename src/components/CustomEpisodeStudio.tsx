@@ -250,14 +250,14 @@ export function CustomEpisodeStudio({
           {isAi ? (
             <Badge
               variant="muted"
-              className="border-emerald-800/80 bg-emerald-950/40 text-emerald-300"
+              className="border-zinc-700 bg-zinc-900 text-zinc-200"
             >
               AI Generated
             </Badge>
           ) : (
             <Badge
               variant="crimson"
-              className="border-amber-700/80 bg-amber-950/40 text-amber-300"
+              className="border-red-900/60 bg-red-950/30 text-red-300"
             >
               Demo Fallback
             </Badge>
@@ -278,7 +278,7 @@ export function CustomEpisodeStudio({
         )}
 
         {!isAi && (
-          <p className="rounded border border-amber-800/60 bg-amber-950/20 px-2.5 py-2 text-xs leading-relaxed text-amber-200">
+          <p className="rounded border border-red-900/60 bg-red-950/25 px-2.5 py-2 text-xs leading-relaxed text-zinc-200">
             ระบบ AI สร้างไม่สำเร็จชั่วคราว จึงใช้โครงเรื่องสำรองแทน (
             {preview.fallbackReason === 'missing_api_key'
               ? 'ยังไม่ได้ตั้งค่า API Key'

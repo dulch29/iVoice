@@ -57,10 +57,14 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   );
 }
 
+export const MIC_ECHO_GUARD_MS = 160;
+
 export interface UseVoiceInputOptions {
   engineRef: React.RefObject<HorrorAudioEngine | null>;
   disabled: boolean;
   spacePttEnabled: boolean;
+  /** Delay (ms) after barge-in audio cutoff before opening the mic to prevent speaker echo bleed. */
+  echoGuardMs?: number;
   onBeforeStart?: () => void;
   onTranscript: (spoken: string) => void;
   onAutoSilentEnd?: () => void;
@@ -71,6 +75,7 @@ export function useVoiceInput({
   engineRef,
   disabled,
   spacePttEnabled,
+  echoGuardMs = MIC_ECHO_GUARD_MS,
   onBeforeStart,
   onTranscript,
   onAutoSilentEnd,
@@ -87,6 +92,8 @@ export function useVoiceInput({
   );
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const startGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recognitionStartedRef = useRef(false);
   const autoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isListeningRef = useRef(false);
   const speechReceivedRef = useRef(false);
@@ -119,6 +126,13 @@ export function useVoiceInput({
     onErrorRef.current = onError;
   }, [onError]);
 
+  const clearStartGuardTimer = useCallback(() => {
+    if (startGuardTimerRef.current) {
+      clearTimeout(startGuardTimerRef.current);
+      startGuardTimerRef.current = null;
+    }
+  }, []);
+
   const clearAutoTimeout = useCallback(() => {
     if (autoTimeoutRef.current) {
       clearTimeout(autoTimeoutRef.current);
@@ -129,11 +143,20 @@ export function useVoiceInput({
   useEffect(() => {
     const engine = engineRef.current;
     return () => {
+      clearStartGuardTimer();
       clearAutoTimeout();
-      recognitionRef.current?.stop();
+      isListeningRef.current = false;
+      if (recognitionStartedRef.current) {
+        try {
+          recognitionRef.current?.stop();
+        } catch {
+          // ignore if already stopped
+        }
+      }
+      recognitionStartedRef.current = false;
       engine?.setListening(false);
     };
-  }, [clearAutoTimeout, engineRef]);
+  }, [clearStartGuardTimer, clearAutoTimeout, engineRef]);
 
   const startListening = useCallback(
     (opts?: { autoTimeoutMs?: number; isAuto?: boolean }) => {
@@ -142,7 +165,16 @@ export function useVoiceInput({
       }
 
       onBeforeStartRef.current?.();
+      try {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {
+        // ignore browser speechSynthesis cancel errors
+      }
+      clearStartGuardTimer();
       clearAutoTimeout();
+      recognitionStartedRef.current = false;
       speechReceivedRef.current = false;
       latestInterimRef.current = '';
       isAutoSessionRef.current = Boolean(opts?.isAuto);
@@ -206,7 +238,9 @@ export function useVoiceInput({
       };
 
       rec.onerror = (ev) => {
+        clearStartGuardTimer();
         clearAutoTimeout();
+        recognitionStartedRef.current = false;
         latestInterimRef.current = '';
         isListeningRef.current = false;
         setIsListening(false);
@@ -233,7 +267,9 @@ export function useVoiceInput({
       };
 
       rec.onend = () => {
+        clearStartGuardTimer();
         clearAutoTimeout();
+        recognitionStartedRef.current = false;
         isListeningRef.current = false;
         setIsListening(false);
         setInterimTranscript('');
@@ -262,46 +298,65 @@ export function useVoiceInput({
       engineRef.current?.setListening(true);
       engineRef.current?.playMicClick('open');
 
-      try {
-        rec.start();
-      } catch {
-        isListeningRef.current = false;
-        setIsListening(false);
-        engineRef.current?.setListening(false);
-        setMicError('เปิดไมค์ไม่สำเร็จ กรุณาลองกดใหม่หรือพิมพ์โต้ตอบ');
-        onErrorRef.current?.('start-failed');
-        return;
-      }
+      const beginRecognition = () => {
+        startGuardTimerRef.current = null;
+        if (!isListeningRef.current || recognitionRef.current !== rec) {
+          return;
+        }
+        try {
+          rec.start();
+          recognitionStartedRef.current = true;
+        } catch {
+          isListeningRef.current = false;
+          recognitionStartedRef.current = false;
+          setIsListening(false);
+          engineRef.current?.setListening(false);
+          setMicError('เปิดไมค์ไม่สำเร็จ กรุณาลองกดใหม่หรือพิมพ์โต้ตอบ');
+          onErrorRef.current?.('start-failed');
+          return;
+        }
 
-      if (opts?.autoTimeoutMs) {
-        autoTimeoutRef.current = setTimeout(() => {
-          try {
-            rec.stop();
-          } catch {
-            // ignore if already stopped
-          }
-        }, opts.autoTimeoutMs);
+        if (opts?.autoTimeoutMs) {
+          autoTimeoutRef.current = setTimeout(() => {
+            try {
+              rec.stop();
+            } catch {
+              // ignore if already stopped
+            }
+          }, opts.autoTimeoutMs);
+        }
+      };
+
+      const guardDelayMs = Math.max(0, echoGuardMs);
+      if (guardDelayMs === 0) {
+        beginRecognition();
+      } else {
+        startGuardTimerRef.current = setTimeout(beginRecognition, guardDelayMs);
       }
     },
-    [micSupported, clearAutoTimeout, engineRef]
+    [micSupported, clearStartGuardTimer, clearAutoTimeout, echoGuardMs, engineRef]
   );
 
   const stopListening = useCallback(() => {
+    clearStartGuardTimer();
     clearAutoTimeout();
     isAutoSessionRef.current = false;
-    if (isListeningRef.current && recognitionRef.current) {
+    if (isListeningRef.current) {
       isListeningRef.current = false;
       setIsListening(false);
       setInterimTranscript('');
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore if already stopped
+      if (recognitionStartedRef.current && recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore if already stopped
+        }
       }
+      recognitionStartedRef.current = false;
       engineRef.current?.playMicClick('close');
       engineRef.current?.setListening(false);
     }
-  }, [clearAutoTimeout, engineRef]);
+  }, [clearStartGuardTimer, clearAutoTimeout, engineRef]);
 
   const toggleListening = useCallback(() => {
     if (isListeningRef.current) {

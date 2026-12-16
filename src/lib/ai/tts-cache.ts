@@ -18,6 +18,7 @@ export type CacheLayer = 'ram' | 'blob' | 'miss';
 
 const MAX_RAM_CACHE_ENTRIES = 80;
 const BLOB_CACHE_PREFIX = 'ivoice-tts-cache/';
+const BLOB_DEGRADED_COOLDOWN_MS = 10 * 60_000;
 
 const PERSISTENT_PROVIDERS = new Set<ServerTtsProvider>([
   'elevenlabs',
@@ -38,6 +39,7 @@ const PROVIDER_TIER_RANK: Record<ServerTtsProvider, number> = {
 
 const globalForTtsCache = globalThis as typeof globalThis & {
   __ivoiceTtsRamCache?: Map<string, CachedTtsAudio>;
+  __ivoiceTtsBlobDegradedUntil?: number;
 };
 
 const ramCache: Map<string, CachedTtsAudio> =
@@ -46,10 +48,26 @@ globalForTtsCache.__ivoiceTtsRamCache = ramCache;
 
 export function resetTtsCacheForTests(): void {
   ramCache.clear();
+  globalForTtsCache.__ivoiceTtsBlobDegradedUntil = 0;
+}
+
+function maybeMarkTtsBlobDegraded(error: unknown): void {
+  if (
+    error instanceof Error &&
+    /suspended|quota|limit|forbidden|unauthorized|access denied/i.test(
+      error.message
+    )
+  ) {
+    globalForTtsCache.__ivoiceTtsBlobDegradedUntil =
+      Date.now() + BLOB_DEGRADED_COOLDOWN_MS;
+  }
 }
 
 export function isTtsBlobCacheEnabled(): boolean {
   if (process.env.IVOICE_TTS_BLOB_CACHE?.trim() === 'false') {
+    return false;
+  }
+  if ((globalForTtsCache.__ivoiceTtsBlobDegradedUntil ?? 0) > Date.now()) {
     return false;
   }
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
@@ -119,6 +137,7 @@ export async function getCachedTtsAudio(
     }
   } catch (error) {
     if (!(error instanceof BlobNotFoundError)) {
+      maybeMarkTtsBlobDegraded(error);
       console.warn('[iVoice TTS Cache] Blob read failed:', error);
     }
   }
@@ -142,6 +161,7 @@ export function storeCachedTtsAudio(key: string, value: CachedTtsAudio): void {
         contentType: 'application/json',
       });
     } catch (error) {
+      maybeMarkTtsBlobDegraded(error);
       console.warn('[iVoice TTS Cache] Blob write failed:', error);
     }
   };

@@ -5,12 +5,31 @@ vi.mock('@/lib/ai/director', () => ({
   generateNextTurn: vi.fn(),
 }));
 
+const { mockBlobPut, mockBlobGet, mockBlobHead, mockBlobDel } = vi.hoisted(
+  () => ({
+    mockBlobPut: vi.fn(),
+    mockBlobGet: vi.fn(),
+    mockBlobHead: vi.fn(),
+    mockBlobDel: vi.fn(),
+  })
+);
+
+vi.mock('@vercel/blob', () => ({
+  BlobNotFoundError: class BlobNotFoundError extends Error {},
+  BlobPreconditionFailedError: class BlobPreconditionFailedError extends Error {},
+  put: mockBlobPut,
+  get: mockBlobGet,
+  head: mockBlobHead,
+  del: mockBlobDel,
+}));
+
 import { generateNextTurn } from '@/lib/ai/director';
 import {
   castSuspectVote,
   createRoom,
   formatSpeakerLabel,
   getRoom,
+  getRoomStorageMode,
   joinRoom,
   leaveRoom,
   normalizeRoomCode,
@@ -439,6 +458,53 @@ describe('multiplayer/room-store', () => {
         (entry) => entry.speakerLabel === 'ไพม่อน'
       );
       expect(hasCompanionTranscript).toBe(true);
+    });
+  });
+
+  describe('Vercel Blob suspended fallback', () => {
+    it('falls back to in-memory room store when Vercel Blob throws a suspended error', async () => {
+      const prevBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
+      const prevRedisUrl = process.env.UPSTASH_REDIS_REST_URL;
+      const prevKvUrl = process.env.KV_REST_API_URL;
+      process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_test_token';
+      delete process.env.UPSTASH_REDIS_REST_URL;
+      delete process.env.KV_REST_API_URL;
+
+      mockBlobPut.mockRejectedValueOnce(
+        new Error('Vercel Blob: This store has been suspended.')
+      );
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        expect(getRoomStorageMode()).toBe('blob');
+        const created = await createRoom({
+          hostName: 'โฮสต์',
+          storyId: 'rubber-plantation',
+        });
+        expect(created.code).toHaveLength(4);
+        expect(getRoomStorageMode()).toBe('memory');
+
+        const joined = await joinRoom(created.code, 'เพื่อน');
+        expect(joined.room.players).toHaveLength(2);
+
+        const fetched = await getRoom(created.code, joined.playerId);
+        expect(fetched?.players).toHaveLength(2);
+        expect(mockBlobPut).toHaveBeenCalledTimes(1);
+        expect(mockBlobGet).not.toHaveBeenCalled();
+      } finally {
+        warnSpy.mockRestore();
+        if (prevBlobToken === undefined) {
+          delete process.env.BLOB_READ_WRITE_TOKEN;
+        } else {
+          process.env.BLOB_READ_WRITE_TOKEN = prevBlobToken;
+        }
+        if (prevRedisUrl !== undefined) {
+          process.env.UPSTASH_REDIS_REST_URL = prevRedisUrl;
+        }
+        if (prevKvUrl !== undefined) {
+          process.env.KV_REST_API_URL = prevKvUrl;
+        }
+      }
     });
   });
 });

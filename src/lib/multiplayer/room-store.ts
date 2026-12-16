@@ -38,6 +38,7 @@ const MAX_CONCURRENT_ROOMS = 200;
 const DEFAULT_ROOM_TTL_MINUTES = 10;
 const REDIS_KEY_PREFIX = 'ivoice:room:';
 const BLOB_KEY_PREFIX = 'ivoice-rooms/';
+const BLOB_DEGRADED_COOLDOWN_MS = 10 * 60_000;
 const RESOLVING_STALE_MS = 45_000;
 const HOST_STALE_MS = 45_000;
 const HEARTBEAT_THROTTLE_MS = 10_000;
@@ -98,7 +99,31 @@ function getRedisConfig(): { url: string; token: string } | null {
   return { url: url.replace(/\/+$/, ''), token };
 }
 
+function isBlobDegraded(now = Date.now()): boolean {
+  return (globalForRooms.__ivoiceBlobDegradedUntil ?? 0) > now;
+}
+
+function isBlobUnavailableError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /suspended|quota|limit|forbidden|unauthorized|access denied/i.test(
+    error.message
+  );
+}
+
+function markBlobDegraded(error: unknown): void {
+  const now = Date.now();
+  const alreadyDegraded = isBlobDegraded(now);
+  globalForRooms.__ivoiceBlobDegradedUntil = now + BLOB_DEGRADED_COOLDOWN_MS;
+  if (!alreadyDegraded) {
+    console.warn(
+      '[iVoice Multiplayer] Vercel Blob unavailable — falling back to in-memory room store for 10m:',
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+}
+
 function hasBlobStorage(): boolean {
+  if (isBlobDegraded()) return false;
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
 }
 
@@ -145,6 +170,7 @@ const globalForRooms = globalThis as typeof globalThis & {
   __ivoiceRooms?: Map<string, MultiplayerRoom>;
   __ivoiceWarnedNoStore?: boolean;
   __ivoiceTestRoomAdapter?: RoomStorageAdapter | null;
+  __ivoiceBlobDegradedUntil?: number;
 };
 
 const roomStore: Map<string, MultiplayerRoom> =
@@ -160,6 +186,7 @@ export function setRoomStorageAdapterForTests(
 export function resetRoomStoreForTests(): void {
   roomStore.clear();
   globalForRooms.__ivoiceTestRoomAdapter = null;
+  globalForRooms.__ivoiceBlobDegradedUntil = 0;
 }
 
 function warnIfVercelWithoutSharedStore(): void {
@@ -301,6 +328,7 @@ function createRedisAdapter(config: {
 }
 
 function createBlobAdapter(): RoomStorageAdapter {
+  const fallback = createMemoryAdapter();
   return {
     mode: 'blob',
     async get(code: string): Promise<RoomStorageRecord | null> {
@@ -328,6 +356,10 @@ function createBlobAdapter(): RoomStorageAdapter {
         if (error instanceof BlobNotFoundError) {
           return null;
         }
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.get(code);
+        }
         throw error;
       }
     },
@@ -343,10 +375,14 @@ function createBlobAdapter(): RoomStorageAdapter {
         if (error instanceof BlobNotFoundError) {
           return false;
         }
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.has ? fallback.has(code) : false;
+        }
         throw error;
       }
     },
-    async create(room: MultiplayerRoom): Promise<boolean> {
+    async create(room: MultiplayerRoom, ttlMs: number): Promise<boolean> {
       try {
         await blobPut(blobPathForRoom(room.code), JSON.stringify(room), {
           access: 'private',
@@ -363,13 +399,17 @@ function createBlobAdapter(): RoomStorageAdapter {
         ) {
           return false;
         }
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.create(room, ttlMs);
+        }
         throw error;
       }
     },
     async updateCas(
       room: MultiplayerRoom,
       expectedVersion: number,
-      _ttlMs: number,
+      ttlMs: number,
       expectedEtag?: string
     ): Promise<boolean> {
       const path = blobPathForRoom(room.code);
@@ -384,6 +424,10 @@ function createBlobAdapter(): RoomStorageAdapter {
         });
         return true;
       } catch (error) {
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.updateCas(room, expectedVersion, ttlMs, expectedEtag);
+        }
         if (!(error instanceof BlobPreconditionFailedError)) {
           throw error;
         }
@@ -405,7 +449,11 @@ function createBlobAdapter(): RoomStorageAdapter {
     async delete(code: string): Promise<void> {
       try {
         await blobDel(blobPathForRoom(code));
-      } catch {
+      } catch (error) {
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          await fallback.delete(code);
+        }
         // ignore if already deleted
       }
     },

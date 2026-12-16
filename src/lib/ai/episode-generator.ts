@@ -82,7 +82,63 @@ const GeneratedBlueprintSchema = z.object({
     .max(3),
 });
 
-const GENERATED_BLUEPRINT_JSON_SCHEMA = z.toJSONSchema(GeneratedBlueprintSchema);
+const HEAVY_JSON_SCHEMA_KEYS = new Set([
+  '$schema',
+  'additionalProperties',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'pattern',
+]);
+
+/**
+ * Strips FSA-exploding JSON Schema bounds (minLength/maxLength, minItems/maxItems,
+ * numeric bounds, regex patterns) before sending to Gemini `responseJsonSchema`,
+ * preventing HTTP 400 "constraint that has too many states for serving".
+ * Strict bounds are still enforced locally via `sanitizeGeneratedBlueprint` + Zod.
+ */
+function simplifySchemaForGemini(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map(simplifySchemaForGemini);
+  }
+  if (!node || typeof node !== 'object') {
+    return node;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (HEAVY_JSON_SCHEMA_KEYS.has(key)) continue;
+    if (key === 'properties' && value && typeof value === 'object') {
+      const props: Record<string, unknown> = {};
+      for (const [propKey, propVal] of Object.entries(
+        value as Record<string, unknown>
+      )) {
+        // LLM never synthesizes local /audio/* file URLs
+        if (propKey === 'audioUrl') continue;
+        props[propKey] = simplifySchemaForGemini(propVal);
+      }
+      out[key] = props;
+    } else {
+      out[key] = simplifySchemaForGemini(value);
+    }
+  }
+  return out;
+}
+
+const GENERATED_BLUEPRINT_JSON_SCHEMA = simplifySchemaForGemini(
+  z.toJSONSchema(GeneratedBlueprintSchema)
+) as Record<string, unknown>;
+
+function isSchemaComplexityError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /too many states for serving|schema.*constraint|INVALID_ARGUMENT/i.test(
+    error.message
+  );
+}
 
 function buildThinkingConfig(modelName: string) {
   if (/gemini-3/i.test(modelName)) {
@@ -1339,7 +1395,7 @@ export async function generateCustomEpisode(
       ? await callLocalOpenAiEpisodeGenerator(systemPrompt, options)
       : null;
 
-    const runGeminiOnce = () =>
+    const runGeminiOnce = (useResponseJsonSchema: boolean) =>
       runWithGeminiKeyFailover(async (apiKey) => {
         const ai = new GoogleGenAI({ apiKey });
         const geminiModel =
@@ -1352,7 +1408,9 @@ export async function generateCustomEpisode(
             config: {
               systemInstruction: systemPrompt,
               responseMimeType: 'application/json',
-              responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA,
+              ...(useResponseJsonSchema
+                ? { responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA }
+                : {}),
               temperature: 0.9,
               ...(thinkingConfig ? { thinkingConfig } : {}),
             },
@@ -1370,10 +1428,16 @@ export async function generateCustomEpisode(
     let parsed = localParsed;
     if (!parsed) {
       try {
-        parsed = await runGeminiOnce();
+        parsed = await runGeminiOnce(true);
       } catch (firstErr) {
-        console.warn('[iVoice Generator] First Gemini attempt failed, retrying once:', firstErr);
-        parsed = await runGeminiOnce();
+        const dropSchema = isSchemaComplexityError(firstErr);
+        console.warn(
+          dropSchema
+            ? '[iVoice Generator] Gemini rejected responseJsonSchema, retrying with JSON-only mode:'
+            : '[iVoice Generator] First Gemini attempt failed, retrying once:',
+          firstErr
+        );
+        parsed = await runGeminiOnce(!dropSchema);
       }
     }
 

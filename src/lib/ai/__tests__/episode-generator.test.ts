@@ -496,4 +496,59 @@ describe('episode-generator', () => {
     expect(map.scoutNodeId && nodeIds.has(map.scoutNodeId)).toBe(true);
     expect(map.scoutNote).toContain('ไพม่อนน้อย');
   });
+
+  it('strips heavy JSON schema bounds for Gemini and drops responseJsonSchema on 400 schema-state retry', async () => {
+    process.env.GEMINI_API_KEY = 'mock-gemini-key';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    generateContentMock
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error(
+            '{"error":{"code":400,"message":"The specified schema produces a constraint that has too many states for serving.","status":"INVALID_ARGUMENT"}}'
+          ),
+          { status: 400 }
+        )
+      )
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          title: 'ผีบนเตียงห้อง 304',
+          subtitle: 'The Bed in Room 304',
+          theme: 'classic-horror',
+          goal: 'หาทางออกจากห้องพักก่อนตีหนึ่งสิบห้าโดยไม่หันไปมองใต้เตียง',
+          deadline: '15 นาที',
+          containment: 'ประตูล็อกและไฟทางเดินดับสนิท',
+          specialRules: ['ห้ามก้มมองใต้เตียงเด็ดขาด'],
+          keyClues: ['ผ้าปูที่นอนเปียกน้ำ', 'โน้ตใต้หมอน', 'รอยข่วนที่หัวเตียง'],
+          setting: 'ห้องพักหอพักเก่าเวลาตีหนึ่งตรง',
+          premise: 'คุณได้ยินเสียงหายใจดังมาจากบนเตียงทั้งที่นอนคนเดียว',
+          openingSummary: 'เสียงเตียงลั่นดังขึ้นกลางดึก',
+          ambience: 'room',
+          truthSheet: 'ความจริง 1. ผู้เช่าเก่าเสียชีวิตบนเตียงนี้ 2. กุญแจซ่อนอยู่หลังกรอบรูป',
+        }),
+      });
+
+    try {
+      const result = await generateCustomEpisode('ผีบนเตียง');
+      expect(result.mode).toBe('gemini');
+      expect(result.blueprint.title).toBe('ผีบนเตียงห้อง 304');
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+
+      const firstConfig = generateContentMock.mock.calls[0][0].config;
+      const schemaJson = JSON.stringify(firstConfig.responseJsonSchema);
+      expect(schemaJson).not.toContain('"minLength"');
+      expect(schemaJson).not.toContain('"maxLength"');
+      expect(schemaJson).not.toContain('"minItems"');
+      expect(schemaJson).not.toContain('"maxItems"');
+      expect(schemaJson).not.toContain('"pattern"');
+      expect(schemaJson).not.toContain('"minimum"');
+      expect(schemaJson).not.toContain('"maximum"');
+
+      const secondConfig = generateContentMock.mock.calls[1][0].config;
+      expect(secondConfig.responseMimeType).toBe('application/json');
+      expect(secondConfig.responseJsonSchema).toBeUndefined();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

@@ -185,12 +185,14 @@ describe('MultiplayerLobby', () => {
       />
     );
 
+    expect(screen.getByText(secondStory.title)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /เปลี่ยนตอน/ }));
     const selectedRadio = screen.getByRole('radio', {
       name: new RegExp(secondStory.title),
     });
     expect(selectedRadio).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.click(screen.getByRole('tab', { name: /เข้าห้องด้วยรหัส/ }));
     const codeInput = screen.getByPlaceholderText('เช่น K7M2');
     expect(codeInput.className).toContain('placeholder:tracking-normal');
   });

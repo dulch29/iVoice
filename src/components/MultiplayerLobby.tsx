@@ -4,6 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Copy,
   Headphones,
   Link2,
@@ -29,6 +33,7 @@ import {
   getStoryById,
   listStorySummaries,
   STORIES,
+  STORY_THEME_LABELS,
   type StorySummary,
 } from '@/stories/registry';
 
@@ -36,9 +41,6 @@ const BUILTIN_SUMMARIES = listStorySummaries();
 const POLL_INTERVAL_MS = 2000;
 const MAX_CONSECUTIVE_404 = 3;
 const MP_NAME_STORAGE_KEY = 'ivoice:mp-name';
-
-const FOCUS_RING =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 // Same rule as the server: names made only of zero-width / control characters count as empty
 const INVISIBLE_NAME_CHARS =
@@ -85,10 +87,9 @@ export function MultiplayerLobby({
   const options = useGameOptions();
   const defaultStoryId =
     initialStoryId || BUILTIN_SUMMARIES[0]?.id || Object.values(STORIES)[0].id;
-  const [tab, setTab] = useState<'create' | 'join'>(
-    initialJoinCode ? 'join' : 'create'
-  );
   const [selectedStoryId, setSelectedStoryId] = useState(defaultStoryId);
+  const [hoverStoryId, setHoverStoryId] = useState<string | null>(null);
+  const [showTapePicker, setShowTapePicker] = useState(false);
   const [nickname, setNickname] = useState(getSavedNickname);
   const [joinCode, setJoinCode] = useState(initialJoinCode.toUpperCase());
   const [room, setRoom] = useState<RoomPublicView | null>(null);
@@ -126,6 +127,7 @@ export function MultiplayerLobby({
       title: story.title,
       subtitle: story.subtitle,
       theme: story.theme,
+      backgroundImage: getStoryBackgroundImage(story),
       endingIds: story.endings.map((e) => e.id),
     }));
     return [...BUILTIN_SUMMARIES, ...customSummaries];
@@ -254,6 +256,7 @@ export function MultiplayerLobby({
       }
 
       enteredStageRef.current = false;
+      setHoverStoryId(null);
       setPlayerId(data.playerId);
       setRoom(data.room);
       setIsSubmitting(false);
@@ -305,6 +308,7 @@ export function MultiplayerLobby({
       }
 
       enteredStageRef.current = false;
+      setHoverStoryId(null);
       setPlayerId(data.playerId);
       setRoom(data.room);
       setIsSubmitting(false);
@@ -365,6 +369,7 @@ export function MultiplayerLobby({
     const leavingCode = room?.code;
     const leavingPlayerId = playerId;
     // Clear local room state first so polling aborts immediately before leave/delete
+    setHoverStoryId(null);
     setRoom(null);
     setPlayerId('');
     setError('');
@@ -404,21 +409,42 @@ export function MultiplayerLobby({
     linkTimerRef.current = setTimeout(() => setCopiedLink(false), 2000);
   };
 
+  const previewStoryId = room?.storyId ?? hoverStoryId ?? selectedStoryId;
   const activeLobbyStory =
-    getStoryById(room?.storyId ?? selectedStoryId) ??
-    customStories.find((s) => s.id === (room?.storyId ?? selectedStoryId));
+    getStoryById(previewStoryId) ??
+    customStories.find((s) => s.id === previewStoryId);
   const lobbyBackdrop = getStoryBackgroundImage(activeLobbyStory);
+  const selectedTapeThumb = getStoryBackgroundImage(selectedBlueprint);
+
+  const activeStoryIndex = Math.max(
+    0,
+    allSummaries.findIndex((s) => s.id === selectedBlueprint.id)
+  );
+  const handleStepStory = (delta: number) => {
+    if (allSummaries.length <= 1) return;
+    const nextIndex =
+      (activeStoryIndex + delta + allSummaries.length) % allSummaries.length;
+    setSelectedStoryId(allSummaries[nextIndex].id);
+    setHoverStoryId(null);
+  };
+
+  const nicknameInputId = initialJoinCode ? 'mp-join-name' : 'mp-host-name';
+  const hasValidJoinCode = joinCode.trim().length === 4;
 
   return (
-    <main className="relative mx-auto flex min-h-dvh max-w-lg flex-col justify-center overflow-hidden px-6 py-8">
+    <main className="relative flex min-h-dvh w-full flex-col overflow-hidden bg-[#060607]">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-cover bg-center opacity-20"
+        className="pointer-events-none fixed inset-0 bg-cover bg-center opacity-50 transition-[background-image] duration-500"
         style={{ backgroundImage: `url('${lobbyBackdrop}')` }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#060607]/85 via-[#060607]/50 to-[#060607]"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#060607]/80 via-[#060607]/45 to-[#060607]/95"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-r from-[#060607]/85 via-[#060607]/35 to-transparent"
       />
       {options.vhsEffects && (
         <div
@@ -438,122 +464,190 @@ export function MultiplayerLobby({
         />
       )}
 
-      <section className="relative z-20 flex flex-col gap-6">
-        <div className="flex items-center justify-between border-b border-border/60 pb-3">
-          <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+      <section className="relative z-20 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-4 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-6 sm:px-10 sm:pt-6 sm:pb-10">
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 pb-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={room ? () => void handleLeaveLobby() : onBack}
+              aria-label={room ? 'ออกจากห้อง' : 'กลับหน้าเมนูหลัก'}
+              className="min-h-[44px] px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              {room ? 'ออกจากห้อง' : 'กลับเมนู'}
+            </Button>
+            {room && (
+              <h1 className="font-serif text-lg font-semibold tracking-wide text-foreground sm:text-xl">
+                ห้องรอเพื่อน
+              </h1>
+            )}
             <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-accent"
-            />
-            <span>iVoice · Co-op 2–4 คน</span>
+              className={`inline-flex items-center gap-2 font-mono text-xs text-muted-foreground ${
+                room ? 'hidden border-l border-border/60 pl-3 sm:inline-flex' : ''
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-accent"
+              />
+              Co-op 2–4 คน
+            </span>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={room ? () => void handleLeaveLobby() : onBack}
-            aria-label={room ? 'ออกจากห้อง' : 'กลับหน้าเมนูหลัก'}
-            className="min-h-[44px] text-xs text-muted-foreground"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            {room ? 'ออกจากห้อง' : 'กลับเมนู'}
-          </Button>
-        </div>
+
+          <VisualModeToggle variant="minimal" />
+        </header>
 
         {room ? (
-          /* Waiting Room View */
-          <div key="lobby-waiting" className="ivoice-panel-enter flex flex-col gap-6">
-            <div className="flex flex-col gap-3 rounded-[2px] border border-border bg-[#0E0E10] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+          /* Waiting Room View — Editorial 12-col Split */
+          <div
+            key="lobby-waiting"
+            className="ivoice-panel-enter grid grid-cols-1 gap-8 pb-2 md:grid-cols-12 md:items-end md:gap-10"
+          >
+            <div className="flex flex-col gap-5 md:col-span-7">
+              <div className="flex flex-col gap-1.5">
+                <p className="font-mono text-xs text-muted-foreground">
+                  {room.storySubtitle}
+                </p>
+                <h2 className="font-serif text-3xl font-semibold leading-tight tracking-wide text-foreground sm:text-5xl">
+                  {room.storyTitle}
+                </h2>
+              </div>
+
+              <div className="flex flex-col gap-3 border-y border-border/60 py-4">
                 <span className="text-xs text-muted-foreground">
                   รหัสห้องวิทยุ (ส่งให้เพื่อนกรอกเพื่อเข้าร่วม)
                 </span>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <span
+                    data-testid="room-code"
+                    className="font-mono text-4xl font-semibold tracking-[0.26em] text-foreground tabular-nums sm:text-6xl"
+                  >
+                    {room.code}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="min-h-[44px]"
+                      aria-label="คัดลอกรหัสห้อง"
+                      onClick={() => void handleCopyCode()}
+                    >
+                      {copiedCode ? (
+                        <>
+                          <Check
+                            className="h-4 w-4 text-red-400"
+                            aria-hidden="true"
+                          />
+                          คัดลอกแล้ว
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" aria-hidden="true" />
+                          คัดลอกรหัส
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="min-h-[44px]"
+                      aria-label="คัดลอกลิงก์ชวนเพื่อน"
+                      onClick={() => void handleCopyInviteLink()}
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check
+                            className="h-4 w-4 text-red-400"
+                            aria-hidden="true"
+                          />
+                          คัดลอกแล้ว
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="h-4 w-4" aria-hidden="true" />
+                          คัดลอกลิงก์
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              {!audioUnlocked && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleUnlockAudio()}
+                  className="min-h-[44px] w-fit justify-start px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <Headphones
+                    className="h-4 w-4 text-red-400"
+                    aria-hidden="true"
+                  />
+                  แตะเพื่อเตรียมระบบเสียงให้พร้อมเล่นทันที
+                </Button>
+              )}
+
+              {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
+              {error && (
+                <p role="alert" className="text-xs text-red-400">
+                  {error}
+                </p>
+              )}
+
+              {room.isHost ? (
+                <div className="flex flex-col gap-2">
+                  <Button
+                    type="button"
+                    variant="default"
+                    className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[240px] sm:self-start"
+                    disabled={isStarting}
+                    onClick={() => void handleStartRoom()}
+                  >
+                    <Play className="h-4 w-4" aria-hidden="true" />
+                    {isStarting
+                      ? 'กำลังเริ่มเทปพร้อมกัน...'
+                      : 'เริ่มฟังเทปพร้อมกัน'}
+                  </Button>
+                  {room.players.length < 2 && (
+                    <p className="text-xs text-muted-foreground">
+                      ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม
+                      (บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป)
+                      หรือกดเริ่มฟังเทปได้เลย
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="border-l-2 border-accent pl-3 py-1 text-sm text-muted-foreground">
+                  กำลังรอเจ้าของห้องกดเริ่มฟังเทปพร้อมกัน...
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-3 md:col-span-5">
+              <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Users className="h-4 w-4" aria-hidden="true" />
+                  <span>สมาชิกในห้อง</span>
+                </div>
                 <Badge variant="crimson">
                   {room.players.length}/{room.maxPlayers} คน
                 </Badge>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
-                <span
-                  data-testid="room-code"
-                  className="font-mono text-4xl font-semibold tracking-[0.28em] text-foreground tabular-nums sm:text-5xl"
-                >
-                  {room.code}
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="min-h-[44px]"
-                    aria-label="คัดลอกรหัสห้อง"
-                    onClick={() => void handleCopyCode()}
-                  >
-                    {copiedCode ? (
-                      <>
-                        <Check
-                          className="h-4 w-4 text-red-400"
-                          aria-hidden="true"
-                        />
-                        คัดลอกแล้ว
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-4 w-4" aria-hidden="true" />
-                        รหัส
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="min-h-[44px]"
-                    aria-label="คัดลอกลิงก์ชวนเพื่อน"
-                    onClick={() => void handleCopyInviteLink()}
-                  >
-                    {copiedLink ? (
-                      <>
-                        <Check
-                          className="h-4 w-4 text-red-400"
-                          aria-hidden="true"
-                        />
-                        คัดลอกแล้ว
-                      </>
-                    ) : (
-                      <>
-                        <Link2 className="h-4 w-4" aria-hidden="true" />
-                        ลิงก์
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            <div className="border-l-2 border-accent pl-3">
-              <p className="text-sm font-medium text-foreground">
-                {room.storyTitle}
-              </p>
-              <p className="mt-1 font-mono text-xs text-muted-foreground">
-                {room.storySubtitle}
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Users className="h-4 w-4" aria-hidden="true" />
-                <span>สมาชิกในห้อง</span>
-              </div>
-              <ul className="flex flex-col divide-y divide-border/50 rounded-[2px] border border-border bg-[#0E0E10]">
+              <ul className="flex flex-col divide-y divide-border/50">
                 {room.players.map((p) => (
                   <li
                     key={p.publicId}
-                    className="flex items-center justify-between px-3 py-3 text-sm"
+                    className="flex items-center justify-between py-3 text-sm"
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2.5">
                       <span
-                        className="h-2 w-2 rounded-full bg-red-600"
+                        className="h-2 w-2 rounded-full bg-accent"
                         aria-hidden="true"
                       />
                       <span className="text-foreground">{p.name}</span>
@@ -566,165 +660,170 @@ export function MultiplayerLobby({
                 ))}
               </ul>
             </div>
-
-            <VisualModeToggle
-              variant="minimal"
-              label="โหมดการแสดงผล (ตั้งค่าเฉพาะเครื่องของคุณ)"
-            />
-
-            {!audioUnlocked && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => void handleUnlockAudio()}
-                className="min-h-[44px] justify-start text-xs"
-              >
-                <Headphones
-                  className="h-4 w-4 text-red-400"
-                  aria-hidden="true"
-                />
-                แตะเพื่อเตรียมระบบเสียงให้พร้อมเล่นทันที
-              </Button>
-            )}
-
-            {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
-            {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
-
-            {room.isHost ? (
-              <div className="flex flex-col gap-2">
-                <Button
-                  type="button"
-                  variant="default"
-                  size="lg"
-                  className="min-h-[44px]"
-                  disabled={isStarting}
-                  onClick={() => void handleStartRoom()}
-                >
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                  {isStarting
-                    ? 'กำลังเริ่มเทปพร้อมกัน...'
-                    : 'เริ่มฟังเทปพร้อมกัน'}
-                </Button>
-                {room.players.length < 2 && (
-                  <p className="text-center text-xs text-muted-foreground">
-                    ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม
-                    (บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป)
-                    หรือกดเริ่มฟังเทปได้เลย
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-[2px] border border-border bg-[#0E0E10] px-4 py-3 text-center text-xs text-muted-foreground">
-                กำลังรอเจ้าของห้องกดเริ่มฟังเทปพร้อมกัน...
-              </div>
-            )}
           </div>
         ) : (
-          /* Create or Join Form */
-          <div key="lobby-entry" className="ivoice-panel-enter flex flex-col gap-6">
-            <div>
-              <h1 className="font-serif text-3xl font-semibold tracking-wide text-foreground sm:text-4xl">
-                เล่นกับเพื่อนพร้อมกัน
+          /* Single-Screen Co-op Room Hub: Shared Nickname + Side-by-Side Create / Join */
+          <div
+            key="lobby-hub"
+            className="ivoice-panel-enter flex flex-col gap-6 pb-2"
+          >
+            {/* Identity Header + Single Shared Nickname */}
+            <div className="flex max-w-md flex-col gap-4">
+              <h1 className="font-serif text-4xl font-semibold leading-none tracking-wide text-foreground sm:text-5xl">
+                เล่นกับเพื่อน
               </h1>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                ฟังเทปพร้อมกัน 2–4 คน พูดหรือพิมพ์การกระทำของแต่ละคนในเทิร์นเดียว
-                แล้วให้ระบบร้อยเรียงผลลัพธ์ของทุกคนเข้าด้วยกัน
-              </p>
+
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor={nicknameInputId}
+                  className="text-xs text-muted-foreground"
+                >
+                  ชื่อเล่นของคุณ (ใช้ทั้งสร้างห้องและเข้าห้อง)
+                </label>
+                <Input
+                  id={nicknameInputId}
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value)}
+                  maxLength={24}
+                  placeholder="เช่น นัท, พิม, ก้อง"
+                  disabled={isSubmitting}
+                  className="h-12 min-h-[48px] bg-[#0E0E10]/90"
+                  required
+                />
+              </div>
+
+              {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
+              {error && (
+                <p role="alert" className="text-xs text-red-400">
+                  {error}
+                </p>
+              )}
             </div>
 
-            <VisualModeToggle variant="minimal" label="โหมดการแสดงผล" />
-
-            <div
-              role="tablist"
-              aria-label="เลือกสร้างห้องหรือเข้าห้อง"
-              className="grid grid-cols-2 border-b border-border/60"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'create'}
-                onClick={() => {
-                  setTab('create');
-                  setError('');
-                  setNotice('');
-                }}
-                className={`min-h-[44px] cursor-pointer border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
-                  tab === 'create'
-                    ? 'border-accent text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                สร้างห้องใหม่
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'join'}
-                onClick={() => {
-                  setTab('join');
-                  setError('');
-                  setNotice('');
-                }}
-                className={`min-h-[44px] cursor-pointer border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
-                  tab === 'join'
-                    ? 'border-accent text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                เข้าห้องด้วยรหัส
-              </button>
-            </div>
-
-            {tab === 'create' ? (
+            {/* Dual-Action Split: Left = Create Room + Compact Tape Picker, Right = Join by Code */}
+            <div className="grid grid-cols-1 gap-6 border-t border-border/60 pt-6 md:grid-cols-12 md:gap-0">
               <form
-                key="create"
                 onSubmit={(e) => void handleCreateRoom(e)}
-                className="ivoice-panel-enter flex flex-col gap-4"
+                className="flex flex-col gap-4 md:col-span-7 md:pr-8"
               >
-                <div className="flex flex-col gap-2">
-                  <label
-                    htmlFor="mp-host-name"
-                    className="text-xs text-muted-foreground"
-                  >
-                    ชื่อเล่นของคุณ (ตัวละครจะเรียกชื่อนี้ในเรื่อง)
-                  </label>
-                  <Input
-                    id="mp-host-name"
-                    value={nickname}
-                    onChange={(e) => setNickname(e.target.value)}
-                    maxLength={24}
-                    placeholder="เช่น นัท, พิม, ก้อง"
-                    disabled={isSubmitting}
-                    className="min-h-[44px]"
-                    required
-                  />
-                </div>
-
-                <div className="-mr-1 max-h-[min(280px,32vh)] overflow-y-auto pr-1">
-                  <StorySelector
-                    stories={allSummaries}
-                    selectedId={selectedBlueprint.id}
-                    onSelect={setSelectedStoryId}
-                  />
-                </div>
-
-                <div className="flex flex-col gap-2 border-t border-zinc-800 pt-2">
-                  <button
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-serif text-xl font-semibold tracking-wide text-foreground sm:text-2xl">
+                    สร้างห้องใหม่
+                  </h2>
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="sm"
                     aria-expanded={showCustomStudio}
-                    onClick={() => setShowCustomStudio((v) => !v)}
-                    className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-zinc-200 transition-colors duration-150 hover:bg-zinc-900 hover:text-white ${FOCUS_RING}`}
+                    onClick={() => {
+                      setShowCustomStudio((v) => {
+                        const next = !v;
+                        if (next) setShowTapePicker(false);
+                        return next;
+                      });
+                    }}
+                    className="min-h-[44px] px-2 text-xs text-muted-foreground hover:text-foreground"
                   >
                     {showCustomStudio ? (
-                      <Minus className="h-4 w-4 text-red-500" aria-hidden="true" />
+                      <Minus className="h-4 w-4 text-accent" aria-hidden="true" />
                     ) : (
-                      <Plus className="h-4 w-4 text-red-500" aria-hidden="true" />
+                      <Plus className="h-4 w-4 text-accent" aria-hidden="true" />
                     )}
-                    <span>สร้างตอน Custom ใหม่สำหรับเล่น Co-op</span>
-                  </button>
+                    <span>สร้างตอน Custom</span>
+                  </Button>
+                </div>
 
-                  {showCustomStudio && (
+                {/* Compact Selected-Tape Row */}
+                <div className="flex flex-col gap-2 rounded-[2px] border border-border/80 bg-[#0E0E10]/85 p-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div
+                      aria-hidden="true"
+                      className="h-[50px] w-[88px] shrink-0 rounded-[2px] border border-border/60 bg-cover bg-center"
+                      style={{ backgroundImage: `url('${selectedTapeThumb}')` }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-foreground">
+                        {selectedBlueprint.title}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground tabular-nums">
+                        {selectedBlueprint.openingTurn.clockTime}
+                        {selectedBlueprint.theme
+                          ? ` · ${STORY_THEME_LABELS[selectedBlueprint.theme]}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center justify-between gap-0.5 border-t border-border/50 pt-1.5 sm:justify-end sm:border-t-0 sm:pt-0">
+                    {allSummaries.length > 1 ? (
+                      <div className="flex items-center gap-0.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="ตลับก่อนหน้า"
+                          onClick={() => handleStepStory(-1)}
+                          className="min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
+                        >
+                          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="ตลับถัดไป"
+                          onClick={() => handleStepStory(1)}
+                          className="min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
+                        >
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <span />
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-expanded={showTapePicker}
+                      onClick={() => {
+                        setShowTapePicker((v) => {
+                          const next = !v;
+                          if (next) setShowCustomStudio(false);
+                          return next;
+                        });
+                      }}
+                      className="min-h-[44px] px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <span>เปลี่ยนตอน</span>
+                      {showTapePicker ? (
+                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+
+                {showTapePicker && (
+                  <div className="max-h-[220px] overflow-y-auto rounded-[2px] border border-border/80 bg-[#060607]/95 p-2">
+                    <StorySelector
+                      hideHeading
+                      compact
+                      stories={allSummaries}
+                      selectedId={selectedBlueprint.id}
+                      onSelect={(id) => {
+                        setSelectedStoryId(id);
+                        setHoverStoryId(null);
+                        setShowTapePicker(false);
+                      }}
+                      onHover={setHoverStoryId}
+                    />
+                  </div>
+                )}
+
+                {showCustomStudio && (
+                  <div className="rounded-[2px] border border-border/80 bg-[#060607]/95 p-4">
                     <CustomEpisodeStudio
                       coopActionLabel="เลือกตอนนี้สำหรับสร้างห้อง Co-op"
                       onGenerated={(bp) => {
@@ -733,103 +832,79 @@ export function MultiplayerLobby({
                       onPlayCoop={(bp) => {
                         setSelectedStoryId(bp.id);
                         setShowCustomStudio(false);
-                        setNotice(`เลือกตอน “${bp.title}” แล้ว — กด "สร้างห้อง" ด้านล่างได้เลย`);
+                        setNotice(
+                          `เลือกตอน “${bp.title}” แล้ว — กด "สร้างห้อง" ด้านล่างได้เลย`
+                        );
                       }}
                       onUnauthorized={() => setNeedsPasscode(true)}
                     />
-                  )}
-                </div>
-
-                {notice && (
-                  <p className="text-xs text-muted-foreground">{notice}</p>
+                  </div>
                 )}
-                {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
                 <Button
                   type="submit"
-                  variant="default"
-                  size="lg"
-                  className="min-h-[44px]"
+                  variant={hasValidJoinCode ? 'secondary' : 'default'}
+                  className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[200px] sm:self-start"
                   disabled={isSubmitting || !cleanNickname(nickname)}
                 >
                   {isSubmitting ? 'กำลังสร้างห้อง...' : 'สร้างห้อง'}
                 </Button>
               </form>
-            ) : (
+
               <form
-                key="join"
                 onSubmit={(e) => void handleJoinRoom(e)}
-                className="ivoice-panel-enter flex flex-col gap-4"
+                className="flex flex-col justify-between gap-4 border-t border-border/60 pt-6 md:col-span-5 md:border-t-0 md:border-l md:pt-0 md:pl-8"
               >
-                <div className="flex flex-col gap-2">
-                  <label
-                    htmlFor="mp-join-name"
-                    className="text-xs text-muted-foreground"
-                  >
-                    ชื่อเล่นของคุณ
-                  </label>
-                  <Input
-                    id="mp-join-name"
-                    value={nickname}
-                    onChange={(e) => setNickname(e.target.value)}
-                    maxLength={24}
-                    placeholder="เช่น นัท, พิม, ก้อง"
-                    disabled={isSubmitting}
-                    className="min-h-[44px]"
-                    required
-                  />
-                </div>
+                <div className="flex flex-col gap-4">
+                  <h2 className="font-serif text-xl font-semibold tracking-wide text-foreground sm:text-2xl">
+                    เข้าห้องด้วยรหัส
+                  </h2>
 
-                <div className="flex flex-col gap-2">
-                  <label
-                    htmlFor="mp-join-code"
-                    className="text-xs text-muted-foreground"
-                  >
-                    รหัสห้อง 4 ตัวอักษร
-                  </label>
-                  <Input
-                    id="mp-join-code"
-                    value={joinCode}
-                    onChange={(e) =>
-                      setJoinCode(
-                        e.target.value
-                          .toUpperCase()
-                          .replace(/[^A-Z0-9]/g, '')
-                          .slice(0, 4)
-                      )
-                    }
-                    maxLength={4}
-                    placeholder="เช่น K7M2"
-                    disabled={isSubmitting}
-                    required
-                    className={`min-h-[44px] text-base placeholder:font-sans placeholder:tracking-normal placeholder:normal-case ${
-                      joinCode.length > 0
-                        ? 'font-mono tracking-[0.25em] uppercase'
-                        : 'font-sans tracking-normal'
-                    }`}
-                  />
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      htmlFor="mp-join-code"
+                      className="text-xs text-muted-foreground"
+                    >
+                      รหัสห้อง 4 ตัวอักษรจากเพื่อน
+                    </label>
+                    <Input
+                      id="mp-join-code"
+                      value={joinCode}
+                      onChange={(e) =>
+                        setJoinCode(
+                          e.target.value
+                            .toUpperCase()
+                            .replace(/[^A-Z0-9]/g, '')
+                            .slice(0, 4)
+                        )
+                      }
+                      maxLength={4}
+                      placeholder="เช่น K7M2"
+                      disabled={isSubmitting}
+                      required
+                      className={`h-12 min-h-[48px] bg-[#0E0E10]/90 text-base placeholder:font-sans placeholder:tracking-normal placeholder:normal-case ${
+                        joinCode.length > 0
+                          ? 'font-mono tracking-[0.28em] uppercase'
+                          : 'font-sans tracking-normal'
+                      }`}
+                    />
+                  </div>
                 </div>
-
-                {notice && (
-                  <p className="text-xs text-muted-foreground">{notice}</p>
-                )}
-                {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
                 <Button
                   type="submit"
-                  variant="default"
-                  size="lg"
-                  className="min-h-[44px]"
+                  variant={hasValidJoinCode ? 'default' : 'secondary'}
+                  className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[200px] sm:self-start"
                   disabled={
                     isSubmitting ||
                     !cleanNickname(nickname) ||
-                    joinCode.trim().length !== 4
+                    !hasValidJoinCode
                   }
                 >
                   {isSubmitting ? 'กำลังเข้าห้อง...' : 'เข้าร่วมห้อง'}
                 </Button>
               </form>
-            )}
+            </div>
           </div>
         )}
       </section>

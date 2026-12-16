@@ -6,6 +6,7 @@ import { getStoryById } from '@/stories/registry';
 import type {
   DirectorTurnResponse,
   MoodType,
+  NarrationSegment,
   SpeakerId,
   StoryBlueprint,
   VoiceProviderType,
@@ -1312,19 +1313,20 @@ async function synthesizeSpeechCore(req: TtsRequest): Promise<TtsResult | null> 
 }
 
 /**
- * Non-blocking, detached pre-warm for the first narration segment of a newly generated turn.
- * Shares the server-side singleflight map (`inFlightTts`) so when the client immediately
- * calls `/api/voice/tts` for segment 0, it joins the in-flight synthesis with zero duplicate
- * provider burn and zero delay to `/api/story/turn`.
+ * Non-blocking, detached pre-warm for a single narration segment (e.g. segment 0
+ * extracted mid-stream from Gemini Director before the full JSON finishes).
+ * Shares the server-side singleflight map (`inFlightTts`) so when the client
+ * immediately calls `/api/voice/tts` for segment 0, it joins the in-flight
+ * synthesis with zero duplicate provider burn and zero delay to `/api/story/turn`.
  */
-export function prewarmFirstSegmentTts(
+export function prewarmSegmentTts(
   blueprint: StoryBlueprint,
-  turn: DirectorTurnResponse,
-  opts?: TtsByokOptions
+  segment: NarrationSegment | undefined,
+  opts?: TtsByokOptions,
+  nextText?: string
 ): void {
   try {
-    const first = turn.segments?.[0];
-    if (!first || !first.text?.trim() || first.audioUrl) {
+    if (!segment || !segment.text?.trim() || segment.audioUrl) {
       return;
     }
 
@@ -1340,21 +1342,32 @@ export function prewarmFirstSegmentTts(
       return;
     }
 
-    const castMember = blueprint.cast?.[first.speaker];
+    const castMember = blueprint.cast?.[segment.speaker];
     const req: TtsRequest = {
       storyId: blueprint.id,
-      speaker: first.speaker,
-      mood: first.mood,
-      deliveryNote: first.deliveryNote ?? '',
-      text: first.text,
-      spokenText: first.spokenText,
+      speaker: segment.speaker,
+      mood: segment.mood,
+      deliveryNote: segment.deliveryNote ?? '',
+      text: segment.text,
+      spokenText: segment.spokenText,
       voiceName: castMember?.voiceName,
       gender: castMember?.gender,
-      nextText: turn.segments[1]?.text,
+      nextText,
     };
 
     void synthesizeSpeech(req, opts).catch(() => {});
   } catch {
     // Strictly best-effort: never throw or delay the story turn response
   }
+}
+
+/**
+ * Non-blocking, detached pre-warm for the first narration segment of a newly generated turn.
+ */
+export function prewarmFirstSegmentTts(
+  blueprint: StoryBlueprint,
+  turn: DirectorTurnResponse,
+  opts?: TtsByokOptions
+): void {
+  prewarmSegmentTts(blueprint, turn.segments?.[0], opts, turn.segments?.[1]?.text);
 }

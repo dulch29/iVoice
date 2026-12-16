@@ -55,6 +55,8 @@ import {
 import {
   clearSavedRun,
   getCustomStoryById,
+  getLastRunMemory,
+  saveLastRunMemory,
   saveRun,
   unlockEnding,
   type SavedRun,
@@ -617,6 +619,7 @@ export function GameStage() {
 
       try {
         const isBuiltin = Boolean(getStoryById(gameState.storyId));
+        const previousRunMemory = getLastRunMemory(gameState.storyId);
         const res = await fetch('/api/story/turn', {
           method: 'POST',
           headers: getApiHeaders(),
@@ -625,6 +628,7 @@ export function GameStage() {
             playerInput: trimmed,
             choiceIndex,
             state: gameState,
+            ...(previousRunMemory ? { previousRunMemory } : {}),
             ...(isBuiltin ? {} : { customBlueprint: blueprint }),
           }),
         });
@@ -873,6 +877,20 @@ export function GameStage() {
     if (gameState.ended) {
       if (gameState.endingId) {
         unlockEnding(gameState.storyId, gameState.endingId);
+      }
+      const outcomeLabel =
+        gameState.endingOutcome === 'good'
+          ? 'รอดสำเร็จ'
+          : gameState.endingOutcome === 'bad'
+            ? 'พลาดท่า'
+            : 'จบแบบก้ำกึ่ง';
+      const memoryParts = [
+        gameState.endingTitle ? `จบ "${gameState.endingTitle}" (${outcomeLabel})` : `รอบก่อน${outcomeLabel}`,
+        gameState.worldState?.locationLabel ? `จุดสุดท้าย: ${gameState.worldState.locationLabel}` : '',
+        gameState.endingSummary ? gameState.endingSummary : '',
+      ].filter(Boolean);
+      if (memoryParts.length > 0) {
+        saveLastRunMemory(gameState.storyId, memoryParts.join(' — '));
       }
       clearSavedRun(gameState.storyId);
       engineRef.current?.stopHeartbeat();

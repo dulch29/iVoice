@@ -11,6 +11,7 @@ vi.mock('next/server', async () => {
 vi.mock('@/lib/ai/tts', () => ({
   synthesizeSpeech: vi.fn(),
   prewarmFirstSegmentTts: vi.fn(),
+  prewarmSegmentTts: vi.fn(),
   getTtsRoutingMode: vi.fn(() => 'balanced'),
   isLocalTtsConfigured: vi.fn(() => false),
   isAzureTtsConfigured: vi.fn(() => false),
@@ -21,7 +22,11 @@ vi.mock('@/lib/ai/director', () => ({
   generateNextTurn: vi.fn(),
 }));
 
-import { prewarmFirstSegmentTts, synthesizeSpeech } from '@/lib/ai/tts';
+import {
+  prewarmFirstSegmentTts,
+  prewarmSegmentTts,
+  synthesizeSpeech,
+} from '@/lib/ai/tts';
 import { generateNextTurn } from '@/lib/ai/director';
 import {
   BYOK_ELEVENLABS_HEADER,
@@ -324,6 +329,89 @@ describe('API route hardening', () => {
       expect(mockedPrewarmFirstSegmentTts.mock.calls[0]?.[2]).toEqual({
         byokElevenLabsKey: 'byok-el-header',
         byokGeminiKey: 'byok-gem-header',
+      });
+    });
+
+    it('forwards previousRunMemory and triggers prewarmSegmentTts when onFirstSegmentReady fires', async () => {
+      const mockedPrewarmSegmentTts = vi.mocked(prewarmSegmentTts);
+      mockedPrewarmSegmentTts.mockReset();
+
+      let seenMemory: string | undefined;
+      mockedGenerateNextTurn.mockImplementationOnce(
+        async (
+          _blueprint,
+          _state,
+          _input,
+          _choice,
+          _names,
+          _roles,
+          _accused,
+          options
+        ) => {
+          seenMemory = options?.previousRunMemory;
+          options?.onFirstSegmentReady?.({
+            speaker: 'narrator',
+            mood: 'eerie',
+            deliveryNote: 'ช้า',
+            text: 'ประโยคแรกมาแล้ว',
+            spokenText: '[whispers] ประโยคแรกมาแล้ว',
+            pauseMs: 400,
+          });
+          return {
+            clockTime: '23:25',
+            currentBeat: 2,
+            tensionDelta: 5,
+            segments: [
+              {
+                speaker: 'narrator',
+                mood: 'eerie',
+                deliveryNote: 'ช้า',
+                text: 'ประโยคแรกมาแล้ว',
+                spokenText: '[whispers] ประโยคแรกมาแล้ว',
+                pauseMs: 400,
+              },
+            ],
+            choices: [{ id: '1', label: 'ต่อ' }],
+            ended: false,
+            mode: 'demo',
+          };
+        }
+      );
+
+      const req = new Request('http://localhost/api/story/turn', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [BYOK_GEMINI_HEADER]: 'byok-gem-stream',
+          [BYOK_ELEVENLABS_HEADER]: 'byok-el-stream',
+        },
+        body: JSON.stringify({
+          playerInput: 'เปิดประตู',
+          previousRunMemory: 'จบ "หนีไม่ทัน" (พลาดท่า) — จุดสุดท้าย: โถงบันได',
+          state: {
+            storyId: DEFAULT_STORY_ID,
+            clockTime: '23:20',
+            currentBeat: 1,
+            turnCount: 1,
+            tension: 25,
+            trust: { mint: 50, knight: 50 },
+            cluesFound: [],
+            history: [],
+            ended: false,
+          },
+        }),
+      });
+
+      const res = await turnPost(req);
+      expect(res.status).toBe(200);
+      expect(seenMemory).toBe('จบ "หนีไม่ทัน" (พลาดท่า) — จุดสุดท้าย: โถงบันได');
+      expect(mockedPrewarmSegmentTts).toHaveBeenCalledTimes(1);
+      expect(mockedPrewarmSegmentTts.mock.calls[0]?.[1]?.text).toBe(
+        'ประโยคแรกมาแล้ว'
+      );
+      expect(mockedPrewarmSegmentTts.mock.calls[0]?.[2]).toEqual({
+        byokElevenLabsKey: 'byok-el-stream',
+        byokGeminiKey: 'byok-gem-stream',
       });
     });
   });

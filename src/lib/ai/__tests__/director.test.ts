@@ -8,6 +8,7 @@ import {
   buildSafeEndingSummary,
   computeBeatFromMinutesLeft,
   computeEnforcedTensionDelta,
+  extractFirstSegmentFromPartialJson,
   generateNextTurn,
   sanitizeDirectorRawOutput,
   shuffleAndStripChoiceTiers,
@@ -20,6 +21,7 @@ import { createGameState } from '@/stories/state';
 import type { SceneMapState, StoryBlueprint } from '@/stories/types';
 
 const generateContentMock = vi.fn();
+const generateContentStreamMock = vi.fn();
 
 vi.mock('@google/genai', () => {
   return {
@@ -27,6 +29,7 @@ vi.mock('@google/genai', () => {
     GoogleGenAI: class MockGoogleGenAI {
       models = {
         generateContent: generateContentMock,
+        generateContentStream: generateContentStreamMock,
       };
     },
   };
@@ -1017,5 +1020,108 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(callArg.contents).toContain('entry-marker-12');
     expect(callArg.config.maxOutputTokens).toBe(2200);
     expect(callArg.config.thinkingConfig?.thinkingLevel).toBe('MINIMAL');
+  });
+
+  it('extractFirstSegmentFromPartialJson parses segment 0 mid-stream with escaped quotes/braces and ignores incomplete objects', () => {
+    const incomplete =
+      '{"worldStateUpdate":{"minutesSpent":2},"segments":[{"speaker":"narrator","mood":"tense","deliveryNote":"กระซิบ","text":"เสียงเคาะประตู';
+    expect(extractFirstSegmentFromPartialJson(incomplete)).toBeNull();
+
+    const completeFirstSeg =
+      '{"worldStateUpdate":{"minutesSpent":2},"segments":[{"speaker":"narrator","mood":"tense","deliveryNote":"กระซิบ","text":"[whispers] เสียงพูดว่า \\"{อย่าเปิด}\\" ดังมาจากข้างหลัง","spokenText":"[whispers] เสียงพูดว่า \\"{อย่าเปิด}\\" ดังมาจากข้างหลัง","pauseMs":450,"sfx":"knock"},{"speaker":"mint","mood":"panic"';
+    const extracted = extractFirstSegmentFromPartialJson(completeFirstSeg);
+    expect(extracted).not.toBeNull();
+    expect(extracted?.speaker).toBe('narrator');
+    expect(extracted?.mood).toBe('tense');
+    expect(extracted?.text).toBe('เสียงพูดว่า "{อย่าเปิด}" ดังมาจากข้างหลัง');
+    expect(extracted?.spokenText).toBe(
+      '[whispers] เสียงพูดว่า "{อย่าเปิด}" ดังมาจากข้างหลัง'
+    );
+    expect(extracted?.sfx).toBe('knock');
+  });
+
+  it('streams via generateContentStream and fires onFirstSegmentReady before stream finishes', async () => {
+    const events: string[] = [];
+    generateContentStreamMock.mockImplementationOnce(async () => {
+      async function* chunks() {
+        yield {
+          text: '{"worldStateUpdate":{"minutesSpent":2,"tensionDelta":5},"segments":[{"speaker":"narrator","mood":"tense","deliveryNote":"ช้า","text":"ไฟในห้องดับพรึ่บ","spokenText":"[whispers] ไฟในห้องดับพรึ่บ","pauseMs":400}',
+        };
+        events.push('after_seg0_chunk');
+        yield {
+          text: ',{"speaker":"mint","mood":"panic","deliveryNote":"สั่น","text":"อย่าขยับนะ","spokenText":"อย่าขยับนะ","pauseMs":350}],"choices":[{"id":"c1","label":"เปิดไฟฉาย"}],"ended":false}',
+        };
+        events.push('after_final_chunk');
+      }
+      return chunks();
+    });
+
+    const state = createGameState(CLUBROOM_404_BLUEPRINT);
+    let earlySegmentText = '';
+    const turn = await generateNextTurn(
+      CLUBROOM_404_BLUEPRINT,
+      state,
+      'มองไปที่ประตู',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        onFirstSegmentReady: (seg) => {
+          events.push('onFirstSegmentReady');
+          earlySegmentText = seg.text;
+        },
+      }
+    );
+
+    expect(generateContentStreamMock).toHaveBeenCalledTimes(1);
+    expect(generateContentMock).not.toHaveBeenCalled();
+    expect(earlySegmentText).toBe('ไฟในห้องดับพรึ่บ');
+    expect(events).toEqual([
+      'onFirstSegmentReady',
+      'after_seg0_chunk',
+      'after_final_chunk',
+    ]);
+    expect(turn.segments).toHaveLength(2);
+    expect(turn.segments[0]?.text).toBe('ไฟในห้องดับพรึ่บ');
+  });
+
+  it('injects sanitized previousRunMemory into userPrompt for Cross-Run déjà vu callbacks', async () => {
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 2, tensionDelta: 4 },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'eerie',
+            deliveryNote: 'กระซิบ',
+            text: 'เหมือนเคยได้ยินคำนี้มาก่อน',
+            spokenText: 'เหมือนเคยได้ยินคำนี้มาก่อน',
+            pauseMs: 400,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'หันกลับไปมอง' }],
+        ended: false,
+      }),
+    });
+
+    const state = createGameState(CLUBROOM_404_BLUEPRINT);
+    await generateNextTurn(
+      CLUBROOM_404_BLUEPRINT,
+      state,
+      'หยิบเทปขึ้นมาดู',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        previousRunMemory: 'จบ "ติดอยู่ในเทป" (พลาดท่า)\n\tจุดสุดท้าย: ห้องชมรม 404',
+      }
+    );
+
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+    const callArg = generateContentMock.mock.calls[0][0] as { contents: string };
+    expect(callArg.contents).toContain('ความจำข้ามรอบจากครั้งก่อน');
+    expect(callArg.contents).toContain('จบ "ติดอยู่ในเทป" (พลาดท่า) จุดสุดท้าย: ห้องชมรม 404');
   });
 });

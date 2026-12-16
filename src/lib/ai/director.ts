@@ -175,6 +175,113 @@ function stripMarkdownFences(rawText: string): string {
   return trimmed;
 }
 
+function sanitizeRawSegment(rawSeg: unknown): unknown {
+  if (!rawSeg || typeof rawSeg !== 'object') return rawSeg;
+  const seg = { ...(rawSeg as Record<string, unknown>) };
+  seg.pauseMs = clampInt(seg.pauseMs, 150, 2000, 500);
+  if (seg.prePauseMs !== undefined) {
+    seg.prePauseMs = clampInt(seg.prePauseMs, 0, 2000, 0);
+  }
+  if (typeof seg.text === 'string') {
+    seg.text =
+      seg.text.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) ||
+      seg.text.slice(0, 600);
+  }
+  if (typeof seg.spokenText === 'string') {
+    seg.spokenText = seg.spokenText.trim().slice(0, 800);
+  } else if (typeof seg.text === 'string') {
+    seg.spokenText = seg.text;
+  }
+  if (typeof seg.deliveryNote === 'string') {
+    seg.deliveryNote =
+      seg.deliveryNote.trim().slice(0, 250) || 'พูดตามอารมณ์ฉาก';
+  }
+  if (seg.sfx !== undefined) {
+    const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
+    seg.sfx = sfxCheck.success ? sfxCheck.data : 'none';
+  }
+  return seg;
+}
+
+/**
+ * Incrementally extracts and validates `segments[0]` from a partial JSON stream
+ * before the rest of the Director payload (`segments[1..3]`, `choices`, etc.)
+ * finishes generating, enabling early TTS pre-warming with identical cache keys.
+ */
+export function extractFirstSegmentFromPartialJson(
+  partialJson: string
+): NarrationSegment | null {
+  const keyMatch = /"segments"\s*:\s*\[/m.exec(partialJson);
+  if (!keyMatch) return null;
+
+  let i = keyMatch.index + keyMatch[0].length;
+  while (i < partialJson.length && /\s/.test(partialJson[i])) {
+    i += 1;
+  }
+  if (i >= partialJson.length || partialJson[i] !== '{') {
+    return null;
+  }
+
+  const objStart = i;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (; i < partialJson.length; i += 1) {
+    const ch = partialJson[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        const objStr = partialJson.slice(objStart, i + 1);
+        try {
+          const rawObj = JSON.parse(objStr) as unknown;
+          const sanitized = sanitizeRawSegment(rawObj);
+          const validated = SegmentSchema.safeParse(sanitized);
+          if (!validated.success || !validated.data.text.trim()) {
+            return null;
+          }
+          return validated.data;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface DirectorTurnOptions {
+  /** Compact 1-line memory from the player's previous completed run for eerie déjà vu callbacks. */
+  previousRunMemory?: string;
+  /** Fires as soon as `segments[0]` is complete in the Gemini JSON stream for early TTS pre-warm. */
+  onFirstSegmentReady?: (segment: NarrationSegment) => void;
+}
+
+function sanitizePreviousRunMemory(memory?: string): string {
+  if (!memory) return '';
+  return memory
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
 /**
  * Strips markdown fences, parses raw LLM JSON, and clamps/coerces numeric &
  * enum fields before Zod validation so minor model drift never triggers a
@@ -435,30 +542,7 @@ export function sanitizeDirectorRawOutput(
 
   // Clamp segment numeric & SFX fields
   if (Array.isArray(parsed.segments)) {
-    parsed.segments = parsed.segments.slice(0, 4).map((rawSeg) => {
-      if (!rawSeg || typeof rawSeg !== 'object') return rawSeg;
-      const seg = { ...(rawSeg as Record<string, unknown>) };
-      seg.pauseMs = clampInt(seg.pauseMs, 150, 2000, 500);
-      if (seg.prePauseMs !== undefined) {
-        seg.prePauseMs = clampInt(seg.prePauseMs, 0, 2000, 0);
-      }
-      if (typeof seg.text === 'string') {
-        seg.text = seg.text.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) || seg.text.slice(0, 600);
-      }
-      if (typeof seg.spokenText === 'string') {
-        seg.spokenText = seg.spokenText.trim().slice(0, 800);
-      } else if (typeof seg.text === 'string') {
-        seg.spokenText = seg.text;
-      }
-      if (typeof seg.deliveryNote === 'string') {
-        seg.deliveryNote = seg.deliveryNote.trim().slice(0, 250) || 'พูดตามอารมณ์ฉาก';
-      }
-      if (seg.sfx !== undefined) {
-        const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
-        seg.sfx = sfxCheck.success ? sfxCheck.data : 'none';
-      }
-      return seg;
-    });
+    parsed.segments = parsed.segments.slice(0, 4).map(sanitizeRawSegment);
   }
 
   // Clamp crisis.seconds
@@ -1927,7 +2011,8 @@ export async function generateNextTurn(
   choiceIndex?: number,
   playerNames?: string[],
   secretRoleRoster?: SecretRoleRosterEntry[],
-  accusedPlayer?: { playerName: string; voteCount: number } | null
+  accusedPlayer?: { playerName: string; voteCount: number } | null,
+  options?: DirectorTurnOptions
 ): Promise<DirectorTurnResponse> {
   const startedAt = Date.now();
   const hasLocalAi = Boolean(process.env.IVOICE_OPENAI_BASE_URL?.trim());
@@ -2012,9 +2097,14 @@ export async function generateNextTurn(
         ? paimonGagDirective(state.turnCount, currentWorld.sceneMap?.currentNodeId, playerInput)
         : '';
 
+    const cleanMemory = sanitizePreviousRunMemory(options?.previousRunMemory);
+    const previousRunMemoryLine = cleanMemory
+      ? `\n- ความจำข้ามรอบจากครั้งก่อน (หยอดเดจาวูสั้นๆ แบบแนบเนียนได้ 1 จังหวะ ห้ามสปอยล์เฉลย): ${cleanMemory}`
+      : '';
+
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - กรอบการเล่น: ${currentFrame === 'diverged' ? 'กรอบนอก (diverged — ไล่ล่า/เอาตัวรอดเฉพาะหน้า)' : 'กรอบใน (storyline — เส้นเรื่องหลัก)'}
-- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}${previousRunMemoryLine}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -2052,24 +2142,63 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
         const geminiModel =
           process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
         const thinkingConfig = buildThinkingConfig(geminiModel);
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: geminiModel,
-            contents: userPrompt,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
-              temperature: 0.85,
-              maxOutputTokens: 2200,
-              ...(thinkingConfig ? { thinkingConfig } : {}),
-            },
-          }),
-          LLM_TIMEOUT_MS,
-          'Gemini Director generateContent'
-        );
+        const requestParams = {
+          model: geminiModel,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
+            temperature: 0.85,
+            maxOutputTokens: 2200,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+          },
+        };
 
-        const rawText = response.text?.trim();
+        let rawText = '';
+        const canStreamEarly =
+          Boolean(options?.onFirstSegmentReady) &&
+          typeof ai.models.generateContentStream === 'function';
+
+        if (canStreamEarly) {
+          rawText = await withTimeout(
+            (async () => {
+              const stream = await ai.models.generateContentStream(requestParams);
+              let buffer = '';
+              let firedEarly = false;
+
+              for await (const chunk of stream) {
+                const piece = chunk?.text ?? '';
+                if (!piece) continue;
+                buffer += piece;
+
+                if (!firedEarly) {
+                  const firstSeg = extractFirstSegmentFromPartialJson(buffer);
+                  if (firstSeg) {
+                    firedEarly = true;
+                    try {
+                      options?.onFirstSegmentReady?.(firstSeg);
+                    } catch {
+                      // Best-effort pre-warm callback must never interrupt generation
+                    }
+                  }
+                }
+              }
+
+              return buffer.trim();
+            })(),
+            LLM_TIMEOUT_MS,
+            'Gemini Director generateContentStream'
+          );
+        } else {
+          const response = await withTimeout(
+            ai.models.generateContent(requestParams),
+            LLM_TIMEOUT_MS,
+            'Gemini Director generateContent'
+          );
+          rawText = response.text?.trim() ?? '';
+        }
+
         if (!rawText) {
           throw new Error('Empty Game Master response');
         }

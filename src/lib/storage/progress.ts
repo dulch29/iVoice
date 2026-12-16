@@ -28,6 +28,8 @@ export interface SavedRun {
 
 const saveKey = (storyId: string) => `ivoice:save:${storyId}`;
 const endingsKey = (storyId: string) => `ivoice:endings:${storyId}`;
+const memoryKey = (storyId: string) => `ivoice:memory:${storyId}`;
+const MAX_RUN_MEMORY_LENGTH = 240;
 
 function readRaw(key: string): string | null {
   if (typeof window === 'undefined') return null;
@@ -122,6 +124,19 @@ export function unlockEnding(storyId: string, endingId: string): void {
   const ids = parseEndingIds(readRaw(endingsKey(storyId)));
   if (ids.includes(endingId)) return;
   writeRaw(endingsKey(storyId), JSON.stringify([...ids, endingId]));
+}
+
+export function saveLastRunMemory(storyId: string, summary: string): void {
+  const cleaned = summary.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_RUN_MEMORY_LENGTH);
+  if (!cleaned) return;
+  writeRaw(memoryKey(storyId), cleaned);
+}
+
+export function getLastRunMemory(storyId: string): string | null {
+  const raw = readRaw(memoryKey(storyId));
+  if (!raw) return null;
+  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_RUN_MEMORY_LENGTH);
+  return cleaned || null;
 }
 
 export function useSavedRun(storyId: string): SavedRun | null {

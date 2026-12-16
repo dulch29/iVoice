@@ -2061,7 +2061,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
               responseMimeType: 'application/json',
               responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
               temperature: 0.85,
-              maxOutputTokens: 1400,
+              maxOutputTokens: 2200,
               ...(thinkingConfig ? { thinkingConfig } : {}),
             },
           }),

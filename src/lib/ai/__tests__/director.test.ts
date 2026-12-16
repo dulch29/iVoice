@@ -1015,7 +1015,7 @@ describe('AI Director pure helpers and guardrails', () => {
     };
     expect(callArg.contents).not.toContain('entry-marker-1\n');
     expect(callArg.contents).toContain('entry-marker-12');
-    expect(callArg.config.maxOutputTokens).toBe(1400);
+    expect(callArg.config.maxOutputTokens).toBe(2200);
     expect(callArg.config.thinkingConfig?.thinkingLevel).toBe('MINIMAL');
   });
 });

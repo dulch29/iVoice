@@ -1,6 +1,24 @@
 import type { Metadata } from 'next';
-import { IBM_Plex_Mono, Inter, Noto_Sans_Thai } from 'next/font/google';
+import {
+  Cormorant_Garamond,
+  IBM_Plex_Mono,
+  Inter,
+  Noto_Sans_Thai,
+  Noto_Serif_Thai,
+} from 'next/font/google';
 import './globals.css';
+
+const cormorant = Cormorant_Garamond({
+  subsets: ['latin'],
+  weight: ['500', '600', '700'],
+  variable: '--font-display',
+});
+
+const notoSerifThai = Noto_Serif_Thai({
+  subsets: ['thai'],
+  weight: ['500', '600', '700'],
+  variable: '--font-serif-thai',
+});
 
 const notoSansThai = Noto_Sans_Thai({
   subsets: ['thai'],
@@ -53,11 +71,11 @@ export default function RootLayout({
   return (
     <html
       lang="th"
-      className={`dark ${notoSansThai.variable} ${inter.variable} ${ibmPlexMono.variable}`}
+      className={`dark ${cormorant.variable} ${notoSerifThai.variable} ${notoSansThai.variable} ${inter.variable} ${ibmPlexMono.variable}`}
     >
       <body
         suppressHydrationWarning
-        className="min-h-screen bg-background text-foreground antialiased selection:bg-red-900/40 selection:text-zinc-100"
+        className="min-h-screen bg-background text-foreground antialiased selection:bg-red-950/60 selection:text-foreground"
       >
         {children}
       </body>

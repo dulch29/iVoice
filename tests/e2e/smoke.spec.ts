@@ -105,19 +105,19 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
       focusInfo?.boxShadow !== 'none' || focusInfo?.outlineStyle !== 'none'
     ).toBe(true);
 
-    // Open Mode panel and verify clean mode options (no redundant episode dropdown)
-    await page.getByRole('button', { name: /Mode/i }).click();
-    const modeRegion = page.getByRole('region', { name: /Mode/i });
-    await expect(modeRegion).toBeVisible();
-    await expect(modeRegion.locator('#mode-episode-switcher')).toHaveCount(0);
+    // Direct Co-op and Driving Mode controls on Title Screen + Episodes overlay open/close
     await expect(
-      modeRegion.getByRole('button', { name: /Solo/i })
+      page.getByRole('button', { name: /Co-op/i })
     ).toBeVisible();
     await expect(
-      modeRegion.getByRole('button', { name: /Co-op/i })
+      page.getByRole('button', { name: /Driving Mode/i })
     ).toBeVisible();
-    await modeRegion.getByRole('button', { name: 'กลับ' }).click();
-    await expect(modeRegion).toBeHidden();
+
+    await page.getByRole('button', { name: /Episodes/i }).click();
+    const episodesRegion = page.getByRole('region', { name: /Episodes/i });
+    await expect(episodesRegion).toBeVisible();
+    await episodesRegion.getByRole('button', { name: 'กลับ' }).click();
+    await expect(episodesRegion).toBeHidden();
 
     // Open Options panel and close cleanly via Escape
     await page.getByRole('button', { name: /Options/i }).click();
@@ -574,9 +574,8 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
       await attachRoomRoutes(hostPage);
       await attachRoomRoutes(guestPage);
 
-      // Host opens Mode -> Co-op -> creates room
+      // Host opens Co-op -> creates room
       await hostPage.goto('/');
-      await hostPage.getByRole('button', { name: /Mode/i }).click();
       await hostPage.getByRole('button', { name: /Co-op/i }).click();
       await hostPage.locator('#mp-host-name').fill('นัท');
       await hostPage.getByRole('button', { name: 'สร้างห้อง' }).click();

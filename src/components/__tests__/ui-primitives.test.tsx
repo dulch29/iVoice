@@ -140,22 +140,16 @@ describe('StartScreen', () => {
     expect(screen.queryByText('ไทย (TH)')).not.toBeInTheDocument();
     expect(screen.queryByText('REC · IVOICE')).not.toBeInTheDocument();
 
-    // Select second story in Episodes panel
+    // Select second story in Episodes archive overlay and return
     fireEvent.click(screen.getByRole('button', { name: /Episodes/i }));
     fireEvent.click(screen.getByRole('radio', { name: new RegExp(secondStory.title) }));
-
-    // Go back and open Mode panel
     fireEvent.click(screen.getByRole('button', { name: /กลับ/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Mode/i }));
-
-    // Redundant episode dropdown should not be rendered inside Mode panel
-    expect(screen.queryByLabelText('เปลี่ยนตอนที่จะเล่น')).not.toBeInTheDocument();
 
     // Driving Mode must be disabled when !micSupported
     const drivingBtn = screen.getByRole('button', { name: /Driving Mode/i });
     expect(drivingBtn).toBeDisabled();
 
-    // Clicking Co-op passes selectedId
+    // Clicking Co-op passes selectedId directly
     const coopBtn = screen.getByRole('button', { name: /Co-op/i });
     fireEvent.click(coopBtn);
     expect(onOpenMultiplayer).toHaveBeenCalledWith(secondStory.id);

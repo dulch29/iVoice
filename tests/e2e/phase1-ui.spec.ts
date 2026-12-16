@@ -314,7 +314,6 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     });
 
     await page.goto('/');
-    await page.getByRole('button', { name: /Mode/i }).click();
     await page.getByRole('button', { name: /Co-op/i }).click();
     await page.locator('#mp-host-name').fill('นัท');
     await page.getByRole('button', { name: 'สร้างห้อง' }).click();

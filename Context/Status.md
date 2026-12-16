@@ -24,7 +24,7 @@
 ## ผล Baseline Check ล่าสุด (2026-12-16)
 - `npx tsc --noEmit` — ผ่าน (exit `0`)
 - `npm run lint` — ผ่าน (exit `0`)
-- `npm test` — ผ่าน (exit `0`, `28` test files / `281` tests)
+- `npm test` — ผ่าน (exit `0`, `28` test files / `283` tests)
 - `npm run test:story` — ผ่าน (exit `0`, `3` paths: `ending_release`, `ending_no_shadow`, `ending_same_tape`)
 - `npm run build` — ผ่าน (exit `0`)
 - `npm run test:e2e` — ผ่าน (exit `0`, `13/13` tests)
@@ -35,9 +35,9 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 เสร็จแล้ว** (`5c6369c`) | **P1 เสร็จแล้ว** (`fa75563`) | **P2 Polish เสร็จแล้ว** (`561365d`) | **Strict Design Polish เสร็จแล้ว** (`3142cee`) | **E2E Coverage (`13/13`) เสร็จแล้ว** (`babc003`) | **Knowledge Graph เสร็จแล้ว** (`8cd16ed`)
-- **Mobile `375×667` P1 (+ P2) UX Polish เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
-  - ลบ `sticky bottom-0` ใน [StageActionBar.tsx](../src/components/stage/StageActionBar.tsx) ให้ Choice 2–3 และ `ของติดตัว` ไม่ถูกปุ่มไมค์ทับตัดครึ่งบน `375×667`
-  - ปรับ `<header>` ใน [StageHeader.tsx](../src/components/stage/StageHeader.tsx) เป็น `sticky top-0` ให้นาฬิกา/เสียง/บันทึกไม่หลุดพ้นจอเมื่อกาง Minimap
-  - เพิ่ม `min-w-[44px]` ที่ปุ่มปิดเสียงหน้าเมนู ([StartScreen.tsx](../src/components/StartScreen.tsx)), ตัด nested scroll มือถือใน [StageNotesDrawer.tsx](../src/components/stage/StageNotesDrawer.tsx), ปรับหัวข้อพรีวิว `line-clamp-2` ใน [CustomEpisodeStudio.tsx](../src/components/CustomEpisodeStudio.tsx), และเพิ่มคำอธิบายบทบาทลับ `>= 2` คนใน [MultiplayerLobby.tsx](../src/components/MultiplayerLobby.tsx)
-- **รออนุมัติรอบถัดไป:** Lighthouse & WCAG 2.2 AA Audit, Mobile WebKit E2E Matrix, หรือ `.gitignore` สำหรับ `graphify-out/20??-??-??/`
+- **P0 (`5c6369c`), P1 (`fa75563`), P2 (`561365d`), Strict Polish (`3142cee`), E2E (`babc003`), Graph (`8cd16ed`), Mobile `375×667` (`da73bda`) เสร็จแล้ว**
+- **V3 Redesign เฟส 1 (Film Noir Tokens + Classic Title Screen) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
+  - ปรับโทเคนสี Film Noir (`#060607`, `#E8E4DC`, `#8C877E`, `#9E1B1B`) + ฟอนต์ Serif (`Cormorant_Garamond`, `Noto_Serif_Thai`) + ปุ่มขอบคม `rounded-[2px]` ([layout.tsx](../src/app/layout.tsx), [globals.css](../src/app/globals.css), [button.tsx](../src/components/ui/button.tsx), [ivoice.md](../.agent/rules/ivoice.md))
+  - Redesign & Polish [StartScreen.tsx](../src/components/StartScreen.tsx) และ [VisualModeToggle.tsx](../src/components/stage/VisualModeToggle.tsx) (`variant="minimal"`): Desktop แยกน้ำหนักซ้าย (`iVoice` + เมนู 3 ข้อ) / ขวา (`TAPE 01/05` + `‹ ›` + ข้อมูลตอน) พร้อมแถบฐานเต็มความกว้าง + เปิดแสงภาพฉากให้เห็นชัด, Mobile `375×667` จบใน 1 จอ `0` overflow, คงทุกฟังก์ชันเดิมครบ
+  - ข้อสังเกตจาก QA (pre-existing): หากรอบผู้เล่นสลับไปเลือก `TAPE 02` แล้วกด reload หน้าเว็บทันที มี React hydration mismatch `#418` 1 ครั้งจาก `useState` ที่อ่าน `sessionStorage` ทันทีตอน client render
+- **รออนุมัติรอบถัดไป:** ลุยต่อ **V3 เฟส 2 (`Solo Cinema Stage + Diegetic Pause Overlay`)** และ **เฟส 3 (`Co-op Radio + Modals`)**

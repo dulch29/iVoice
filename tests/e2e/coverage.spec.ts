@@ -261,10 +261,8 @@ test.describe('iVoice Extended E2E Coverage (Zero Paid API Spend)', () => {
 
     await page.goto('/');
 
-    // Open Mode panel and launch Driving Mode
-    await page.getByRole('button', { name: /Mode/i }).click();
-    const modeRegion = page.getByRole('region', { name: /Mode/i });
-    const drivingBtn = modeRegion.getByRole('button', {
+    // Launch Driving Mode directly from Title Screen
+    const drivingBtn = page.getByRole('button', {
       name: /Driving Mode/i,
     });
     await expect(drivingBtn).toBeEnabled();

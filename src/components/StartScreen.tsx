@@ -11,15 +11,15 @@ import {
 import Link from 'next/link';
 import {
   ArrowLeft,
-  Car,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Download,
   Headphones,
   Minus,
-  Play,
   Plus,
+  SlidersHorizontal,
   Upload,
-  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -28,7 +28,6 @@ import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { VisualModeToggle } from '@/components/stage/VisualModeToggle';
 import { StorySelector } from '@/components/StorySelector';
 import { isVoiceInputSupported } from '@/components/stage/useVoiceInput';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   parseCartridgeJson,
@@ -56,11 +55,10 @@ import type { StoryBlueprint } from '@/stories/types';
 
 const BUILTIN_SUMMARIES = listStorySummaries();
 
-type MenuPanel = null | 'episodes' | 'mode' | 'howto' | 'options' | 'credits';
+type MenuPanel = null | 'episodes' | 'howto' | 'options' | 'credits';
 
 const PANEL_TITLES: Record<Exclude<MenuPanel, null>, string> = {
-  episodes: 'เลือกตอน (Episodes)',
-  mode: 'โหมดการเล่น (Mode)',
+  episodes: 'เลือกตลับเทป (Episodes)',
   howto: 'วิธีเล่น (How to Play)',
   options: 'ตั้งค่า (Options)',
   credits: 'เครดิต (Credits)',
@@ -256,9 +254,7 @@ export function StartScreen({
   const hasAnySavedRun = savedStoryIds.size > 0;
 
   const activeBackground =
-    activePanel === 'episodes' || activePanel === 'mode'
-      ? getStoryBackgroundImage(blueprint)
-      : getStoryBackgroundImage(blueprint) || DEFAULT_MENU_BACKGROUND;
+    getStoryBackgroundImage(blueprint) || DEFAULT_MENU_BACKGROUND;
 
   const ensureBackgroundLoaded = useCallback((bgUrl: string) => {
     setLoadedBackgrounds((prev) =>
@@ -303,6 +299,25 @@ export function StartScreen({
       }
     },
     [customStories, ensureBackgroundLoaded, onUiClick]
+  );
+
+  const activeEpisodeIndex = Math.max(
+    0,
+    allSummaries.findIndex((s) => s.id === blueprint.id)
+  );
+
+  const handleStepStory = useCallback(
+    (delta: -1 | 1) => {
+      if (allSummaries.length <= 1) return;
+      const nextIdx =
+        (activeEpisodeIndex + delta + allSummaries.length) %
+        allSummaries.length;
+      const nextStory = allSummaries[nextIdx];
+      if (nextStory) {
+        handleStorySelect(nextStory.id);
+      }
+    },
+    [activeEpisodeIndex, allSummaries, handleStorySelect]
   );
 
   const handleDeleteCustomStory = useCallback(
@@ -404,40 +419,6 @@ export function StartScreen({
     onVolumeChange?.(clamped);
   };
 
-  const menuItems: {
-    id: Exclude<MenuPanel, null>;
-    label: string;
-    hint: string;
-  }[] = [
-    {
-      id: 'episodes',
-      label: 'Episodes',
-      hint: `${allSummaries.length} ตลับเทป · สร้างตอนใหม่`,
-    },
-    {
-      id: 'mode',
-      label: 'Mode',
-      hint: options.defaultDrivingMode
-        ? 'ค่าเริ่มต้น: โหมดขับรถ · Solo / Co-op'
-        : 'ค่าเริ่มต้น: Solo · Co-op / ขับรถ',
-    },
-    {
-      id: 'howto',
-      label: 'How to Play',
-      hint: 'วิธีเล่น · ปุ่มลัด · ใส่หูฟัง',
-    },
-    {
-      id: 'options',
-      label: 'Options',
-      hint: `ระดับเสียง ${Math.round(options.masterVolume * 100)}% · ภาพ VHS`,
-    },
-    {
-      id: 'credits',
-      label: 'Credits',
-      hint: 'Hamster Hub',
-    },
-  ];
-
   const handleOpenPanel = (panel: Exclude<MenuPanel, null>) => {
     onUiClick?.('select');
     if (panel === 'episodes') {
@@ -452,8 +433,8 @@ export function StartScreen({
   };
 
   return (
-    <main className="relative flex min-h-dvh flex-col justify-start gap-4 overflow-hidden bg-zinc-950 text-foreground md:justify-between md:gap-0">
-      {/* Full-bleed dark VHS midnight backdrops — lazy-mounted for active/hovered episodes */}
+    <main className="relative flex min-h-dvh flex-col justify-between overflow-hidden bg-background text-foreground">
+      {/* Full-bleed atmospheric key art — visible on right & upper canvas */}
       {visibleBackgrounds.map((bgUrl) => {
         const isActive = bgUrl === activeBackground;
         return (
@@ -467,14 +448,14 @@ export function StartScreen({
           />
         );
       })}
-      {/* Dark atmospheric vignette for razor-sharp text contrast */}
+      {/* Directional Film Noir scrim: key art visible upper-center & right, crisp text ground left & bottom */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-r from-zinc-950/90 via-zinc-950/65 to-zinc-950/90"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-t from-[#060607]/90 via-[#060607]/30 to-[#060607]/15 md:bg-[linear-gradient(90deg,rgba(6,6,7,0.82)_0%,rgba(6,6,7,0.32)_42%,rgba(6,6,7,0.08)_76%,rgba(6,6,7,0.40)_100%)]"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-t from-zinc-950 via-transparent to-zinc-950/80"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-t from-[#060607]/92 via-[#060607]/25 via-35% to-transparent"
       />
 
       {/* Optional VHS CRT scanlines & top tracking strip */}
@@ -482,7 +463,7 @@ export function StartScreen({
         <>
           <div
             aria-hidden="true"
-            className="ivoice-vhs-scanlines pointer-events-none fixed inset-0 z-10"
+            className="ivoice-vhs-scanlines pointer-events-none fixed inset-0 z-10 opacity-35"
           />
           <div
             aria-hidden="true"
@@ -500,30 +481,27 @@ export function StartScreen({
         />
       )}
 
-      {/* Top HUD Bar */}
-      <header className="relative z-20 mx-auto flex w-full max-w-5xl items-center justify-between px-6 pt-6 sm:px-8">
-        <div className="flex items-center gap-2 font-mono text-xs text-zinc-300">
-          {activePanel !== null && (
-            <>
-              <span>
-                {activePanel === 'episodes'
-                  ? `iVoice · ${blueprint.openingTurn.clockTime}`
-                  : 'iVoice'}
-              </span>
-              <span className="hidden text-muted-foreground sm:inline">·</span>
-            </>
-          )}
-          <span className="hidden items-center gap-2 text-muted-foreground sm:inline-flex">
-            <Headphones className="h-4 w-4" aria-hidden="true" />
+      {/* Corner-Only Title Chrome */}
+      <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-5 sm:px-10 sm:pt-7">
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-accent"
+          />
+          <span className="font-mono tabular-nums text-foreground/85">
+            {blueprint.openingTurn.clockTime}
+          </span>
+          <span className="hidden items-center gap-1.5 border-l border-border pl-3 sm:inline-flex">
+            <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
             <span>แนะนำใส่หูฟัง</span>
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="icon"
             aria-pressed={options.menuAmbience}
             onClick={() => {
               onUiClick?.('select');
@@ -537,92 +515,278 @@ export function StartScreen({
                 ? 'ปิดเสียงบรรยากาศหน้าเมนู'
                 : 'เปิดเสียงบรรยากาศหน้าเมนู'
             }
-            className="min-h-[44px] min-w-[44px] border border-border bg-zinc-950/85 font-mono text-xs text-zinc-200"
+            className="min-h-[44px] min-w-[44px] text-muted-foreground hover:bg-white/5 hover:text-foreground"
           >
             {options.menuAmbience ? (
-              <Volume2 className="h-4 w-4 text-zinc-200" aria-hidden="true" />
+              <Volume2 className="h-4 w-4 text-foreground" aria-hidden="true" />
             ) : (
-              <VolumeX
-                className="h-4 w-4 text-muted-foreground"
-                aria-hidden="true"
-              />
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
             )}
-            <span className="hidden sm:inline">
-              {options.menuAmbience ? 'เสียงบรรยากาศ' : 'ปิดเสียง'}
-            </span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => handleOpenPanel('options')}
+            aria-label="ตั้งค่า (Options)"
+            className="min-h-[44px] min-w-[44px] text-muted-foreground hover:bg-white/5 hover:text-foreground"
+          >
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       </header>
 
-      {/* Center Two-Column Stage */}
-      <section className="relative z-20 mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-6 px-6 py-4 md:grid-cols-12 md:gap-8 md:py-8 sm:px-8">
-        {/* Left Column: Brand Intro on Main Menu, Episode Preview in Episodes (compacted on mobile when panel is open) */}
-        <div
-          className={`flex-col gap-3 md:col-span-7 ${
-            activePanel !== null ? 'hidden md:flex' : 'flex'
-          }`}
-        >
-          <span className="font-mono text-xs tracking-[0.22em] text-zinc-300 uppercase">
-            {activePanel === 'episodes' && blueprint.theme
-              ? STORY_THEME_LABELS[blueprint.theme]
-              : 'An Episodic Audio Horror'}
-          </span>
-
-          <h1 className="ivoice-title-crt text-5xl font-black tracking-tighter text-foreground sm:text-6xl md:text-7xl">
-            iVoice
-          </h1>
-
+      {/* Main Content Area: Classic Lower-Left Title Screen OR Noir Overlay */}
+      <section className="relative z-20 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-end px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-10 sm:px-10 sm:pb-10">
+        {activePanel === null ? (
           <div
-            key={activePanel === 'episodes' ? `ep-${blueprint.id}` : 'brand-intro'}
-            className="ivoice-fade-in flex flex-col gap-2"
+            key="menu-home"
+            className="ivoice-panel-enter flex w-full flex-col gap-5 md:gap-8"
           >
-            <p className="text-sm font-semibold tracking-wide text-red-400 sm:text-base">
-              {activePanel === 'episodes'
-                ? blueprint.title
-                : 'ละครวิทยุสยองขวัญที่คุณกำหนดชะตาด้วยเสียง'}
-            </p>
+            {/* Editorial Split: Brand + 3 Menu Commands Left, Active Tape Dossier Right */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end md:gap-x-10 md:gap-y-6">
+              <div className="md:col-span-6 md:row-start-1">
+                <h1 className="font-serif text-5xl font-semibold tracking-[0.03em] text-foreground leading-none sm:text-6xl md:text-7xl">
+                  iVoice
+                </h1>
+              </div>
 
-            <p className="max-w-md text-sm leading-relaxed text-zinc-300">
-              {activePanel === 'episodes'
-                ? blueprint.premise
-                : 'สวมหูฟัง เปิดไมค์ แล้วก้าวเข้าไปอยู่ในเหตุการณ์จริง — ทุกคำพูด คำถาม และการตัดสินใจของคุณจะเปลี่ยนเรื่องราวสดๆ ในเวลา 15 นาที'}
-            </p>
-
-            {activePanel === 'episodes' && blueprint.goal && (
-              <p className="mt-1 max-w-md border-l border-red-800/80 pl-3 text-xs leading-relaxed text-muted-foreground">
-                <span className="font-medium text-zinc-200">เป้าหมาย: </span>
-                {blueprint.goal}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Right Column: Main Menu OR Active Sub-Panel */}
-        <div className="md:col-span-5">
-          {activePanel === null ? (
-            <div
-              key="menu-home"
-              className="ivoice-panel-enter flex flex-col gap-6 md:pl-8"
-            >
-              {/* Direct Play / Continue Clarity Card */}
-              <div className="flex flex-col gap-3 rounded-md border border-border bg-card/90 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    ตอนที่เลือกอยู่
+              {/* Right-Side Tape Dossier (above menu on mobile, right column on desktop) */}
+              <div className="order-2 md:order-none md:col-span-5 md:col-start-8 md:row-start-1 md:row-span-2 md:self-end">
+                <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+                  <span className="font-mono text-xs tracking-[0.14em] text-muted-foreground tabular-nums">
+                    TAPE {String(activeEpisodeIndex + 1).padStart(2, '0')} /{' '}
+                    {String(allSummaries.length).padStart(2, '0')}
                   </span>
-                  {savedRun && (
-                    <Badge variant="crimson">
-                      เล่นต่อ · {savedRun.gameState.clockTime}
-                    </Badge>
+                  {allSummaries.length > 1 && (
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        aria-label="ตลับก่อนหน้า"
+                        onMouseEnter={() => onUiClick?.('hover')}
+                        onClick={() => handleStepStory(-1)}
+                        className={`inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground ${FOCUS_RING}`}
+                      >
+                        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="ตลับถัดไป"
+                        onMouseEnter={() => onUiClick?.('hover')}
+                        onClick={() => handleStepStory(1)}
+                        className={`inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground ${FOCUS_RING}`}
+                      >
+                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
                   )}
                 </div>
-                <p className="text-sm font-semibold text-foreground">
-                  {blueprint.title}
-                </p>
-                <VisualModeToggle
-                  label="โหมดการแสดงผล"
-                  onSelect={() => onUiClick?.('select')}
-                />
+
+                <div
+                  key={`ep-${blueprint.id}`}
+                  className="ivoice-fade-in flex flex-col gap-1.5 pt-2.5"
+                >
+                  <div className="flex flex-wrap items-baseline gap-2.5">
+                    <p className="text-base font-medium text-foreground sm:text-lg">
+                      {blueprint.title}
+                    </p>
+                    {blueprint.theme && (
+                      <span className="text-xs text-muted-foreground">
+                        {STORY_THEME_LABELS[blueprint.theme]}
+                      </span>
+                    )}
+                  </div>
+                  <p className="hidden text-sm leading-relaxed text-[#c6c0b4] md:line-clamp-3 md:block">
+                    {blueprint.premise}
+                  </p>
+                </div>
+              </div>
+
+              {/* Strictly 3 Clean Vertical Classic Horror Menu Commands */}
+              <nav
+                aria-label="เมนูหลัก"
+                className="order-3 flex flex-col items-start gap-1 md:order-none md:col-span-6 md:row-start-2"
+              >
+                {savedRun ? (
+                  <div className="flex flex-wrap items-center gap-4">
+                    <button
+                      type="button"
+                      aria-label="เล่นต่อ"
+                      onMouseEnter={() => onUiClick?.('hover')}
+                      onClick={() => {
+                        onUiClick?.('select');
+                        onResume(savedRun, blueprint);
+                      }}
+                      className={`group flex min-h-[48px] cursor-pointer items-center gap-3 border-l-2 border-accent pl-3.5 text-left text-lg font-semibold text-foreground transition-all duration-150 ease-out hover:translate-x-1 sm:text-xl ${FOCUS_RING}`}
+                    >
+                      <span>เล่นต่อ</span>
+                      <span className="font-mono text-xs font-normal text-muted-foreground tabular-nums">
+                        {savedRun.gameState.clockTime}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onMouseEnter={() => onUiClick?.('hover')}
+                      onClick={() => {
+                        onUiClick?.('select');
+                        onNewGame(blueprint);
+                      }}
+                      className={`min-h-[44px] cursor-pointer px-2 text-xs text-muted-foreground transition-colors hover:text-foreground ${FOCUS_RING}`}
+                    >
+                      เริ่มเรื่องใหม่
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onMouseEnter={() => onUiClick?.('hover')}
+                    onClick={() => {
+                      onUiClick?.('select');
+                      onNewGame(blueprint);
+                    }}
+                    className={`flex min-h-[48px] cursor-pointer items-center border-l-2 border-accent pl-3.5 text-left text-lg font-semibold text-foreground transition-all duration-150 ease-out hover:translate-x-1 sm:text-xl ${FOCUS_RING}`}
+                  >
+                    เริ่มฟังเทป
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  aria-label="เลือกตลับเทป (Episodes)"
+                  onMouseEnter={() => onUiClick?.('hover')}
+                  onClick={() => handleOpenPanel('episodes')}
+                  className={`flex min-h-[48px] cursor-pointer items-center gap-3 border-l-2 border-transparent pl-3.5 text-left text-lg font-medium text-muted-foreground transition-all duration-150 ease-out hover:translate-x-1 hover:border-accent hover:text-foreground sm:text-xl ${FOCUS_RING}`}
+                >
+                  <span>เลือกตลับเทป</span>
+                  {hasAnySavedRun && !savedRun && (
+                    <span className="text-xs font-normal text-red-400">
+                      มีเซฟค้าง
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="เล่นกับเพื่อน (Co-op)"
+                  onMouseEnter={() => onUiClick?.('hover')}
+                  onClick={() => openMultiplayer(blueprint.id)}
+                  className={`flex min-h-[48px] cursor-pointer items-center border-l-2 border-transparent pl-3.5 text-left text-lg font-medium text-muted-foreground transition-all duration-150 ease-out hover:translate-x-1 hover:border-accent hover:text-foreground sm:text-xl ${FOCUS_RING}`}
+                >
+                  เล่นกับเพื่อน
+                </button>
+              </nav>
+            </div>
+
+            {/* Full-Width Footer Bar: Quiet Auxiliary Links Left, Minimal Display Toggle Right */}
+            <div className="flex flex-col-reverse gap-1 border-t border-border/60 pt-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  disabled={!micSupported}
+                  aria-disabled={!micSupported}
+                  aria-label="Driving Mode · โหมดขับรถ"
+                  onMouseEnter={() => {
+                    if (micSupported) onUiClick?.('hover');
+                  }}
+                  onClick={() => {
+                    if (!micSupported) return;
+                    onUiClick?.('select');
+                    if (savedRun) {
+                      onResume(savedRun, blueprint, { drivingMode: true });
+                    } else {
+                      onNewGame(blueprint, { drivingMode: true });
+                    }
+                  }}
+                  className={`min-h-[44px] transition-colors ${
+                    micSupported
+                      ? 'cursor-pointer hover:text-foreground'
+                      : 'cursor-not-allowed opacity-45'
+                  } ${FOCUS_RING}`}
+                >
+                  โหมดขับรถ
+                </button>
+                <button
+                  type="button"
+                  aria-label="วิธีเล่น (How to Play)"
+                  onClick={() => handleOpenPanel('howto')}
+                  className={`min-h-[44px] cursor-pointer transition-colors hover:text-foreground ${FOCUS_RING}`}
+                >
+                  วิธีเล่น
+                </button>
+                <button
+                  type="button"
+                  aria-label="เครดิต (Credits)"
+                  onClick={() => handleOpenPanel('credits')}
+                  className={`min-h-[44px] cursor-pointer transition-colors hover:text-foreground ${FOCUS_RING}`}
+                >
+                  เครดิต
+                </button>
+                <Link
+                  href="/sdk"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 transition-colors hover:text-foreground ${FOCUS_RING}`}
+                >
+                  <Code2 className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
+                  <span>SDK</span>
+                </Link>
+              </div>
+
+              <VisualModeToggle
+                variant="minimal"
+                onSelect={() => onUiClick?.('select')}
+              />
+            </div>
+          </div>
+        ) : (
+          /* Noir Overlay Panels (Episodes Archive, How to Play, Options, Credits) */
+          <div
+            key={activePanel}
+            role="region"
+            aria-label={PANEL_TITLES[activePanel]}
+            className="ivoice-panel-enter my-auto flex max-w-xl flex-col gap-4 rounded-[2px] border border-border bg-[#060607]/95 p-5 sm:p-6"
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h2 className="font-serif text-xl font-semibold tracking-wide text-foreground">
+                {PANEL_TITLES[activePanel]}
+              </h2>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleClosePanel}
+                className="min-h-[44px] text-xs text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                กลับ
+              </Button>
+            </div>
+
+            {/* EPISODES / TAPE ARCHIVE PANEL */}
+            {activePanel === 'episodes' && (
+              <div className="flex flex-col gap-4">
+                <div className="-mr-1 max-h-[min(320px,38vh)] overflow-y-auto pr-1">
+                  <StorySelector
+                    stories={allSummaries}
+                    selectedId={blueprint.id}
+                    savedStoryIds={savedStoryIds}
+                    customStoryIds={customStoryIds}
+                    onSelect={handleStorySelect}
+                    onHover={handleStoryHover}
+                    onDeleteCustomStory={handleDeleteCustomStory}
+                  />
+                </div>
+
+                {/* Selected Episode Goal & Synopsis */}
+                <div className="border-l-2 border-accent pl-3 text-xs leading-relaxed">
+                  <p className="font-medium text-foreground">{blueprint.title}</p>
+                  <p className="mt-0.5 text-[#b8b2a6]">{blueprint.premise}</p>
+                  {blueprint.goal && (
+                    <p className="mt-1 text-muted-foreground">
+                      <span className="text-foreground">เป้าหมาย: </span>
+                      {blueprint.goal}
+                    </p>
+                  )}
+                </div>
+
                 <div className="flex flex-col gap-2 sm:flex-row">
                   {savedRun ? (
                     <>
@@ -635,8 +799,7 @@ export function StartScreen({
                           onResume(savedRun, blueprint);
                         }}
                       >
-                        <Play className="h-4 w-4" aria-hidden="true" />
-                        เล่นต่อ
+                        เล่นต่อ ({savedRun.gameState.clockTime})
                       </Button>
                       <Button
                         type="button"
@@ -660,570 +823,316 @@ export function StartScreen({
                         onNewGame(blueprint);
                       }}
                     >
-                      <Play className="h-4 w-4" aria-hidden="true" />
-                      เริ่มฟังเทป
+                      ฟังเทปนี้
                     </Button>
                   )}
                 </div>
-              </div>
 
-              <nav
-                aria-label="เมนูหลัก"
-                className="flex flex-col items-start gap-2"
-              >
-                {menuItems.map((item) => {
-                  const showContinue = item.id === 'episodes' && hasAnySavedRun;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onMouseEnter={() => onUiClick?.('hover')}
-                      onClick={() => handleOpenPanel(item.id)}
-                      className={`group flex min-h-[44px] w-full cursor-pointer flex-col items-start rounded-r-md border-l-2 border-transparent py-2 pl-3 text-left transition-[transform,border-color,color] duration-150 ease-out hover:translate-x-1 hover:border-accent motion-reduce:transition-none motion-reduce:hover:translate-x-0 ${FOCUS_RING}`}
-                    >
-                      <span className="flex items-baseline gap-3">
-                        <span className="text-2xl font-bold tracking-tight text-zinc-100 transition-colors duration-150 group-hover:text-white sm:text-3xl">
-                          {item.label}
-                        </span>
-                        {showContinue && (
-                          <span className="font-mono text-xs font-medium text-red-400">
-                            เล่นต่อ
-                          </span>
-                        )}
-                      </span>
-                      <span className="text-xs text-muted-foreground transition-colors duration-150 group-hover:text-zinc-300">
-                        {item.hint}
-                      </span>
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
-          ) : (
-            <div
-              key={activePanel}
-              role="region"
-              aria-label={PANEL_TITLES[activePanel]}
-              className="ivoice-panel-enter flex flex-col gap-4 rounded-md border border-border bg-card/95 p-4 sm:p-6"
-            >
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                <h2 className="text-lg font-semibold tracking-tight text-foreground">
-                  {PANEL_TITLES[activePanel]}
-                </h2>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleClosePanel}
-                  className="min-h-[44px] text-xs text-muted-foreground"
-                >
-                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                  กลับ
-                </Button>
-              </div>
-
-              {/* EPISODES PANEL */}
-              {activePanel === 'episodes' && (
-                <div className="flex flex-col gap-4">
-                  {/* Long tape lists scroll inside the panel instead of pushing the page off-screen */}
-                  <div className="-mr-1 max-h-[min(340px,36vh)] overflow-y-auto pr-1">
-                    <StorySelector
-                      stories={allSummaries}
-                      selectedId={blueprint.id}
-                      savedStoryIds={savedStoryIds}
-                      customStoryIds={customStoryIds}
-                      onSelect={handleStorySelect}
-                      onHover={handleStoryHover}
-                      onDeleteCustomStory={handleDeleteCustomStory}
-                    />
-                  </div>
-
-                  {/* Mobile Synopsis Preview (visible only when left column is hidden on mobile) */}
-                  <div className="rounded-md border border-border bg-zinc-950/80 p-3 md:hidden">
-                    <p className="text-xs leading-relaxed text-zinc-300">
-                      {blueprint.premise}
-                    </p>
-                    {blueprint.goal && (
-                      <p className="mt-1.5 border-l border-red-800/80 pl-2 text-xs text-muted-foreground">
-                        <span className="font-medium text-zinc-200">เป้าหมาย: </span>
-                        {blueprint.goal}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Primary CTA placed below list for natural thumb reach */}
-                  <div className="flex flex-col gap-2">
-                    {savedRun ? (
-                      <div className="flex flex-col gap-2 sm:flex-row">
-                        <Button
-                          type="button"
-                          variant="default"
-                          className="h-12 min-h-[48px] flex-1"
-                          onClick={() => {
-                            onUiClick?.('select');
-                            onResume(savedRun, blueprint);
-                          }}
-                        >
-                          <Play className="h-4 w-4" aria-hidden="true" />
-                          เล่นต่อ ({savedRun.gameState.clockTime})
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          className="h-12 min-h-[48px] flex-1"
-                          onClick={() => {
-                            onUiClick?.('select');
-                            onNewGame(blueprint);
-                          }}
-                        >
-                          เริ่มเรื่องใหม่
-                        </Button>
-                      </div>
+                <div className="flex flex-col gap-2 border-t border-border pt-3">
+                  <button
+                    type="button"
+                    aria-expanded={showGenerator}
+                    onClick={() => {
+                      onUiClick?.('select');
+                      setShowGenerator((v) => !v);
+                    }}
+                    className={`flex min-h-[44px] cursor-pointer items-center gap-2 px-1 text-left text-xs text-foreground transition-colors hover:text-white ${FOCUS_RING}`}
+                  >
+                    {showGenerator ? (
+                      <Minus className="h-4 w-4 text-accent" aria-hidden="true" />
                     ) : (
-                      <Button
-                        type="button"
-                        variant="default"
-                        className="h-12 min-h-[48px] w-full"
-                        onClick={() => {
-                          onUiClick?.('select');
-                          onNewGame(blueprint);
+                      <Plus className="h-4 w-4 text-accent" aria-hidden="true" />
+                    )}
+                    <span>สร้างตอนใหม่ตามใจคุณ</span>
+                  </button>
+
+                  {showGenerator && (
+                    <div ref={generatorContainerRef}>
+                      <CustomEpisodeStudio
+                        onGenerated={(bp) => {
+                          setSelectedId(bp.id);
+                          ensureBackgroundLoaded(getStoryBackgroundImage(bp));
                         }}
-                      >
-                        <Play className="h-4 w-4" aria-hidden="true" />
-                        เริ่มฟังเทป
-                      </Button>
-                    )}
-                  </div>
+                        onPlaySolo={(bp) => {
+                          setSelectedId(bp.id);
+                          onNewGame(bp);
+                        }}
+                        onPlayCoop={
+                          onOpenMultiplayer || onMultiplayer
+                            ? (bp) => {
+                                setSelectedId(bp.id);
+                                openMultiplayer(bp.id);
+                              }
+                            : undefined
+                        }
+                        onUnauthorized={() => setNeedsPasscode(true)}
+                        onUiClick={onUiClick}
+                      />
+                    </div>
+                  )}
 
-                  <div className="flex flex-col gap-2 border-t border-zinc-800 pt-3">
-                    <button
+                  {/* Story Cartridge JSON Export / Import */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
                       type="button"
-                      aria-expanded={showGenerator}
-                      onClick={() => {
-                        onUiClick?.('select');
-                        setShowGenerator((v) => !v);
-                      }}
-                      className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-zinc-200 transition-colors duration-150 hover:bg-zinc-900 hover:text-white ${FOCUS_RING}`}
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleExportCartridge}
+                      className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
                     >
-                      {showGenerator ? (
-                        <Minus
-                          className="h-4 w-4 text-red-500"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Plus
-                          className="h-4 w-4 text-red-500"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span>สร้างตอนใหม่ตามใจคุณ</span>
-                    </button>
-
-                    {showGenerator && (
-                      <div ref={generatorContainerRef}>
-                        <CustomEpisodeStudio
-                          onGenerated={(bp) => {
-                            setSelectedId(bp.id);
-                            ensureBackgroundLoaded(getStoryBackgroundImage(bp));
-                          }}
-                          onPlaySolo={(bp) => {
-                            setSelectedId(bp.id);
-                            onNewGame(bp);
-                          }}
-                          onPlayCoop={
-                            onOpenMultiplayer || onMultiplayer
-                              ? (bp) => {
-                                  setSelectedId(bp.id);
-                                  openMultiplayer(bp.id);
-                                }
-                              : undefined
-                          }
-                          onUnauthorized={() => setNeedsPasscode(true)}
-                          onUiClick={onUiClick}
-                        />
-                      </div>
-                    )}
-
-                    {/* Story Cartridge JSON Export / Import */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleExportCartridge}
-                        className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                        ส่งออกตลับ (.json)
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => importInputRef.current?.click()}
-                        className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                        นำเข้าตลับ (.json)
-                      </Button>
-                      <input
-                        ref={importInputRef}
-                        type="file"
-                        accept=".json,application/json"
-                        onChange={(e) => void handleImportCartridgeFile(e)}
-                        className="hidden"
-                        aria-label="นำเข้าไฟล์ตลับเรื่อง JSON"
-                      />
-                    </div>
-                    {cartridgeNotice && (
-                      <p
-                        role="status"
-                        className={`text-xs ${
-                          cartridgeNotice.tone === 'error'
-                            ? 'text-red-400'
-                            : 'text-zinc-200'
-                        }`}
-                      >
-                        {cartridgeNotice.text}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* MODE PANEL */}
-              {activePanel === 'mode' && (
-                <div className="flex flex-col gap-3">
-                  <button
-                    type="button"
-                    onMouseEnter={() => onUiClick?.('hover')}
-                    onClick={() => {
-                      onUiClick?.('select');
-                      if (savedRun) {
-                        onResume(savedRun, blueprint, { drivingMode: false });
-                      } else {
-                        onNewGame(blueprint, { drivingMode: false });
-                      }
-                    }}
-                    className={`flex min-h-[44px] cursor-pointer flex-col gap-1 rounded-md border border-border bg-zinc-950/90 p-4 text-left transition-colors duration-150 hover:border-red-800 ${FOCUS_RING}`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                        <Headphones
-                          className="h-4 w-4 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        Solo · เล่นคนเดียว
-                      </span>
-                      <Badge variant="muted">1P</Badge>
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                      ฟังเทปและโต้ตอบกับตัวละครแบบ 1st-Person เต็มอารมณ์
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onMouseEnter={() => onUiClick?.('hover')}
-                    onClick={() => openMultiplayer(blueprint.id)}
-                    className={`flex min-h-[44px] cursor-pointer flex-col gap-1 rounded-md border border-border bg-zinc-950/90 p-4 text-left transition-colors duration-150 hover:border-red-800 ${FOCUS_RING}`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                        <Users
-                          className="h-4 w-4 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        Co-op · เล่นกับเพื่อน
-                      </span>
-                      <Badge variant="muted">2–4P</Badge>
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                      สร้างห้องหรือใส่รหัส 4 ตัว ฟังเทปพร้อมกันแล้วให้ AI ร้อยเรียงการกระทำทุกคน
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!micSupported}
-                    aria-disabled={!micSupported}
-                    onMouseEnter={() => {
-                      if (micSupported) onUiClick?.('hover');
-                    }}
-                    onClick={() => {
-                      if (!micSupported) return;
-                      onUiClick?.('select');
-                      if (savedRun) {
-                        onResume(savedRun, blueprint, { drivingMode: true });
-                      } else {
-                        onNewGame(blueprint, { drivingMode: true });
-                      }
-                    }}
-                    className={`flex min-h-[44px] flex-col gap-1 rounded-md border border-border bg-zinc-950/90 p-4 text-left transition-colors duration-150 ${
-                      micSupported
-                        ? 'cursor-pointer hover:border-red-800'
-                        : 'cursor-not-allowed opacity-50'
-                    } ${FOCUS_RING}`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                        <Car
-                          className="h-4 w-4 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        Driving Mode · โหมดขับรถ
-                      </span>
-                      <Badge variant="muted">
-                        {micSupported ? 'Hands-Free' : 'ต้องใช้ไมค์'}
-                      </Badge>
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                      {micSupported
-                        ? 'หลับตาฟังหรือเล่นระหว่างเดินทาง แตะกลางจอเพื่อพูดได้เลย'
-                        : 'เบราว์เซอร์นี้ไม่รองรับการสั่งงานด้วยเสียง (Web Speech) จึงไม่สามารถใช้โหมดขับรถได้'}
-                    </span>
-                  </button>
-                </div>
-              )}
-
-              {/* HOW TO PLAY PANEL */}
-              {activePanel === 'howto' && (
-                <div className="flex flex-col gap-4 text-xs">
-                  <ol className="flex flex-col gap-2.5">
-                    <li className="rounded-md border border-border bg-zinc-950/90 p-3">
-                      <p className="font-medium text-foreground">
-                        1. ใส่หูฟังแล้วฟังเบาะแสจากเสียง
-                      </p>
-                      <p className="mt-1 leading-relaxed text-muted-foreground">
-                        เกมออกแบบให้ฟังเสียงรอบทิศทางและโทนเสียงตัวละครเป็นหลัก
-                        คำพูดขัดกันและเสียงพื้นหลังคือเบาะแสจริง
-                      </p>
-                    </li>
-                    <li className="rounded-md border border-border bg-zinc-950/90 p-3">
-                      <p className="font-medium text-foreground">
-                        2. โต้ตอบได้อิสระ — ไม่บังคับตามตัวเลือก
-                      </p>
-                      <p className="mt-1 leading-relaxed text-muted-foreground">
-                        กดเลือกแนวทางที่แนะนำ หรือกดไมค์พูด/พิมพ์ทำอะไรนอกกรอบก็ได้
-                        (ซักถาม จับพิรุธ ตรวจของ หรือหนี) AI จะจำลองผลลัพธ์จริงพร้อมราคา
-                      </p>
-                    </li>
-                    <li className="rounded-md border border-border bg-zinc-950/90 p-3">
-                      <p className="font-medium text-foreground">
-                        3. แข่งกับเวลา 15 นาที เพื่อปลดล็อกฉากจบ
-                      </p>
-                      <p className="mt-1 leading-relaxed text-muted-foreground">
-                        แต่ละตอนมีหลายฉากจบ (True / Survival / Dark Twist / Secret)
-                        เปิดปุ่ม “บันทึก” ดูเป้าหมาย ของติดตัว และเบาะแสที่พบได้ตลอด
-                      </p>
-                    </li>
-                  </ol>
-
-                  <div className="rounded-md border border-border bg-zinc-950/90 p-3">
-                    <p className="mb-2 font-medium text-foreground">
-                      ปุ่มลัดบนคอมพิวเตอร์
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                      <span>
-                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
-                          1–3
-                        </kbd>{' '}
-                        เลือกตัวเลือก
-                      </span>
-                      <span>
-                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
-                          Space
-                        </kbd>{' '}
-                        กดค้างพูด
-                      </span>
-                      <span>
-                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
-                          N
-                        </kbd>{' '}
-                        เปิด/ปิดบันทึก
-                      </span>
-                      <span>
-                        <kbd className="rounded border border-zinc-700 bg-card px-1.5 py-0.5 font-mono text-zinc-200">
-                          M
-                        </kbd>{' '}
-                        ปิด/เปิดเสียง
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* OPTIONS PANEL */}
-              {activePanel === 'options' && (
-                <div className="flex flex-col gap-4 text-sm">
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                      <label
-                        htmlFor="opt-volume"
-                        className="flex items-center gap-2 text-xs font-medium text-zinc-200"
-                      >
-                        <Volume2
-                          className="h-4 w-4 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        ระดับเสียงหลัก (Master Volume)
-                      </label>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {Math.round(options.masterVolume * 100)}%
-                      </span>
-                    </div>
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      ส่งออกตลับ (.json)
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => importInputRef.current?.click()}
+                      className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      นำเข้าตลับ (.json)
+                    </Button>
                     <input
-                      id="opt-volume"
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={Math.round(options.masterVolume * 100)}
-                      onChange={(e) =>
-                        handleVolumeSlider(Number(e.target.value) / 100)
-                      }
-                      aria-label="ระดับเสียงหลัก"
-                      className={`ivoice-range w-full cursor-pointer ${FOCUS_RING}`}
+                      ref={importInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => void handleImportCartridgeFile(e)}
+                      className="hidden"
+                      aria-label="นำเข้าไฟล์ตลับเรื่อง JSON"
                     />
                   </div>
+                  {cartridgeNotice && (
+                    <p
+                      role="status"
+                      className={`text-xs ${
+                        cartridgeNotice.tone === 'error'
+                          ? 'text-red-400'
+                          : 'text-foreground'
+                      }`}
+                    >
+                      {cartridgeNotice.text}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
-                  <VisualModeToggle
-                    label="โหมดการแสดงผล"
-                    description="เลือกฟังเสียงล้วนแบบมืดสนิท หรือเปิดภาพฉากพร้อมแผนที่ย่อ"
-                    onSelect={() => onUiClick?.('select')}
-                    className="border-t border-zinc-800 pt-3"
-                  />
+            {/* HOW TO PLAY PANEL */}
+            {activePanel === 'howto' && (
+              <div className="flex flex-col gap-4 text-xs">
+                <ol className="flex flex-col gap-3">
+                  <li className="border-l-2 border-border pl-3">
+                    <p className="font-medium text-foreground">
+                      1. ใส่หูฟังแล้วฟังเบาะแสจากเสียง
+                    </p>
+                    <p className="mt-1 leading-relaxed text-muted-foreground">
+                      เกมออกแบบให้ฟังเสียงรอบทิศทางและโทนเสียงตัวละครเป็นหลัก
+                      คำพูดขัดกันและเสียงพื้นหลังคือเบาะแสจริง
+                    </p>
+                  </li>
+                  <li className="border-l-2 border-border pl-3">
+                    <p className="font-medium text-foreground">
+                      2. โต้ตอบได้อิสระ — ไม่บังคับตามตัวเลือก
+                    </p>
+                    <p className="mt-1 leading-relaxed text-muted-foreground">
+                      กดเลือกแนวทางที่แนะนำ หรือกดไมค์พูด/พิมพ์ทำอะไรนอกกรอบก็ได้
+                      AI จะจำลองผลลัพธ์จริงพร้อมราคา
+                    </p>
+                  </li>
+                  <li className="border-l-2 border-border pl-3">
+                    <p className="font-medium text-foreground">
+                      3. แข่งกับเวลา 15 นาที เพื่อปลดล็อกฉากจบ
+                    </p>
+                    <p className="mt-1 leading-relaxed text-muted-foreground">
+                      แต่ละตอนมีหลายฉากจบ เปิดดูเป้าหมาย ของติดตัว
+                      และเบาะแสที่พบได้ตลอดระหว่างเล่น
+                    </p>
+                  </li>
+                </ol>
 
-                  <div className="flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
-                    <div>
-                      <p className="text-xs font-medium text-zinc-200">
-                        เสียงบรรยากาศหน้าเมนู
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        เสียงฝนคลอเบาๆ และเสียงคลิกเทป
-                      </p>
-                    </div>
-                    <OptionSwitch
-                      checked={options.menuAmbience}
-                      ariaLabel="สลับเสียงบรรยากาศหน้าเมนู"
-                      onToggle={() => {
-                        onUiClick?.('select');
-                        const next = !options.menuAmbience;
-                        updateGameOptions({ menuAmbience: next });
-                        ambienceStartedRef.current = next;
-                        onMenuAmbienceToggle?.(next);
-                      }}
-                    />
+                <div className="border-t border-border pt-3">
+                  <p className="mb-2 font-medium text-foreground">
+                    ปุ่มลัดบนคอมพิวเตอร์
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+                    <span>
+                      <kbd className="rounded-[2px] border border-border bg-card px-1.5 py-0.5 font-mono text-foreground">
+                        1–3
+                      </kbd>{' '}
+                      เลือกตัวเลือก
+                    </span>
+                    <span>
+                      <kbd className="rounded-[2px] border border-border bg-card px-1.5 py-0.5 font-mono text-foreground">
+                        Space
+                      </kbd>{' '}
+                      กดค้างพูด
+                    </span>
+                    <span>
+                      <kbd className="rounded-[2px] border border-border bg-card px-1.5 py-0.5 font-mono text-foreground">
+                        N
+                      </kbd>{' '}
+                      เปิด/ปิดบันทึก
+                    </span>
+                    <span>
+                      <kbd className="rounded-[2px] border border-border bg-card px-1.5 py-0.5 font-mono text-foreground">
+                        M
+                      </kbd>{' '}
+                      ปิด/เปิดเสียง
+                    </span>
                   </div>
+                </div>
+              </div>
+            )}
 
-                  <div className="flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
-                    <div>
-                      <p className="text-xs font-medium text-zinc-200">
-                        เอฟเฟกต์ภาพ VHS / Scanlines
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        เส้นสแกนไลน์และแถบเทปด้านบน
-                      </p>
-                    </div>
-                    <OptionSwitch
-                      checked={options.vhsEffects}
-                      ariaLabel="สลับเอฟเฟกต์ภาพ VHS"
-                      onToggle={() => {
-                        onUiClick?.('select');
-                        updateGameOptions({ vhsEffects: !options.vhsEffects });
-                      }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
-                    <div>
-                      <p className="text-xs font-medium text-zinc-200">
-                        เปิดโหมดขับรถอัตโนมัติ
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {micSupported
-                          ? 'เริ่มเล่นแบบแฮนด์ฟรีทุกครั้งในโหมด Solo'
-                          : 'ต้องใช้เบราว์เซอร์ที่รองรับไมโครโฟน (Web Speech)'}
-                      </p>
-                    </div>
-                    <OptionSwitch
-                      checked={options.defaultDrivingMode}
-                      disabled={!micSupported}
-                      ariaLabel="สลับเปิดโหมดขับรถอัตโนมัติ"
-                      onToggle={() => {
-                        onUiClick?.('select');
-                        updateGameOptions({
-                          defaultDrivingMode: !options.defaultDrivingMode,
-                        });
-                      }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-zinc-800 pt-3 text-xs">
-                    <span className="text-zinc-300">สถานะไมโครโฟน</span>
-                    <span className="inline-flex items-center gap-2 text-muted-foreground">
-                      <span
+            {/* OPTIONS PANEL */}
+            {activePanel === 'options' && (
+              <div className="flex flex-col gap-4 text-sm">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="opt-volume"
+                      className="flex items-center gap-2 text-xs font-medium text-foreground"
+                    >
+                      <Volume2
+                        className="h-4 w-4 text-muted-foreground"
                         aria-hidden="true"
-                        className={`h-2 w-2 rounded-full ${
-                          micSupported ? 'bg-zinc-200' : 'bg-zinc-600'
-                        }`}
                       />
+                      ระดับเสียงหลัก (Master Volume)
+                    </label>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {Math.round(options.masterVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="opt-volume"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(options.masterVolume * 100)}
+                    onChange={(e) =>
+                      handleVolumeSlider(Number(e.target.value) / 100)
+                    }
+                    aria-label="ระดับเสียงหลัก"
+                    className={`ivoice-range w-full cursor-pointer ${FOCUS_RING}`}
+                  />
+                </div>
+
+                <VisualModeToggle
+                  label="โหมดการแสดงผล"
+                  description="เลือกฟังเสียงล้วนแบบมืดสนิท หรือเปิดภาพฉากพร้อมแผนที่ย่อ"
+                  onSelect={() => onUiClick?.('select')}
+                  className="border-t border-border pt-3"
+                />
+
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">
+                      เสียงบรรยากาศหน้าเมนู
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      เสียงฝนคลอเบาๆ และเสียงคลิกเทป
+                    </p>
+                  </div>
+                  <OptionSwitch
+                    checked={options.menuAmbience}
+                    ariaLabel="สลับเสียงบรรยากาศหน้าเมนู"
+                    onToggle={() => {
+                      onUiClick?.('select');
+                      const next = !options.menuAmbience;
+                      updateGameOptions({ menuAmbience: next });
+                      ambienceStartedRef.current = next;
+                      onMenuAmbienceToggle?.(next);
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">
+                      เอฟเฟกต์ภาพ VHS / Scanlines
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      เส้นสแกนไลน์และแถบเทปด้านบน
+                    </p>
+                  </div>
+                  <OptionSwitch
+                    checked={options.vhsEffects}
+                    ariaLabel="สลับเอฟเฟกต์ภาพ VHS"
+                    onToggle={() => {
+                      onUiClick?.('select');
+                      updateGameOptions({ vhsEffects: !options.vhsEffects });
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">
+                      เปิดโหมดขับรถอัตโนมัติ
+                    </p>
+                    <p className="text-xs text-muted-foreground">
                       {micSupported
-                        ? 'พร้อมใช้งาน (Web Speech)'
-                        : 'ไม่รองรับ (ใช้พิมพ์ได้)'}
-                    </span>
+                        ? 'เริ่มเล่นแบบแฮนด์ฟรีทุกครั้งในโหมด Solo'
+                        : 'ต้องใช้เบราว์เซอร์ที่รองรับไมโครโฟน (Web Speech)'}
+                    </p>
                   </div>
+                  <OptionSwitch
+                    checked={options.defaultDrivingMode}
+                    disabled={!micSupported}
+                    ariaLabel="สลับเปิดโหมดขับรถอัตโนมัติ"
+                    onToggle={() => {
+                      onUiClick?.('select');
+                      updateGameOptions({
+                        defaultDrivingMode: !options.defaultDrivingMode,
+                      });
+                    }}
+                  />
                 </div>
-              )}
 
-              {/* CREDITS PANEL */}
-              {activePanel === 'credits' && (
-                <div className="flex flex-col gap-4 py-1">
-                  <div className="border-l-2 border-accent pl-3">
-                    <span className="font-mono text-xs tracking-wider text-muted-foreground uppercase">
-                      Created By
-                    </span>
-                    <p className="mt-1 text-xl font-bold tracking-tight text-foreground">
-                      Hamster Hub
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col gap-2 border-t border-zinc-800 pt-3 text-xs text-muted-foreground">
-                    <p className="font-medium text-zinc-200">
-                      iVoice · Episodic Thai Audio Horror
-                    </p>
-                    <p>
-                      Voice-First Interactive Horror · 1st-Person Co-op &amp;
-                      Hands-Free Driving Experience
-                    </p>
-                  </div>
+                <div className="flex items-center justify-between border-t border-border pt-3 text-xs">
+                  <span className="text-foreground">สถานะไมโครโฟน</span>
+                  <span className="inline-flex items-center gap-2 text-muted-foreground">
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 rounded-full ${
+                        micSupported ? 'bg-foreground' : 'bg-zinc-600'
+                      }`}
+                    />
+                    {micSupported
+                      ? 'พร้อมใช้งาน (Web Speech)'
+                      : 'ไม่รองรับ (ใช้พิมพ์ได้)'}
+                  </span>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+
+            {/* CREDITS PANEL */}
+            {activePanel === 'credits' && (
+              <div className="flex flex-col gap-4 py-1">
+                <div className="border-l-2 border-accent pl-3">
+                  <span className="font-mono text-xs tracking-wider text-muted-foreground uppercase">
+                    Created By
+                  </span>
+                  <p className="mt-1 font-serif text-xl font-semibold text-foreground">
+                    Hamster Hub
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">
+                    iVoice · เกมระทึกขวัญเชิงเสียงภาษาไทย
+                  </p>
+                  <p>
+                    Voice-First Interactive Horror · 1st-Person Co-op &amp;
+                    Hands-Free Driving Experience
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </section>
-
-      {/* Bottom-Left Version & Footer Metadata */}
-      <footer className="relative z-20 mx-auto flex w-full max-w-5xl flex-wrap items-end justify-between gap-3 px-6 pb-6 sm:px-8">
-        <div className="flex flex-col gap-1">
-          <span className="font-mono text-xs text-muted-foreground">v1.0</span>
-          <p className="text-xs text-muted-foreground">
-            Created by <span className="font-semibold text-zinc-200">Hamster Hub</span>
-            <span className="hidden sm:inline">
-              {' '}
-              · กด <code className="font-mono text-zinc-300">Space</code> ค้างเพื่อพูดโต้ตอบในเกม
-            </span>
-          </p>
-        </div>
-
-        <Link
-          href="/sdk"
-          className={`inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border bg-card/85 px-3 py-2 text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-700 hover:text-foreground ${FOCUS_RING}`}
-        >
-          <Code2 className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
-          Plug-in Engine API (/sdk)
-        </Link>
-      </footer>
     </main>
   );
 }

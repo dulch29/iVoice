@@ -51,12 +51,12 @@ export function SecretRoleReveal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="secret-role-reveal-title"
-      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/95 p-4"
+      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#060607]/95 p-4"
     >
       <div
         ref={panelRef}
-        className={`ivoice-panel-enter flex w-full max-w-md flex-col gap-5 rounded-lg border bg-card p-6 ${
-          isSaboteur ? 'border-red-700' : 'border-zinc-700'
+        className={`ivoice-panel-enter flex w-full max-w-md flex-col gap-5 rounded-[2px] border bg-[#0E0E10] p-6 ${
+          isSaboteur ? 'border-red-700' : 'border-border'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -70,10 +70,10 @@ export function SecretRoleReveal({
 
         <div className="flex items-start gap-3">
           <div
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md border ${
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border ${
               isSaboteur
                 ? 'border-red-900/70 bg-red-950/40 text-red-400'
-                : 'border-border bg-zinc-900 text-zinc-200'
+                : 'border-border bg-[#060607] text-zinc-200'
             }`}
           >
             {isSaboteur ? (
@@ -85,7 +85,7 @@ export function SecretRoleReveal({
           <div className="min-w-0 flex-1">
             <h2
               id="secret-role-reveal-title"
-              className={`text-lg font-semibold tracking-tight ${
+              className={`font-serif text-xl font-semibold tracking-wide ${
                 isSaboteur ? 'text-red-400' : 'text-zinc-100'
               }`}
             >
@@ -99,10 +99,10 @@ export function SecretRoleReveal({
 
         {role.intel && (
           <div
-            className={`rounded-md border px-3.5 py-2.5 text-xs leading-relaxed ${
+            className={`rounded-[2px] border px-3.5 py-2.5 text-xs leading-relaxed ${
               isSaboteur
                 ? 'border-red-900/60 bg-red-950/20 text-zinc-200'
-                : 'border-border bg-zinc-950 text-zinc-200'
+                : 'border-border bg-[#060607] text-zinc-200'
             }`}
           >
             <span

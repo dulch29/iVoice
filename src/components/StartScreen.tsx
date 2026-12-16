@@ -24,6 +24,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CustomEpisodeStudio } from '@/components/CustomEpisodeStudio';
+import { EndingsProgress } from '@/components/EndingsProgress';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { VisualModeToggle } from '@/components/stage/VisualModeToggle';
 import { StorySelector } from '@/components/StorySelector';
@@ -227,6 +228,7 @@ export function StartScreen({
       title: story.title,
       subtitle: story.subtitle,
       theme: story.theme,
+      backgroundImage: getStoryBackgroundImage(story),
       endingIds: story.endings.map((e) => e.id),
     }));
     return [...BUILTIN_SUMMARIES, ...customSummaries];
@@ -451,11 +453,19 @@ export function StartScreen({
       {/* Directional Film Noir scrim: key art visible upper-center & right, crisp text ground left & bottom */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-t from-[#060607]/90 via-[#060607]/30 to-[#060607]/15 md:bg-[linear-gradient(90deg,rgba(6,6,7,0.82)_0%,rgba(6,6,7,0.32)_42%,rgba(6,6,7,0.08)_76%,rgba(6,6,7,0.40)_100%)]"
+        className={`pointer-events-none fixed inset-0 transition-opacity duration-500 ${
+          activePanel === 'episodes'
+            ? 'bg-gradient-to-t from-[#060607]/95 via-[#060607]/40 to-[#060607]/45 md:bg-[linear-gradient(90deg,rgba(6,6,7,0.88)_0%,rgba(6,6,7,0.42)_48%,rgba(6,6,7,0.12)_100%)]'
+            : 'bg-gradient-to-t from-[#060607]/90 via-[#060607]/30 to-[#060607]/15 md:bg-[linear-gradient(90deg,rgba(6,6,7,0.82)_0%,rgba(6,6,7,0.32)_42%,rgba(6,6,7,0.08)_76%,rgba(6,6,7,0.40)_100%)]'
+        }`}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-t from-[#060607]/92 via-[#060607]/25 via-35% to-transparent"
+        className={`pointer-events-none fixed inset-0 ${
+          activePanel === 'episodes'
+            ? 'bg-gradient-to-t from-[#060607]/96 via-[#060607]/40 via-35% to-transparent'
+            : 'bg-gradient-to-t from-[#060607]/92 via-[#060607]/25 via-35% to-transparent'
+        }`}
       />
 
       {/* Optional VHS CRT scanlines & top tracking strip */}
@@ -537,7 +547,11 @@ export function StartScreen({
       </header>
 
       {/* Main Content Area: Classic Lower-Left Title Screen OR Noir Overlay */}
-      <section className="relative z-20 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-end px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-10 sm:px-10 sm:pb-10">
+      <section
+        className={`relative z-20 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-end px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-10 sm:pb-10 ${
+          activePanel === 'episodes' ? 'pt-2 sm:pt-4' : 'pt-10'
+        }`}
+      >
         {activePanel === null ? (
           <div
             key="menu-home"
@@ -737,171 +751,168 @@ export function StartScreen({
             </div>
           </div>
         ) : (
-          /* Noir Overlay Panels (Episodes Archive, How to Play, Options, Credits) */
+          /* Noir Overlay Panels (Open Full-Bleed Cinema Showcase for Episodes, Centered Modals for Others) */
           <div
             key={activePanel}
             role="region"
             aria-label={PANEL_TITLES[activePanel]}
-            className="ivoice-panel-enter my-auto flex max-w-xl flex-col gap-4 rounded-[2px] border border-border bg-[#060607]/95 p-5 sm:p-6"
+            className={`ivoice-panel-enter flex w-full flex-col ${
+              activePanel === 'episodes'
+                ? 'flex-1 justify-between gap-4 py-1 sm:gap-6 sm:py-2'
+                : 'my-auto mx-auto max-w-xl gap-5 rounded-[2px] border border-border/80 bg-[#060607]/92 p-5 sm:p-7'
+            }`}
           >
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h2 className="font-serif text-xl font-semibold tracking-wide text-foreground">
-                {PANEL_TITLES[activePanel]}
-              </h2>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleClosePanel}
-                className="min-h-[44px] text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                กลับ
-              </Button>
-            </div>
-
-            {/* EPISODES / TAPE ARCHIVE PANEL */}
-            {activePanel === 'episodes' && (
-              <div className="flex flex-col gap-4">
-                <div className="-mr-1 max-h-[min(320px,38vh)] overflow-y-auto pr-1">
-                  <StorySelector
-                    stories={allSummaries}
-                    selectedId={blueprint.id}
-                    savedStoryIds={savedStoryIds}
-                    customStoryIds={customStoryIds}
-                    onSelect={handleStorySelect}
-                    onHover={handleStoryHover}
-                    onDeleteCustomStory={handleDeleteCustomStory}
-                  />
-                </div>
-
-                {/* Selected Episode Goal & Synopsis */}
-                <div className="border-l-2 border-accent pl-3 text-xs leading-relaxed">
-                  <p className="font-medium text-foreground">{blueprint.title}</p>
-                  <p className="mt-0.5 text-[#b8b2a6]">{blueprint.premise}</p>
-                  {blueprint.goal && (
-                    <p className="mt-1 text-muted-foreground">
-                      <span className="text-foreground">เป้าหมาย: </span>
-                      {blueprint.goal}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  {savedRun ? (
-                    <>
-                      <Button
-                        type="button"
-                        variant="default"
-                        className="h-12 min-h-[48px] flex-1"
-                        onClick={() => {
-                          onUiClick?.('select');
-                          onResume(savedRun, blueprint);
-                        }}
-                      >
-                        เล่นต่อ ({savedRun.gameState.clockTime})
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="h-12 min-h-[48px] flex-1"
-                        onClick={() => {
-                          onUiClick?.('select');
-                          onNewGame(blueprint);
-                        }}
-                      >
-                        เริ่มเรื่องใหม่
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="default"
-                      className="h-12 min-h-[48px] w-full"
-                      onClick={() => {
-                        onUiClick?.('select');
-                        onNewGame(blueprint);
-                      }}
-                    >
-                      ฟังเทปนี้
-                    </Button>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-2 border-t border-border pt-3">
-                  <button
+            {activePanel === 'episodes' ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-3">
+                <div className="flex items-center gap-2">
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleClosePanel}
+                    className="min-h-[44px] px-2 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    กลับ
+                  </Button>
+                  <h2 className="font-serif text-lg font-semibold tracking-wide text-foreground sm:text-xl">
+                    เลือกตลับเทป
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
                     aria-expanded={showGenerator}
                     onClick={() => {
                       onUiClick?.('select');
                       setShowGenerator((v) => !v);
                     }}
-                    className={`flex min-h-[44px] cursor-pointer items-center gap-2 px-1 text-left text-xs text-foreground transition-colors hover:text-white ${FOCUS_RING}`}
+                    className="min-h-[44px] text-xs text-foreground hover:text-white"
                   >
                     {showGenerator ? (
                       <Minus className="h-4 w-4 text-accent" aria-hidden="true" />
                     ) : (
                       <Plus className="h-4 w-4 text-accent" aria-hidden="true" />
                     )}
-                    <span>สร้างตอนใหม่ตามใจคุณ</span>
-                  </button>
+                    สร้างตอนใหม่ตามใจคุณ
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label="ส่งออกตลับ (.json)"
+                    onClick={handleExportCartridge}
+                    className="min-h-[44px] text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    ส่งออก
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label="นำเข้าตลับ (.json)"
+                    onClick={() => importInputRef.current?.click()}
+                    className="min-h-[44px] text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    นำเข้า
+                  </Button>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={(e) => void handleImportCartridgeFile(e)}
+                    className="hidden"
+                    aria-label="นำเข้าไฟล์ตลับเรื่อง JSON"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between border-b border-border/70 pb-3">
+                <h2 className="font-serif text-xl font-semibold tracking-wide text-foreground sm:text-2xl">
+                  {PANEL_TITLES[activePanel]}
+                </h2>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleClosePanel}
+                  className="min-h-[44px] text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  กลับ
+                </Button>
+              </div>
+            )}
 
-                  {showGenerator && (
-                    <div ref={generatorContainerRef}>
-                      <CustomEpisodeStudio
-                        onGenerated={(bp) => {
-                          setSelectedId(bp.id);
-                          ensureBackgroundLoaded(getStoryBackgroundImage(bp));
-                        }}
-                        onPlaySolo={(bp) => {
-                          setSelectedId(bp.id);
-                          onNewGame(bp);
-                        }}
-                        onPlayCoop={
-                          onOpenMultiplayer || onMultiplayer
-                            ? (bp) => {
-                                setSelectedId(bp.id);
-                                openMultiplayer(bp.id);
-                              }
-                            : undefined
-                        }
-                        onUnauthorized={() => setNeedsPasscode(true)}
-                        onUiClick={onUiClick}
-                      />
-                    </div>
-                  )}
-
-                  {/* Story Cartridge JSON Export / Import */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleExportCartridge}
-                      className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      ส่งออกตลับ (.json)
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => importInputRef.current?.click()}
-                      className="min-h-[44px] flex-1 border border-border text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                      นำเข้าตลับ (.json)
-                    </Button>
-                    <input
-                      ref={importInputRef}
-                      type="file"
-                      accept=".json,application/json"
-                      onChange={(e) => void handleImportCartridgeFile(e)}
-                      className="hidden"
-                      aria-label="นำเข้าไฟล์ตลับเรื่อง JSON"
+            {/* EPISODES / TAPE ARCHIVE PANEL — Full-Bleed Hero + Horizontal Poster Strip */}
+            {activePanel === 'episodes' && (
+              <div className="flex flex-col gap-5 sm:gap-6">
+                {/* Selected Episode Hero (Left-Aligned above Poster Strip) */}
+                <div className="flex max-w-xl flex-col gap-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums">
+                    <span>{blueprint.openingTurn.clockTime}</span>
+                    {blueprint.theme && (
+                      <span>{STORY_THEME_LABELS[blueprint.theme]}</span>
+                    )}
+                    <EndingsProgress
+                      storyId={blueprint.id}
+                      endingIds={blueprint.endings.map((e) => e.id)}
                     />
                   </div>
+
+                  <h3 className="font-serif text-3xl font-semibold leading-tight tracking-wide text-foreground sm:text-5xl">
+                    {blueprint.title}
+                  </h3>
+
+                  <p className="line-clamp-2 max-w-lg text-sm leading-relaxed text-[#d0cabf] sm:text-base">
+                    {blueprint.premise}
+                  </p>
+
+                  <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
+                    {savedRun ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="default"
+                          className="h-12 min-h-[48px] flex-1 sm:max-w-[220px]"
+                          onClick={() => {
+                            onUiClick?.('select');
+                            onResume(savedRun, blueprint);
+                          }}
+                        >
+                          เล่นต่อ ({savedRun.gameState.clockTime})
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-12 min-h-[48px] flex-1 sm:max-w-[200px]"
+                          onClick={() => {
+                            onUiClick?.('select');
+                            onNewGame(blueprint);
+                          }}
+                        >
+                          เริ่มเรื่องใหม่
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="default"
+                        className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[220px]"
+                        onClick={() => {
+                          onUiClick?.('select');
+                          onNewGame(blueprint);
+                        }}
+                      >
+                        ฟังเทปนี้
+                      </Button>
+                    )}
+                  </div>
+
                   {cartridgeNotice && (
                     <p
                       role="status"
@@ -915,6 +926,47 @@ export function StartScreen({
                     </p>
                   )}
                 </div>
+
+                {/* Bottom Horizontal 16:9 Poster Strip */}
+                <StorySelector
+                  hideHeading
+                  layout="strip"
+                  stories={allSummaries}
+                  selectedId={blueprint.id}
+                  savedStoryIds={savedStoryIds}
+                  customStoryIds={customStoryIds}
+                  onSelect={handleStorySelect}
+                  onHover={handleStoryHover}
+                  onDeleteCustomStory={handleDeleteCustomStory}
+                />
+
+                {showGenerator && (
+                  <div
+                    ref={generatorContainerRef}
+                    className="rounded-[2px] border border-border/80 bg-[#060607]/95 p-5"
+                  >
+                    <CustomEpisodeStudio
+                      onGenerated={(bp) => {
+                        setSelectedId(bp.id);
+                        ensureBackgroundLoaded(getStoryBackgroundImage(bp));
+                      }}
+                      onPlaySolo={(bp) => {
+                        setSelectedId(bp.id);
+                        onNewGame(bp);
+                      }}
+                      onPlayCoop={
+                        onOpenMultiplayer || onMultiplayer
+                          ? (bp) => {
+                              setSelectedId(bp.id);
+                              openMultiplayer(bp.id);
+                            }
+                          : undefined
+                      }
+                      onUnauthorized={() => setNeedsPasscode(true)}
+                      onUiClick={onUiClick}
+                    />
+                  </div>
+                )}
               </div>
             )}
 

@@ -35,10 +35,11 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 (`5c6369c`), P1 (`fa75563`), P2 (`561365d`), Strict Polish (`3142cee`), E2E (`babc003`), Graph (`8cd16ed`), Mobile `375×667` (`da73bda`), V3 เฟส 1 + Layout Polish (`d0cf6ea`) เสร็จแล้ว**
-- **V3 Redesign เฟส 2 (Solo Cinema Stage + Diegetic Pause Overlay) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
-  - **Beat 1 (Movie Subtitles + Centerpiece):** เปิดแสงภาพฉากในโหมดภาพไม่ให้มืดดำ (`lightsOut` + scrim เบาลง), เพิ่ม Analog Tape/Signal SVG + ชื่อสถานที่ตรงกลางจอ, ยกซับไตเติลขนาดใหญ่ (`text-lg sm:text-xl`) ขึ้นมาอยู่ระดับ lower-third ([GameStage.tsx](../src/components/GameStage.tsx), [TypewriterSubtitle.tsx](../src/components/TypewriterSubtitle.tsx))
-  - **Beat 2 (3-Layer Clear Choice UX):** แยก 3 ชั้นชัด (1. Quote คำพูดล่าสุดมีเส้นแดงซ้าย + `ฟังซ้ำ` → 2. การ์ดช้อยส์ 3 ข้อ `1/2/3` + `›` → 3. แถว Action Dock เดียวรวมปุ่ม `พูด` + ช่องพิมพ์ `16px` + ปุ่มส่ง) และตัดป้ายกำกับซ้ำซ้อน ([StageActionBar.tsx](../src/components/stage/StageActionBar.tsx))
-  - **Diegetic Pause Overlay (Tabbed + Icons):** แยกแท็บ `กระเป๋าและเป้าหมาย`, `บันทึกเสียง (N)`, `แผนที่พื้นที่` (เมื่อมีแผนที่), เพิ่มไอคอนจริงทุกไอเทมรวมมือถือ ([InventoryPanel.tsx](../src/components/stage/InventoryPanel.tsx)), ตัดข้อความเป้าหมายซ้ำออก ([StageNotesDrawer.tsx](../src/components/stage/StageNotesDrawer.tsx))
+- **P0..P2, Strict Polish, E2E, Graph, Mobile `375×667`, V3 เฟส 1 (`d0cf6ea`), V3 เฟส 2 (`3215f04`) เสร็จแล้ว**
+- **V3 Redesign เฟส 3 (Co-op Analog Radio Lobby & Stage + Modals + Episodes Archive) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
+  - ปรับ [MultiplayerLobby.tsx](../src/components/MultiplayerLobby.tsx) เป็น Analog Radio Lobby (รหัสห้อง `data-testid="room-code"` ขนาดใหญ่, `VisualModeToggle variant="minimal"`, การ์ด/ปุ่มขอบคม `rounded-[2px]`, เปิดภาพฉาก)
+  - แปลง [MultiplayerStage.tsx](../src/components/MultiplayerStage.tsx) เป็น **2-Beat Cinema HUD** ร่วมกับ [StageHeader.tsx](../src/components/stage/StageHeader.tsx), [StageNotesDrawer.tsx](../src/components/stage/StageNotesDrawer.tsx) (Tabbed Map/Bag/Transcript), และ [StageActionBar.tsx](../src/components/stage/StageActionBar.tsx) คง `SecretRoleReveal`, `selfSecretWhisper`, `Crisis Timer`, และ stale-poll guard ครบ
+  - ปรับโทเคน Film Noir (`rounded-[2px]`, `#0E0E10`, Serif) ใน [CaseTapeSummary.tsx](../src/components/CaseTapeSummary.tsx), [PasscodePrompt.tsx](../src/components/PasscodePrompt.tsx), และ [SecretRoleReveal.tsx](../src/components/stage/SecretRoleReveal.tsx) + อัปเดต [stages.test.tsx](../src/components/__tests__/stages.test.tsx)
+  - ปรับหน้า `เลือกตลับเทป (Episodes)` ([StartScreen.tsx](../src/components/StartScreen.tsx), [StorySelector.tsx](../src/components/StorySelector.tsx), [EndingsProgress.tsx](../src/components/EndingsProgress.tsx), [registry.ts](../src/stories/registry.ts)) เป็น **Full-Bleed Hero + Horizontal 5-Card 16:9 Poster Strip** (แถบล่าง 5 ใบแบบ grid บน Desktop และปัดซ้าย-ขวา `scroll-snap` จบใน 1 จอบน Mobile `375×667`) พร้อมปุ่ม `+ สร้างตอนใหม่ตามใจคุณ` / `ส่งออก` / `นำเข้า` ด้านบนขวา
   - ข้อสังเกตที่ค้างจากเฟส 1 (`StartScreen` pre-existing): หากสลับไปเลือก `TAPE 02` แล้วกด reload หน้าเว็บทันที มี React hydration `#418` 1 ครั้งจาก `sessionStorage` initializer
-- **รออนุมัติรอบถัดไป:** commit ชุด V3 เฟส 2 (หรือรวม push กับ `d0cf6ea`) และลุยต่อ **V3 เฟส 3 (`Co-op Analog Radio Lobby & Stage + Modals`)**
+- **รออนุมัติรอบถัดไป:** **commit เฟส 3 + หน้า Episodes** และ **git push** (รวม `d0cf6ea`, `3215f04` และชุดนี้) ขึ้น `origin/master`

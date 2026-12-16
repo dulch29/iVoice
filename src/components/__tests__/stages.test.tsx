@@ -761,12 +761,15 @@ describe('Phase C Stage Regression Tests', () => {
     });
 
     expect(screen.getByTestId('stage-scene-bg')).toBeInTheDocument();
-    expect(
-      screen.getByRole('region', { name: 'แผนที่ย่อ' })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('region', { name: 'ของติดตัว' })
-    ).toBeInTheDocument();
+    const mapBtn = screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' });
+    expect(mapBtn).toBeInTheDocument();
+
+    // Open Pause Overlay Map tab & Bag tab
+    fireEvent.click(mapBtn);
+    expect(screen.getByRole('region', { name: 'แผนที่ย่อ' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'กระเป๋าและเป้าหมาย' }));
+    expect(screen.getByRole('region', { name: 'ของติดตัว' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ปิดหน้าต่างบันทึก' }));
 
     // Switching options externally updates stage reactively without resetting stage
     act(() => {
@@ -776,7 +779,7 @@ describe('Phase C Stage Regression Tests', () => {
     expect(getGameOptions().visualMode).toBe('audio-only');
     expect(screen.queryByTestId('stage-scene-bg')).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('region', { name: 'แผนที่ย่อ' })
+      screen.queryByRole('button', { name: 'เปิดหรือปิดแผนที่' })
     ).not.toBeInTheDocument();
 
     act(() => {
@@ -784,7 +787,7 @@ describe('Phase C Stage Regression Tests', () => {
     });
     expect(screen.getByTestId('stage-scene-bg')).toBeInTheDocument();
     expect(
-      screen.getByRole('region', { name: 'แผนที่ย่อ' })
+      screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' })
     ).toBeInTheDocument();
   });
 
@@ -823,13 +826,11 @@ describe('Phase C Stage Regression Tests', () => {
       await vi.advanceTimersByTimeAsync(50);
     });
 
-    // While audio is playing, StageActionBar is hidden and status footer is visible
+    // While audio is playing, StageActionBar is hidden and Beat 1 cinema status is visible
     expect(
       screen.queryByLabelText('พิมพ์การกระทำของคุณในเทิร์นนี้')
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบน/)
-    ).toBeInTheDocument();
+    expect(screen.getByText('กำลังเล่าเรื่อง')).toBeInTheDocument();
 
     // Skipping audio reveals StageActionBar immediately
     fireEvent.click(screen.getByRole('button', { name: 'ข้ามเสียงพากย์ปัจจุบัน' }));

@@ -60,16 +60,16 @@ export function PasscodePrompt({
           onCancel?.();
         }
       }}
-      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-6"
+      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#060607]/85 px-6"
     >
       <form
         ref={formRef}
         onSubmit={handleSubmit}
-        className="ivoice-popover-enter w-full max-w-sm rounded-md border border-border bg-card p-6 shadow-md"
+        className="ivoice-popover-enter w-full max-w-sm rounded-[2px] border border-border bg-[#0E0E10] p-6 shadow-md"
       >
         <h2
           id="passcode-prompt-title"
-          className="text-base font-semibold tracking-tight text-foreground"
+          className="font-serif text-xl font-semibold tracking-wide text-foreground"
         >
           ใส่รหัสผ่านเพื่อเข้าเล่น
         </h2>

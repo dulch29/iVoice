@@ -20,6 +20,7 @@ export interface StorySummary {
   title: string;
   subtitle: string;
   theme?: StoryTheme;
+  backgroundImage?: string;
   endingIds: string[];
 }
 
@@ -75,6 +76,7 @@ export function listStorySummaries(): StorySummary[] {
     title: story.title,
     subtitle: story.subtitle,
     theme: story.theme,
+    backgroundImage: getStoryBackgroundImage(story),
     endingIds: story.endings.map((ending) => ending.id),
   }));
 }

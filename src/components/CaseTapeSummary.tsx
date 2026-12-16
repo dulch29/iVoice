@@ -224,7 +224,7 @@ export function CaseTapeSummary({
 
   return (
     <section
-      className="ivoice-panel-enter w-full space-y-4 rounded-md border border-border bg-card p-4 text-left sm:p-6"
+      className="ivoice-panel-enter w-full space-y-4 rounded-[2px] border border-border bg-[#0E0E10] p-4 text-left sm:p-6"
       aria-label="สรุปเหตุการณ์"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -243,7 +243,7 @@ export function CaseTapeSummary({
       </div>
 
       <div className="space-y-1.5">
-        <h2 className="text-xl font-semibold tracking-tight text-foreground">
+        <h2 className="font-serif text-2xl font-semibold tracking-wide text-foreground sm:text-3xl">
           {endingTitle || 'สิ้นสุดเหตุการณ์'}
         </h2>
         {endingSummary && (
@@ -253,7 +253,7 @@ export function CaseTapeSummary({
         )}
       </div>
 
-      <dl className="grid grid-cols-1 gap-3 border-y border-zinc-800 py-3 sm:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-3">
         <div className="flex min-w-0 flex-col justify-between">
           <dt className="text-xs leading-snug text-muted-foreground">เวลาจบ</dt>
           <dd className="mt-2 font-mono text-sm font-medium text-foreground tabular-nums">
@@ -305,9 +305,9 @@ export function CaseTapeSummary({
 
       {voteVerdict && (
         <div
-          className={`space-y-1.5 rounded-md border p-3 text-xs ${
+          className={`space-y-1.5 rounded-[2px] border p-3 text-xs ${
             voteVerdict.caughtSaboteur
-              ? 'border-zinc-600 bg-zinc-900/60'
+              ? 'border-zinc-600 bg-[#060607]/85'
               : 'border-red-900/70 bg-red-950/20'
           }`}
         >
@@ -324,7 +324,7 @@ export function CaseTapeSummary({
       )}
 
       {revealedRoles && revealedRoles.length > 0 && (
-        <div className="space-y-2 rounded-md border border-border bg-zinc-950/80 p-3">
+        <div className="space-y-2 rounded-[2px] border border-border bg-[#060607]/85 p-3">
           <p className="text-xs font-medium text-zinc-200">
             เฉลยบทบาทลับ (Role Reveal)
           </p>
@@ -345,8 +345,8 @@ export function CaseTapeSummary({
       )}
 
       {actionTimeline && actionTimeline.length > 0 && (
-        <details className="rounded-md border border-border bg-zinc-950/80 p-3 text-xs">
-          <summary className="cursor-pointer select-none rounded font-medium text-zinc-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <details className="rounded-[2px] border border-border bg-[#060607]/85 p-3 text-xs">
+          <summary className="cursor-pointer select-none rounded-[2px] font-medium text-zinc-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             ไทม์ไลน์การกระทำลับหลังเพื่อน ({actionTimeline.length} เทิร์น)
           </summary>
           <ol className="mt-2.5 max-h-56 space-y-2.5 overflow-y-auto pr-1">
@@ -403,7 +403,7 @@ export function CaseTapeSummary({
         </div>
       )}
 
-      <div className="space-y-3 border-t border-zinc-800 pt-4">
+      <div className="space-y-3 border-t border-border/70 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
             <p className="text-xs font-medium text-foreground">
@@ -435,7 +435,7 @@ export function CaseTapeSummary({
         {recapError && (
           <div
             role="alert"
-            className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300"
+            className="rounded-[2px] border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300"
           >
             {recapError}
           </div>
@@ -444,7 +444,7 @@ export function CaseTapeSummary({
         {recap && recapExpanded && (
           <article
             aria-label="บทหนังสรุปเรื่องรอบนี้"
-            className="space-y-3 rounded-md border border-border bg-zinc-950/80 p-4 transition-colors duration-150 ease-out"
+            className="space-y-3 rounded-[2px] border border-border bg-[#060607]/85 p-4 transition-colors duration-150 ease-out"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">

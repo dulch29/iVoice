@@ -418,12 +418,12 @@ export function MultiplayerLobby({
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-zinc-950/90 via-zinc-950/75 to-zinc-950"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#060607]/85 via-[#060607]/50 to-[#060607]"
       />
       {options.vhsEffects && (
         <div
           aria-hidden="true"
-          className="ivoice-vhs-scanlines pointer-events-none fixed inset-0 z-10"
+          className="ivoice-vhs-scanlines pointer-events-none fixed inset-0 z-10 opacity-35"
         />
       )}
 
@@ -439,8 +439,12 @@ export function MultiplayerLobby({
       )}
 
       <section className="relative z-20 flex flex-col gap-6">
-        <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
+        <div className="flex items-center justify-between border-b border-border/60 pb-3">
           <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-accent"
+            />
             <span>iVoice · Co-op 2–4 คน</span>
           </div>
           <Button
@@ -459,20 +463,20 @@ export function MultiplayerLobby({
         {room ? (
           /* Waiting Room View */
           <div key="lobby-waiting" className="ivoice-panel-enter flex flex-col gap-6">
-            <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
+            <div className="flex flex-col gap-3 rounded-[2px] border border-border bg-[#0E0E10] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
-                  รหัสห้อง (ส่งให้เพื่อนกรอกเพื่อเข้าร่วม)
+                  รหัสห้องวิทยุ (ส่งให้เพื่อนกรอกเพื่อเข้าร่วม)
                 </span>
                 <Badge variant="crimson">
                   {room.players.length}/{room.maxPlayers} คน
                 </Badge>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-900 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
                 <span
                   data-testid="room-code"
-                  className="font-mono text-3xl font-semibold tracking-[0.25em] text-foreground"
+                  className="font-mono text-4xl font-semibold tracking-[0.28em] text-foreground tabular-nums sm:text-5xl"
                 >
                   {room.code}
                 </span>
@@ -541,7 +545,7 @@ export function MultiplayerLobby({
                 <Users className="h-4 w-4" aria-hidden="true" />
                 <span>สมาชิกในห้อง</span>
               </div>
-              <ul className="flex flex-col divide-y divide-zinc-900 rounded-md border border-border bg-card">
+              <ul className="flex flex-col divide-y divide-border/50 rounded-[2px] border border-border bg-[#0E0E10]">
                 {room.players.map((p) => (
                   <li
                     key={p.publicId}
@@ -563,7 +567,10 @@ export function MultiplayerLobby({
               </ul>
             </div>
 
-            <VisualModeToggle label="โหมดการแสดงผล (ตั้งค่าเฉพาะเครื่องของคุณ)" />
+            <VisualModeToggle
+              variant="minimal"
+              label="โหมดการแสดงผล (ตั้งค่าเฉพาะเครื่องของคุณ)"
+            />
 
             {!audioUnlocked && (
               <Button
@@ -608,7 +615,7 @@ export function MultiplayerLobby({
                 )}
               </div>
             ) : (
-              <div className="rounded-md border border-border bg-card px-4 py-3 text-center text-xs text-muted-foreground">
+              <div className="rounded-[2px] border border-border bg-[#0E0E10] px-4 py-3 text-center text-xs text-muted-foreground">
                 กำลังรอเจ้าของห้องกดเริ่มฟังเทปพร้อมกัน...
               </div>
             )}
@@ -617,7 +624,7 @@ export function MultiplayerLobby({
           /* Create or Join Form */
           <div key="lobby-entry" className="ivoice-panel-enter flex flex-col gap-6">
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+              <h1 className="font-serif text-3xl font-semibold tracking-wide text-foreground sm:text-4xl">
                 เล่นกับเพื่อนพร้อมกัน
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
@@ -626,12 +633,12 @@ export function MultiplayerLobby({
               </p>
             </div>
 
-            <VisualModeToggle label="โหมดการแสดงผล" />
+            <VisualModeToggle variant="minimal" label="โหมดการแสดงผล" />
 
             <div
               role="tablist"
               aria-label="เลือกสร้างห้องหรือเข้าห้อง"
-              className="grid grid-cols-2 border-b border-zinc-900"
+              className="grid grid-cols-2 border-b border-border/60"
             >
               <button
                 type="button"
@@ -642,7 +649,7 @@ export function MultiplayerLobby({
                   setError('');
                   setNotice('');
                 }}
-                className={`min-h-[44px] cursor-pointer rounded-t-md border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
+                className={`min-h-[44px] cursor-pointer border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
                   tab === 'create'
                     ? 'border-accent text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -659,7 +666,7 @@ export function MultiplayerLobby({
                   setError('');
                   setNotice('');
                 }}
-                className={`min-h-[44px] cursor-pointer rounded-t-md border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
+                className={`min-h-[44px] cursor-pointer border-b-2 pb-2 text-sm font-medium transition-colors duration-150 ${FOCUS_RING} ${
                   tab === 'join'
                     ? 'border-accent text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground'

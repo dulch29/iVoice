@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { Mic, MicOff, Send } from 'lucide-react';
+import { ChevronRight, Mic, MicOff, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { StoryChoice, VoiceProviderType } from '@/stories/types';
@@ -86,44 +86,42 @@ export function StageActionBar({
 
   return (
     <div className="flex flex-col gap-2.5 sm:gap-3">
-      {/* Suggested Choices (Above Mic/Input so Primary Voice CTA sits in mobile thumb zone) */}
+      {/* Tactile Choice Cards (Clear actionable options above single-row Voice/Text dock) */}
       {choices.length > 0 && (
         <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>ตัวเลือกเฉพาะหน้า หรือพูด/พิมพ์สั่งทำอะไรก็ได้</span>
-            <span className="hidden font-mono sm:inline">กด 1–3</span>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            {choices.map((choice, index) => (
-              <Button
-                key={choice.id}
-                type="button"
-                variant="choice"
-                disabled={isDisabled}
-                onClick={() => onSelectChoice(choice, index)}
-                className="min-h-[44px] py-2 text-sm"
-              >
-                <kbd className="hidden h-5 w-5 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-950 font-mono text-xs text-muted-foreground sm:inline-flex">
-                  {index + 1}
-                </kbd>
-                <span className="min-w-0 flex-1">{choice.label}</span>
-              </Button>
-            ))}
-          </div>
+          {choices.map((choice, index) => (
+            <Button
+              key={choice.id}
+              type="button"
+              variant="choice"
+              disabled={isDisabled}
+              onClick={() => onSelectChoice(choice, index)}
+              className="min-h-[48px] w-full justify-start gap-3 rounded-[2px] border border-border/80 bg-[#111114]/90 px-3.5 py-2.5 text-left text-sm text-foreground transition-all duration-150 hover:border-accent/80 hover:bg-[#17171c] active:scale-[0.99]"
+            >
+              <kbd className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border border-border bg-[#060607] font-mono text-xs text-muted-foreground">
+                {index + 1}
+              </kbd>
+              <span className="min-w-0 flex-1 leading-snug">{choice.label}</span>
+              <ChevronRight
+                className="h-4 w-4 shrink-0 text-muted-foreground/70"
+                aria-hidden="true"
+              />
+            </Button>
+          ))}
         </div>
       )}
 
-      {/* Quick Interactive Inventory Strip */}
+      {/* Quick Interactive Inventory Strip (when passed directly, e.g. Co-op Stage) */}
       {visibleInventory.length > 0 && (
         <div
           role="region"
           aria-label="ของติดตัว"
-          className={`flex flex-col gap-2 rounded-md border border-border bg-card/80 p-2 ${
+          className={`flex flex-col gap-2 rounded-[2px] border border-border bg-card/85 p-2.5 ${
             hideInventoryOnDesktop ? 'lg:hidden' : ''
           }`}
         >
           <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
-            <span className="font-medium text-zinc-300">
+            <span className="font-medium text-foreground/90">
               ของติดตัว ({inventory?.length ?? 0})
             </span>
             <span>แตะเพื่อใช้</span>
@@ -137,7 +135,7 @@ export function StageActionBar({
                 title={item}
                 onClick={() => handleInventoryClick(item)}
                 aria-label={`ใช้${item}`}
-                className="min-h-[44px] max-w-[200px] cursor-pointer truncate rounded border border-border bg-zinc-950 px-2.5 py-1 text-xs text-zinc-200 transition-all duration-150 ease-out hover:border-zinc-500 hover:bg-zinc-900 hover:text-white active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                className="min-h-[44px] max-w-[200px] cursor-pointer truncate rounded-[2px] border border-border bg-background/80 px-2.5 py-1 text-xs text-foreground/90 transition-all duration-150 ease-out hover:border-foreground/50 hover:bg-card hover:text-foreground active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
               >
                 {item}
               </button>
@@ -148,7 +146,7 @@ export function StageActionBar({
                 disabled={isDisabled}
                 onClick={onOpenInventoryDrawer}
                 aria-label={`ดูของติดตัวอีก ${hiddenInventoryCount} ชิ้น`}
-                className="min-h-[44px] cursor-pointer rounded border border-border bg-zinc-900/60 px-2.5 py-1 font-mono text-xs text-muted-foreground transition-colors duration-150 hover:border-zinc-600 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                className="min-h-[44px] cursor-pointer rounded-[2px] border border-border bg-card px-2.5 py-1 font-mono text-xs text-muted-foreground transition-colors duration-150 hover:border-foreground/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
               >
                 +{hiddenInventoryCount}
               </button>
@@ -157,13 +155,14 @@ export function StageActionBar({
         </div>
       )}
 
-      {/* Primary Voice + Freeform Text Input (Bottom Thumb Zone) */}
-      <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+      {/* Voice-First Dock: Dominant Crimson Mic CTA + Quiet Secondary Underline Input */}
+      <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
         {showFreeformTip && !isDisabled && (
-          <p className="hidden text-center text-xs text-muted-foreground sm:block">
-            เคล็ดลับ: กดตัวเลือกด้านบน หรือพูด/พิมพ์สั่งทำอะไรนอกกรอบก็ได้ — ระบบจะเล่นตามผลลัพธ์จริง
+          <p className="hidden text-xs text-muted-foreground sm:block">
+            กดเลือก 1–3 หรือพูด/พิมพ์สั่งทำนอกกรอบได้ทันที
           </p>
         )}
+
         {micSupported ? (
           <Button
             type="button"
@@ -181,8 +180,8 @@ export function StageActionBar({
             }
             className={
               isListening
-                ? 'min-h-[44px] w-full border-red-700 bg-red-950/60 text-red-200 hover:bg-red-950/80'
-                : 'min-h-[44px] w-full border-red-900/50 bg-accent text-accent-foreground hover:bg-red-800'
+                ? 'min-h-[48px] w-full rounded-[2px] border border-red-700 bg-red-950/80 px-4 text-sm font-medium text-red-200 hover:bg-red-950'
+                : 'min-h-[48px] w-full rounded-[2px] border border-red-900/60 bg-accent px-4 text-sm font-medium text-accent-foreground hover:bg-red-800'
             }
           >
             {isTranscribing ? (
@@ -198,10 +197,10 @@ export function StageActionBar({
             ) : (
               <>
                 <Mic className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {micIdleLabel}
-                  <span className="hidden sm:inline"> (หรือกด Space ค้าง)</span>
-                </span>
+                <span>{micIdleLabel}</span>
+                <kbd className="hidden h-5 items-center justify-center rounded-[2px] border border-white/25 bg-black/25 px-1.5 font-mono text-[11px] font-normal text-accent-foreground/90 sm:inline-flex">
+                  Space
+                </kbd>
               </>
             )}
           </Button>
@@ -209,22 +208,6 @@ export function StageActionBar({
           <p className="text-center text-xs text-muted-foreground">
             เบราว์เซอร์นี้ไม่รองรับไมค์ — แนะนำเปิดใน Chrome / Safari
             หรือพิมพ์โต้ตอบด้านล่าง
-          </p>
-        )}
-
-        {isListening && interimTranscript && (
-          <p
-            role="status"
-            aria-live="polite"
-            className="rounded border border-red-900/40 bg-red-950/20 px-3 py-2 text-center text-sm text-zinc-200"
-          >
-            “{interimTranscript}”
-          </p>
-        )}
-
-        {micError && (
-          <p role="alert" className="text-center text-xs text-red-400">
-            {micError}
           </p>
         )}
 
@@ -243,19 +226,35 @@ export function StageActionBar({
             placeholder={inputPlaceholder}
             disabled={isDisabled}
             aria-label={inputAriaLabel}
-            className="min-h-[44px] border-border bg-card/80 text-sm"
+            className="min-h-[44px] min-w-0 flex-1 rounded-none border-0 border-b border-border/60 bg-transparent px-1 text-base text-foreground placeholder:text-muted-foreground/65 shadow-none focus-visible:border-foreground/60 focus-visible:ring-0 sm:text-sm"
           />
           <Button
             type="submit"
-            variant="secondary"
+            variant="ghost"
             size="icon"
             disabled={isDisabled || !customInput.trim()}
             aria-label={submitAriaLabel}
-            className="min-h-[44px] min-w-[44px] shrink-0"
+            className="min-h-[44px] min-w-[44px] shrink-0 rounded-[2px] text-muted-foreground hover:text-foreground"
           >
             <Send className="h-4 w-4" aria-hidden="true" />
           </Button>
         </form>
+
+        {isListening && interimTranscript && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="rounded-[2px] border border-red-900/40 bg-red-950/20 px-3 py-2 text-center text-sm text-zinc-200"
+          >
+            “{interimTranscript}”
+          </p>
+        )}
+
+        {micError && (
+          <p role="alert" className="text-center text-xs text-red-400">
+            {micError}
+          </p>
+        )}
 
         {customInput.length >= maxInputLength - 100 && (
           <p className="text-right font-mono text-xs text-muted-foreground">

@@ -35,9 +35,10 @@
 - มาตรฐาน line ending ของ repo: `CRLF`
 
 ## งานค้าง / Next Action
-- **P0 (`5c6369c`), P1 (`fa75563`), P2 (`561365d`), Strict Polish (`3142cee`), E2E (`babc003`), Graph (`8cd16ed`), Mobile `375×667` (`da73bda`) เสร็จแล้ว**
-- **V3 Redesign เฟส 1 (Film Noir Tokens + Classic Title Screen) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
-  - ปรับโทเคนสี Film Noir (`#060607`, `#E8E4DC`, `#8C877E`, `#9E1B1B`) + ฟอนต์ Serif (`Cormorant_Garamond`, `Noto_Serif_Thai`) + ปุ่มขอบคม `rounded-[2px]` ([layout.tsx](../src/app/layout.tsx), [globals.css](../src/app/globals.css), [button.tsx](../src/components/ui/button.tsx), [ivoice.md](../.agent/rules/ivoice.md))
-  - Redesign & Polish [StartScreen.tsx](../src/components/StartScreen.tsx) และ [VisualModeToggle.tsx](../src/components/stage/VisualModeToggle.tsx) (`variant="minimal"`): Desktop แยกน้ำหนักซ้าย (`iVoice` + เมนู 3 ข้อ) / ขวา (`TAPE 01/05` + `‹ ›` + ข้อมูลตอน) พร้อมแถบฐานเต็มความกว้าง + เปิดแสงภาพฉากให้เห็นชัด, Mobile `375×667` จบใน 1 จอ `0` overflow, คงทุกฟังก์ชันเดิมครบ
-  - ข้อสังเกตจาก QA (pre-existing): หากรอบผู้เล่นสลับไปเลือก `TAPE 02` แล้วกด reload หน้าเว็บทันที มี React hydration mismatch `#418` 1 ครั้งจาก `useState` ที่อ่าน `sessionStorage` ทันทีตอน client render
-- **รออนุมัติรอบถัดไป:** ลุยต่อ **V3 เฟส 2 (`Solo Cinema Stage + Diegetic Pause Overlay`)** และ **เฟส 3 (`Co-op Radio + Modals`)**
+- **P0 (`5c6369c`), P1 (`fa75563`), P2 (`561365d`), Strict Polish (`3142cee`), E2E (`babc003`), Graph (`8cd16ed`), Mobile `375×667` (`da73bda`), V3 เฟส 1 + Layout Polish (`d0cf6ea`) เสร็จแล้ว**
+- **V3 Redesign เฟส 2 (Solo Cinema Stage + Diegetic Pause Overlay) เสร็จแล้ว (รอผู้ใช้ตรวจ/สั่ง commit):**
+  - **Beat 1 (Movie Subtitles + Centerpiece):** เปิดแสงภาพฉากในโหมดภาพไม่ให้มืดดำ (`lightsOut` + scrim เบาลง), เพิ่ม Analog Tape/Signal SVG + ชื่อสถานที่ตรงกลางจอ, ยกซับไตเติลขนาดใหญ่ (`text-lg sm:text-xl`) ขึ้นมาอยู่ระดับ lower-third ([GameStage.tsx](../src/components/GameStage.tsx), [TypewriterSubtitle.tsx](../src/components/TypewriterSubtitle.tsx))
+  - **Beat 2 (3-Layer Clear Choice UX):** แยก 3 ชั้นชัด (1. Quote คำพูดล่าสุดมีเส้นแดงซ้าย + `ฟังซ้ำ` → 2. การ์ดช้อยส์ 3 ข้อ `1/2/3` + `›` → 3. แถว Action Dock เดียวรวมปุ่ม `พูด` + ช่องพิมพ์ `16px` + ปุ่มส่ง) และตัดป้ายกำกับซ้ำซ้อน ([StageActionBar.tsx](../src/components/stage/StageActionBar.tsx))
+  - **Diegetic Pause Overlay (Tabbed + Icons):** แยกแท็บ `กระเป๋าและเป้าหมาย`, `บันทึกเสียง (N)`, `แผนที่พื้นที่` (เมื่อมีแผนที่), เพิ่มไอคอนจริงทุกไอเทมรวมมือถือ ([InventoryPanel.tsx](../src/components/stage/InventoryPanel.tsx)), ตัดข้อความเป้าหมายซ้ำออก ([StageNotesDrawer.tsx](../src/components/stage/StageNotesDrawer.tsx))
+  - ข้อสังเกตที่ค้างจากเฟส 1 (`StartScreen` pre-existing): หากสลับไปเลือก `TAPE 02` แล้วกด reload หน้าเว็บทันที มี React hydration `#418` 1 ครั้งจาก `sessionStorage` initializer
+- **รออนุมัติรอบถัดไป:** commit ชุด V3 เฟส 2 (หรือรวม push กับ `d0cf6ea`) และลุยต่อ **V3 เฟส 3 (`Co-op Analog Radio Lobby & Stage + Modals`)**

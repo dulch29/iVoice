@@ -21,6 +21,7 @@ export interface MinimalMinimapProps {
   onSelectItem?: (item: SceneMapItem) => void;
   disabled?: boolean;
   defaultExpanded?: boolean;
+  embeddedInOverlay?: boolean;
 }
 
 const STEP_X = 76;
@@ -42,8 +43,10 @@ export function MinimalMinimap({
   onSelectItem,
   disabled = false,
   defaultExpanded,
+  embeddedInOverlay = false,
 }: MinimalMinimapProps) {
   const [expanded, setExpanded] = useState<boolean>(() => {
+    if (embeddedInOverlay) return true;
     if (typeof defaultExpanded === 'boolean') return defaultExpanded;
     if (
       typeof window !== 'undefined' &&
@@ -93,51 +96,80 @@ export function MinimalMinimap({
   const hasQuickActions =
     adjacentNodes.length > 0 || spottedItemsAtCurrent.length > 0;
 
+  const isExpanded = embeddedInOverlay ? true : expanded;
+
   return (
     <section
       role="region"
       aria-label="แผนที่ย่อ"
-      className="rounded-lg border border-border bg-card/95"
+      className={
+        embeddedInOverlay
+          ? 'flex flex-col gap-3'
+          : 'rounded-lg border border-border bg-card/95'
+      }
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        aria-label="เปิดหรือปิดแผนที่ย่อ"
-        className="flex h-auto min-h-[44px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-foreground hover:bg-zinc-900"
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-600"
-          />
-          <span className="truncate text-sm font-medium text-foreground">
-            {currentNode?.label ?? sceneMap.currentNodeId}
+      {embeddedInOverlay ? (
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+            />
+            <span className="truncate text-sm font-medium text-foreground">
+              {currentNode?.label ?? sceneMap.currentNodeId}
+            </span>
           </span>
-        </span>
-        <span className="flex shrink-0 items-center gap-2">
-          <Badge variant="muted" className="font-mono tabular-nums">
-            {visitedCount}/{sceneMap.nodes.length}
-          </Badge>
-          {expanded ? (
-            <ChevronUp
-              className="h-4 w-4 text-muted-foreground"
+          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+            สำรวจแล้ว {visitedCount}/{sceneMap.nodes.length}
+          </span>
+        </div>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          aria-label="เปิดหรือปิดแผนที่ย่อ"
+          className="flex h-auto min-h-[44px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-foreground hover:bg-zinc-900"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span
               aria-hidden="true"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-600"
             />
-          ) : (
-            <ChevronDown
-              className="h-4 w-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-          )}
-        </span>
-      </Button>
+            <span className="truncate text-sm font-medium text-foreground">
+              {currentNode?.label ?? sceneMap.currentNodeId}
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
+            <Badge variant="muted" className="font-mono tabular-nums">
+              {visitedCount}/{sceneMap.nodes.length}
+            </Badge>
+            {expanded ? (
+              <ChevronUp
+                className="h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+            ) : (
+              <ChevronDown
+                className="h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+            )}
+          </span>
+        </Button>
+      )}
 
-      {expanded && (
-        <div className="flex flex-col gap-3 border-t border-border p-3">
-          <div className="overflow-hidden rounded-md border border-border bg-zinc-950 p-2">
+      {isExpanded && (
+        <div
+          className={
+            embeddedInOverlay
+              ? 'flex flex-col gap-3'
+              : 'flex flex-col gap-3 border-t border-border p-3'
+          }
+        >
+          <div className="overflow-hidden rounded-[2px] border border-border bg-[#060607] p-2">
             <svg
               data-testid="minimap-svg"
               role="img"

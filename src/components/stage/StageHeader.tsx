@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Map as MapIcon,
   ScrollText,
   Volume2,
   VolumeX,
@@ -44,6 +45,11 @@ export interface StageHeaderProps {
   backAriaLabel: string;
   onToggleNotes: () => void;
   onToggleMute: () => void;
+  // Cinema Pause Overlay triggers (optional for Solo Stage)
+  hasMap?: boolean;
+  showMap?: boolean;
+  onToggleMap?: () => void;
+  notesLabel?: string;
   // Deadline / Tension & Quick Volume
   minutesLeft?: number;
   maxMinutes?: number;
@@ -76,6 +82,10 @@ export function StageHeader({
   backAriaLabel,
   onToggleNotes,
   onToggleMute,
+  hasMap = false,
+  showMap = false,
+  onToggleMap,
+  notesLabel,
   minutesLeft,
   tension = 25,
   narrativeFrame = 'storyline',
@@ -125,8 +135,8 @@ export function StageHeader({
 
   return (
     <header
-      className={`sticky top-0 z-30 -mx-4 flex flex-col gap-2 border-b bg-background/95 px-4 pt-2 pb-3 transition-colors duration-300 sm:-mx-6 sm:px-6 ${
-        isUrgent ? 'border-red-900/70' : 'border-border'
+      className={`sticky top-0 z-30 -mx-4 flex flex-col gap-2 border-b bg-gradient-to-b from-[#060607]/95 via-[#060607]/80 to-[#060607]/50 px-4 pt-2 pb-3 backdrop-blur-[2px] transition-colors duration-300 sm:-mx-6 sm:px-6 ${
+        isUrgent ? 'border-red-900/70' : 'border-border/50'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -182,6 +192,22 @@ export function StageHeader({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {hasMap && onToggleMap && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onToggleMap}
+              aria-expanded={showMap}
+              aria-label="เปิดหรือปิดแผนที่"
+              className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
+                showMap ? 'text-red-400' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <MapIcon className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">แผนที่</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -190,10 +216,13 @@ export function StageHeader({
             aria-expanded={showNotes}
             aria-label="เปิดหรือปิดบันทึกและเบาะแส"
             className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
-              clueFlash || showNotes ? 'text-red-400' : 'text-muted-foreground'
+              clueFlash || showNotes ? 'text-red-400' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <ScrollText className="h-4 w-4" aria-hidden="true" />
+            {notesLabel && (
+              <span className="hidden sm:inline">{notesLabel}</span>
+            )}
             {cluesCount > 0 && (
               <span className="font-mono">{cluesCount}</span>
             )}
@@ -234,7 +263,7 @@ export function StageHeader({
                 <div
                   role="dialog"
                   aria-label="ปรับระดับเสียงหลัก"
-                  className="ivoice-popover-enter absolute right-0 top-12 z-40 flex w-56 flex-col gap-3 rounded-md border border-border bg-card p-3 shadow-md"
+                  className="ivoice-popover-enter absolute right-0 top-12 z-40 flex w-56 flex-col gap-3 rounded-[2px] border border-border bg-card p-3 shadow-md"
                 >
                   <div>
                     <div className="mb-2 flex items-center justify-between text-xs">

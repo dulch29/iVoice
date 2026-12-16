@@ -1,11 +1,27 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Briefcase,
+  Map as MapIcon,
+  Search,
+  Target,
+  User,
+  X,
+} from 'lucide-react';
 import { EndingsProgress } from '@/components/EndingsProgress';
+import { resolveInventoryIcon } from '@/components/stage/InventoryPanel';
+import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
 import { Button } from '@/components/ui/button';
 import { trapTabKey } from '@/lib/a11y/focus-trap';
-import type { StoryBlueprint, WorldState } from '@/stories/types';
+import type {
+  SceneMapItem,
+  SceneMapNode,
+  SceneMapState,
+  StoryBlueprint,
+  WorldState,
+} from '@/stories/types';
 
 export interface StageTranscriptEntry {
   id: string;
@@ -21,6 +37,24 @@ export interface StageNotesDrawerProps {
   worldState: WorldState;
   cluesFound: string[];
   transcript: StageTranscriptEntry[];
+  // Optional Diegetic Pause Overlay props (Map + interactive Inventory)
+  sceneMap?: SceneMapState | null;
+  companionName?: string;
+  actionsDisabled?: boolean;
+  initialTab?: 'notes' | 'map';
+  onSelectNode?: (node: SceneMapNode) => void;
+  onSelectItem?: (item: SceneMapItem) => void;
+  onUseInventoryItem?: (item: string) => void;
+}
+
+type OverlayTab = 'bag' | 'transcript' | 'map';
+
+function resolveInitialOverlayTab(
+  initialTab: 'notes' | 'map',
+  hasMap: boolean
+): OverlayTab {
+  if (initialTab === 'map' && hasMap) return 'map';
+  return 'bag';
 }
 
 export function StageNotesDrawer({
@@ -30,10 +64,37 @@ export function StageNotesDrawer({
   worldState,
   cluesFound,
   transcript,
+  sceneMap = null,
+  companionName,
+  actionsDisabled = false,
+  initialTab = 'notes',
+  onSelectNode,
+  onSelectItem,
+  onUseInventoryItem,
 }: StageNotesDrawerProps) {
+  const hasMap = Boolean(sceneMap);
   const transcriptBoxRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [activeTab, setActiveTab] = useState<OverlayTab>(() =>
+    resolveInitialOverlayTab(initialTab, hasMap)
+  );
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
+  const [prevHasMap, setPrevHasMap] = useState(hasMap);
+
+  if (
+    open !== prevOpen ||
+    initialTab !== prevInitialTab ||
+    hasMap !== prevHasMap
+  ) {
+    setPrevOpen(open);
+    setPrevInitialTab(initialTab);
+    setPrevHasMap(hasMap);
+    if (open) {
+      setActiveTab(resolveInitialOverlayTab(initialTab, hasMap));
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -61,12 +122,12 @@ export function StageNotesDrawer({
   }, [open, onClose]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || activeTab !== 'transcript') return;
     const box = transcriptBoxRef.current;
     if (box) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [open, transcript.length]);
+  }, [open, activeTab, transcript.length]);
 
   if (!open) return null;
 
@@ -74,6 +135,7 @@ export function StageNotesDrawer({
   const distinctThreads = worldState.activeThreads.filter((thread) => {
     const clean = thread.trim().replace(/\s+/g, ' ');
     if (!clean) return false;
+    if (normalizedGoal && /^เป้าหมาย\s*:/.test(clean)) return false;
     if (!normalizedGoal) return true;
     return (
       clean !== normalizedGoal &&
@@ -97,30 +159,23 @@ export function StageNotesDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40"
+      className="ivoice-backdrop-enter fixed inset-0 z-40 flex flex-col bg-[#060607]"
       role="dialog"
       aria-modal="true"
       aria-label="บันทึก เบาะแส และสถานการณ์"
     >
-      {/* Backdrop */}
-      <div
-        aria-hidden="true"
-        onClick={onClose}
-        className="ivoice-backdrop-enter fixed inset-0 bg-black/75"
-      />
-
-      {/* Right Slide-Over Drawer on Desktop, Full-Height Sheet on Mobile */}
       <div
         ref={drawerRef}
         tabIndex={-1}
-        className="ivoice-drawer-enter fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-xs shadow-md focus:outline-none sm:inset-y-0 sm:left-auto sm:right-0 sm:top-0 sm:w-full sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0 sm:pb-0"
+        className="ivoice-panel-enter mx-auto flex h-full w-full max-w-4xl flex-col px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] focus:outline-none sm:px-8 sm:py-6"
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
+        {/* Top Overlay Header */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 pb-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <h2 className="truncate text-sm font-medium tracking-tight text-zinc-100">
-              บันทึกเหตุการณ์ · {blueprint.title}
+            <h2 className="truncate font-serif text-xl font-semibold tracking-wide text-foreground sm:text-2xl">
+              {blueprint.title}
             </h2>
-            <div className="text-muted-foreground">
+            <div className="text-xs text-muted-foreground">
               <EndingsProgress
                 storyId={blueprint.id}
                 endingIds={blueprint.endings.map((ending) => ending.id)}
@@ -135,119 +190,149 @@ export function StageNotesDrawer({
             size="icon"
             onClick={onClose}
             aria-label="ปิดหน้าต่างบันทึก"
-            className="min-h-[44px] min-w-[44px] shrink-0"
+            className="min-h-[44px] min-w-[44px] shrink-0 text-muted-foreground hover:text-foreground"
           >
-            <X className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
 
-        <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-5">
-          {blueprint.goal && (
-            <div className="border-l-2 border-red-800 pl-3">
-              <div className="mb-1 font-medium text-zinc-200">เป้าหมายหลัก</div>
-              <div className="leading-relaxed text-muted-foreground">
-                {blueprint.goal}
-              </div>
-            </div>
-          )}
+        {/* Clean Underline Tab Switcher (Desktop & Mobile) */}
+        <div
+          role="tablist"
+          aria-label="หมวดหมู่แฟ้มสถานการณ์"
+          className="flex shrink-0 items-center gap-5 overflow-x-auto border-b border-border/60 pt-1 sm:gap-7"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'bag'}
+            onClick={() => setActiveTab('bag')}
+            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              className={`inline-flex items-center gap-1.5 border-b-2 pb-1.5 transition-colors ${
+                activeTab === 'bag'
+                  ? 'border-accent font-medium text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>กระเป๋าและเป้าหมาย</span>
+            </span>
+          </button>
 
-          {worldState.inventory.length > 0 && (
-            <div>
-              <div className="mb-2 font-medium text-zinc-200">ของติดตัว</div>
-              <div className="flex flex-wrap gap-2">
-                {worldState.inventory.map((item, idx) => (
-                  <span
-                    key={`${item}-${idx}`}
-                    className="rounded border border-border bg-zinc-950 px-2.5 py-1 text-xs text-zinc-200"
-                  >
-                    {item}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'transcript'}
+            onClick={() => setActiveTab('transcript')}
+            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              className={`inline-flex items-center gap-1.5 border-b-2 pb-1.5 transition-colors ${
+                activeTab === 'transcript'
+                  ? 'border-accent font-medium text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>บันทึกเสียง</span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                ({transcript.length})
+              </span>
+            </span>
+          </button>
 
-          {castStatuses.length > 0 && (
-            <div>
-              <div className="mb-2 font-medium text-zinc-200">สถานะตัวละคร</div>
-              <div className="flex flex-col gap-2">
-                {castStatuses.map((member) => (
-                  <div
-                    key={member.id}
-                    className="rounded border border-border bg-zinc-950/70 px-3 py-2"
-                  >
-                    <span className="font-medium text-zinc-200">
-                      {member.name}:{' '}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {member.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {distinctThreads.length > 0 && (
-            <div>
-              <div className="mb-1.5 font-medium text-zinc-200">
-                สถานการณ์ปัจจุบัน
-              </div>
-              <ul className="flex flex-col gap-1.5 text-muted-foreground">
-                {distinctThreads.map((thread, idx) => (
-                  <li key={idx} className="leading-relaxed">
-                    • {thread}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {cluesFound.length > 0 && (
-            <div>
-              <div className="mb-1.5 font-medium text-zinc-200">
-                เบาะแสที่พบ ({cluesFound.length})
-              </div>
-              <ul className="flex flex-col gap-1.5 text-muted-foreground">
-                {cluesFound.map((clue, idx) => (
-                  <li key={idx} className="leading-relaxed">
-                    • {clue}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="flex flex-1 flex-col">
-            <div className="mb-1.5 font-medium text-zinc-200">บันทึกเสียง</div>
-            <div className="relative flex-1">
-              <div
-                ref={transcriptBoxRef}
-                className="rounded border border-border bg-background/60 p-3 sm:max-h-72 sm:overflow-y-auto sm:pb-6"
+          {hasMap && sceneMap && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'map'}
+              onClick={() => setActiveTab('map')}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span
+                className={`inline-flex items-center gap-1.5 border-b-2 pb-1.5 transition-colors ${
+                  activeTab === 'map'
+                    ? 'border-accent font-medium text-foreground'
+                    : 'border-transparent text-muted-foreground hover:text-foreground'
+                }`}
               >
-                {transcript.length === 0 ? (
-                  <p className="text-muted-foreground">ยังไม่มีบันทึกเสียง</p>
+                <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>แผนที่พื้นที่</span>
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Tab Content */}
+        <div className="flex-1 overflow-y-auto pt-5 sm:pt-6">
+          {activeTab === 'bag' && (
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-4">
+              {/* Hero Objective Card */}
+              {blueprint.goal && (
+                <div className="rounded-[2px] border border-border/70 border-l-2 border-l-accent bg-[#0E0E10] px-4 py-3.5">
+                  <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-foreground">
+                    <Target
+                      className="h-3.5 w-3.5 text-red-400"
+                      aria-hidden="true"
+                    />
+                    <span>เป้าหมายหลัก</span>
+                  </div>
+                  <p className="text-sm leading-relaxed text-foreground/95">
+                    {blueprint.goal}
+                  </p>
+                </div>
+              )}
+
+              {/* Interactive Inventory Grid with Real Icons */}
+              <div role="region" aria-label="ของติดตัว" className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-foreground">
+                    ของติดตัว ({worldState.inventory.length})
+                  </span>
+                  {worldState.inventory.length > 0 && onUseInventoryItem && !actionsDisabled && (
+                    <span className="text-muted-foreground">แตะไอเทมเพื่อใช้</span>
+                  )}
+                </div>
+
+                {worldState.inventory.length === 0 ? (
+                  <p className="rounded-[2px] border border-border/70 bg-[#0E0E10] px-3.5 py-3 text-xs text-muted-foreground">
+                    ยังไม่มีของติดตัว — สำรวจฉากหรือเก็บของเพิ่มเติม
+                  </p>
                 ) : (
-                  <div className="flex flex-col gap-2.5">
-                    {transcript.map((item) => {
-                      const isTapeSpeaker = item.speakerLabel.includes(
-                        blueprint.cast.tape.name.split(' ')[0]
-                      );
-                      return (
-                        <div key={item.id} className="leading-relaxed">
-                          <span
-                            className={
-                              item.isPlayer
-                                ? 'font-medium text-red-400'
-                                : isTapeSpeaker
-                                  ? 'font-medium text-red-300'
-                                  : 'font-medium text-zinc-200'
-                            }
-                          >
-                            {item.speakerLabel}:
-                          </span>{' '}
-                          <span className="text-muted-foreground">
-                            {item.text}
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {worldState.inventory.map((item, idx) => {
+                      const ItemIcon = resolveInventoryIcon(item);
+                      return onUseInventoryItem ? (
+                        <button
+                          key={`${item}-${idx}`}
+                          type="button"
+                          disabled={actionsDisabled}
+                          onClick={() => onUseInventoryItem(item)}
+                          aria-label={`ใช้${item}`}
+                          className="group flex min-h-[52px] cursor-pointer items-center gap-3 rounded-[2px] border border-border bg-[#0E0E10] px-3 py-2.5 text-left transition-colors duration-150 hover:border-accent/80 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-border/70 bg-[#060607] text-muted-foreground transition-colors group-hover:border-accent/60 group-hover:text-foreground">
+                            <ItemIcon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1 text-xs leading-snug text-foreground">
+                            {item}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground opacity-75 group-hover:text-red-400 group-hover:opacity-100">
+                            ใช้
+                          </span>
+                        </button>
+                      ) : (
+                        <div
+                          key={`${item}-${idx}`}
+                          className="flex min-h-[52px] items-center gap-3 rounded-[2px] border border-border bg-[#0E0E10] px-3 py-2.5"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-border/70 bg-[#060607] text-muted-foreground">
+                            <ItemIcon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1 text-xs leading-snug text-foreground/90">
+                            {item}
                           </span>
                         </div>
                       );
@@ -255,12 +340,134 @@ export function StageNotesDrawer({
                   </div>
                 )}
               </div>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-px bottom-px hidden h-6 rounded-b bg-gradient-to-t from-background/90 to-transparent sm:block"
+
+              {/* Cast Status + Clues/Situation 2-Column Summary */}
+              {(castStatuses.length > 0 ||
+                cluesFound.length > 0 ||
+                distinctThreads.length > 0) && (
+                <div className="grid grid-cols-1 gap-5 border-t border-border/60 pt-5 sm:grid-cols-2">
+                  {castStatuses.length > 0 && (
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                        <User
+                          className="h-3.5 w-3.5 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <span>สถานะตัวละคร</span>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        {castStatuses.map((member) => (
+                          <div
+                            key={member.id}
+                            className="rounded-[2px] border border-border/80 bg-[#0E0E10]/85 px-3 py-2.5 text-xs"
+                          >
+                            <div className="mb-0.5 font-medium text-foreground">
+                              {member.name}
+                            </div>
+                            <div className="leading-relaxed text-muted-foreground">
+                              {member.status}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(cluesFound.length > 0 || distinctThreads.length > 0) && (
+                    <div className="flex flex-col gap-3">
+                      {cluesFound.length > 0 && (
+                        <div>
+                          <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-foreground">
+                            <Search
+                              className="h-3.5 w-3.5 text-red-400"
+                              aria-hidden="true"
+                            />
+                            <span>เบาะแสที่พบ ({cluesFound.length})</span>
+                          </div>
+                          <ul className="flex flex-col gap-1.5 text-xs text-foreground/90">
+                            {cluesFound.map((clue, idx) => (
+                              <li
+                                key={idx}
+                                className="border-l border-accent/60 pl-2.5 leading-relaxed"
+                              >
+                                {clue}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {distinctThreads.length > 0 && (
+                        <div>
+                          <div className="mb-2 text-xs font-medium text-foreground">
+                            สถานการณ์ตอนนี้
+                          </div>
+                          <ul className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+                            {distinctThreads.map((thread, idx) => (
+                              <li key={idx} className="leading-relaxed">
+                                • {thread}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'transcript' && (
+            <div
+              ref={transcriptBoxRef}
+              className="mx-auto flex w-full max-w-3xl flex-col gap-3 pb-4"
+            >
+              {transcript.length === 0 ? (
+                <p className="rounded-[2px] border border-border bg-[#0E0E10] px-4 py-3 text-sm text-muted-foreground">
+                  ยังไม่มีบันทึกเสียง
+                </p>
+              ) : (
+                transcript.map((item) => {
+                  const isTapeSpeaker = item.speakerLabel.includes(
+                    blueprint.cast.tape.name.split(' ')[0]
+                  );
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-[2px] border border-border/60 bg-[#0E0E10]/85 px-4 py-3 text-sm leading-relaxed"
+                    >
+                      <span
+                        className={
+                          item.isPlayer
+                            ? 'font-medium text-red-400'
+                            : isTapeSpeaker
+                              ? 'font-medium text-red-300'
+                              : 'font-medium text-foreground'
+                        }
+                      >
+                        {item.speakerLabel}:
+                      </span>{' '}
+                      <span className="text-muted-foreground">{item.text}</span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {activeTab === 'map' && hasMap && sceneMap && (
+            <div className="mx-auto w-full max-w-3xl pb-4">
+              <MinimalMinimap
+                embeddedInOverlay
+                sceneMap={sceneMap}
+                companionName={companionName}
+                disabled={actionsDisabled}
+                onSelectNode={onSelectNode}
+                onSelectItem={onSelectItem}
               />
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

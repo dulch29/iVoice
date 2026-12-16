@@ -11,6 +11,7 @@ export interface TypewriterSubtitleProps {
   instant?: boolean;
   durationMs?: number;
   isAudioActive?: boolean;
+  className?: string;
 }
 
 // Thai combining marks (mai han-akat, sara i..u, tone marks, thanthakhat, etc.)
@@ -82,6 +83,7 @@ export function TypewriterSubtitle({
   instant = false,
   durationMs,
   isAudioActive = true,
+  className,
 }: TypewriterSubtitleProps) {
   const prefersReducedMotion = useSyncExternalStore(
     subscribeReducedMotion,
@@ -150,7 +152,7 @@ export function TypewriterSubtitle({
   }
 
   return (
-    <div className={cn('relative text-base leading-relaxed', moodClass)}>
+    <div className={cn('relative text-base leading-relaxed', moodClass, className)}>
       <p aria-hidden="true" className="invisible select-none">
         {text}
       </p>

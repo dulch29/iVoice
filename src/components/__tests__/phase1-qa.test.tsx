@@ -351,13 +351,11 @@ describe('Phase 1 QA Regression & Component Suite', () => {
         await vi.advanceTimersByTimeAsync(50);
       });
 
-      // Audio is playing -> StageActionBar must be hidden
+      // Audio is playing -> StageActionBar must be hidden, Cinema Beat 1 status visible
       expect(
         screen.queryByLabelText('พิมพ์สิ่งที่คุณจะพูดหรือทำ')
       ).not.toBeInTheDocument();
-      expect(
-        screen.getByText(/กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบนเพื่อตอบโต้ทันที/)
-      ).toBeInTheDocument();
+      expect(screen.getByText('กำลังเล่าเรื่อง')).toBeInTheDocument();
 
       // Clicking "ข้ามเสียง" reveals StageActionBar immediately
       await act(async () => {
@@ -633,11 +631,12 @@ describe('Phase 1 QA Regression & Component Suite', () => {
         await vi.advanceTimersByTimeAsync(50);
       });
 
-      // StageActionBar is hidden during playback, but Minimap item button is clickable
+      // StageActionBar is hidden during playback, open Diegetic Pause Overlay Map to pick an item
       expect(
         screen.queryByLabelText('พิมพ์สิ่งที่คุณจะพูดหรือทำ')
       ).not.toBeInTheDocument();
 
+      fireEvent.click(screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' }));
       fireEvent.click(screen.getByTestId('minimap-item-item_flashlight'));
 
       // Skip audio -> StageActionBar mounts and focuses input with pre-filled text
@@ -650,10 +649,11 @@ describe('Phase 1 QA Regression & Component Suite', () => {
       expect(input.value).toBe('เก็บไฟฉายกันน้ำ');
       expect(input).toHaveFocus();
 
-      // Blur and click adjacent minimap node while StageActionBar is mounted -> updates & refocuses
+      // Blur and open Map overlay again while StageActionBar is mounted -> updates & refocuses on node click
       input.blur();
       expect(input).not.toHaveFocus();
 
+      fireEvent.click(screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' }));
       fireEvent.click(screen.getByTestId('minimap-move-riverbank'));
       expect(input.value).toBe('เดินไปที่ริมตลิ่งป่ายาง');
       expect(input).toHaveFocus();

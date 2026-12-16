@@ -223,7 +223,7 @@ export function StageNotesDrawer({
             <div className="relative flex-1">
               <div
                 ref={transcriptBoxRef}
-                className="max-h-60 overflow-y-auto rounded border border-border bg-background/60 p-3 pb-6 sm:max-h-72"
+                className="rounded border border-border bg-background/60 p-3 sm:max-h-72 sm:overflow-y-auto sm:pb-6"
               >
                 {transcript.length === 0 ? (
                   <p className="text-muted-foreground">ยังไม่มีบันทึกเสียง</p>
@@ -257,7 +257,7 @@ export function StageNotesDrawer({
               </div>
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-px bottom-px h-6 rounded-b bg-gradient-to-t from-background/90 to-transparent"
+                className="pointer-events-none absolute inset-x-px bottom-px hidden h-6 rounded-b bg-gradient-to-t from-background/90 to-transparent sm:block"
               />
             </div>
           </div>

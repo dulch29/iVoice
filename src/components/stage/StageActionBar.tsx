@@ -158,7 +158,7 @@ export function StageActionBar({
       )}
 
       {/* Primary Voice + Freeform Text Input (Bottom Thumb Zone) */}
-      <div className="sticky bottom-0 z-20 -mx-1 flex flex-col gap-2 bg-background/95 px-1 pt-2 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+      <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
         {showFreeformTip && !isDisabled && (
           <p className="hidden text-center text-xs text-muted-foreground sm:block">
             เคล็ดลับ: กดตัวเลือกด้านบน หรือพูด/พิมพ์สั่งทำอะไรนอกกรอบก็ได้ — ระบบจะเล่นตามผลลัพธ์จริง

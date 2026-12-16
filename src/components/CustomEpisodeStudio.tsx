@@ -202,7 +202,7 @@ export function CustomEpisodeStudio({
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-zinc-100">
+            <p className="line-clamp-2 break-words text-sm font-semibold text-zinc-100">
               {bp.title}
             </p>
             <p className="font-mono text-xs text-muted-foreground">

@@ -537,7 +537,7 @@ export function StartScreen({
                 ? 'ปิดเสียงบรรยากาศหน้าเมนู'
                 : 'เปิดเสียงบรรยากาศหน้าเมนู'
             }
-            className="min-h-[44px] border border-border bg-zinc-950/85 font-mono text-xs text-zinc-200"
+            className="min-h-[44px] min-w-[44px] border border-border bg-zinc-950/85 font-mono text-xs text-zinc-200"
           >
             {options.menuAmbience ? (
               <Volume2 className="h-4 w-4 text-zinc-200" aria-hidden="true" />

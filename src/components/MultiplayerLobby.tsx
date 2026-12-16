@@ -601,7 +601,9 @@ export function MultiplayerLobby({
                 </Button>
                 {room.players.length < 2 && (
                   <p className="text-center text-xs text-muted-foreground">
-                    ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม หรือกดเริ่มฟังเทปได้เลย
+                    ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม
+                    (บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป)
+                    หรือกดเริ่มฟังเทปได้เลย
                   </p>
                 )}
               </div>

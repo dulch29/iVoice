@@ -125,7 +125,7 @@ export function StageHeader({
 
   return (
     <header
-      className={`relative z-30 flex flex-col gap-2 border-b pb-3 transition-colors duration-300 ${
+      className={`sticky top-0 z-30 -mx-4 flex flex-col gap-2 border-b bg-background/95 px-4 pt-2 pb-3 transition-colors duration-300 sm:-mx-6 sm:px-6 ${
         isUrgent ? 'border-red-900/70' : 'border-border'
       }`}
     >

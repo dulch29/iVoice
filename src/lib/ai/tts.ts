@@ -39,7 +39,8 @@ const OPENAI_TTS_COOLDOWN_MS = 5 * 60_000;
 const AZURE_TTS_COOLDOWN_MS = 5 * 60_000;
 const LOCAL_TTS_COOLDOWN_MS = 30_000;
 
-const LOCAL_TTS_TIMEOUT_MS = Number(process.env.IVOICE_LOCAL_TTS_TIMEOUT_MS) || 15_000;
+const DEFAULT_LOCAL_TTS_TIMEOUT_MS = 15_000;
+const FALLBACK_LOCAL_TTS_TIMEOUT_MS = 35_000;
 const ELEVENLABS_TIMEOUT_MS = 7_500;
 const GEMINI_TTS_TIMEOUT_MS = 9_500;
 const OPENAI_TTS_TIMEOUT_MS = 7_000;
@@ -90,6 +91,24 @@ export type TtsRoutingMode =
   | 'elevenlabs_first'
   | 'economy'
   | 'cloud_only';
+
+export type VoiceStudioPriority = 'primary' | 'fallback';
+
+export function getVoiceStudioPriority(): VoiceStudioPriority {
+  const raw = process.env.VOICESTUDIO_PRIORITY?.trim().toLowerCase();
+  if (raw === 'fallback') return 'fallback';
+  return 'primary';
+}
+
+function getLocalTtsTimeoutMs(): number {
+  const configured = Number(process.env.IVOICE_LOCAL_TTS_TIMEOUT_MS);
+  if (Number.isFinite(configured) && configured > 0) {
+    return configured;
+  }
+  return getVoiceStudioPriority() === 'fallback'
+    ? FALLBACK_LOCAL_TTS_TIMEOUT_MS
+    : DEFAULT_LOCAL_TTS_TIMEOUT_MS;
+}
 
 export interface TtsRequest {
   storyId?: string;
@@ -886,7 +905,7 @@ async function synthesizeWithVoiceStudio(
     const res = await fetch(endpoint, {
       method: 'POST',
       headers,
-      signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
+      signal: AbortSignal.timeout(getLocalTtsTimeoutMs()),
       body: JSON.stringify({
         model,
         voice,
@@ -983,7 +1002,7 @@ async function synthesizeWithLocalTts(
       headers: {
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
+      signal: AbortSignal.timeout(getLocalTtsTimeoutMs()),
       body: JSON.stringify({
         text,
         spokenText: req.spokenText,
@@ -1201,9 +1220,11 @@ export async function synthesizeSpeech(
 async function synthesizeSpeechCore(req: TtsRequest): Promise<TtsResult | null> {
   const startedAt = Date.now();
   const routingMode = getTtsRoutingMode();
+  const voiceStudioPriority = getVoiceStudioPriority();
   const { gender, voiceName } = resolveCastMetadata(req);
-  const useLocalFirst =
-    isLocalTtsConfigured() && routingMode !== 'cloud_only';
+  const localEnabled = isLocalTtsConfigured() && routingMode !== 'cloud_only';
+  const useLocalFirst = localEnabled && voiceStudioPriority === 'primary';
+  const useLocalFallback = localEnabled && voiceStudioPriority === 'fallback';
   const prioritizeElevenLabs = shouldPrioritizeElevenLabs(
     req,
     gender,
@@ -1261,8 +1282,12 @@ async function synthesizeSpeechCore(req: TtsRequest): Promise<TtsResult | null> 
     ];
 
     const cloudPipeline: ProviderStep[] = prioritizeElevenLabs
-      ? [elevenStep, ...tier2Steps, ...freeSteps]
-      : [...tier2Steps, elevenStep, ...freeSteps];
+      ? useLocalFallback
+        ? [elevenStep, localStep, ...tier2Steps, ...freeSteps]
+        : [elevenStep, ...tier2Steps, ...freeSteps]
+      : useLocalFallback
+        ? [...tier2Steps, elevenStep, localStep, ...freeSteps]
+        : [...tier2Steps, elevenStep, ...freeSteps];
     const pipeline: ProviderStep[] = useLocalFirst
       ? [localStep, ...cloudPipeline]
       : cloudPipeline;

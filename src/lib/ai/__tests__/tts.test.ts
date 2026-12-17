@@ -904,5 +904,66 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       delete process.env.VOICESTUDIO_MODEL;
       delete process.env.VOICESTUDIO_VOICE_PAIMON;
     });
+
+    it('keeps ElevenLabs #1 and uses VOICESTUDIO_BASE_URL (Modal) only on fallback when VOICESTUDIO_PRIORITY=fallback', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-primary-key';
+      process.env.VOICESTUDIO_BASE_URL = 'https://ivoice-omnivoice.modal.run';
+      process.env.VOICESTUDIO_PRIORITY = 'fallback';
+      process.env.VOICESTUDIO_MODEL = 'omnivoice';
+
+      try {
+        // Case 1: ElevenLabs succeeds -> Modal must NOT be called (zero GPU cost)
+        const calledUrls1: string[] = [];
+        fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+          const url = String(input);
+          calledUrls1.push(url);
+          return makeAudioResponse([10, 20, 30], 'audio/mpeg');
+        });
+
+        const res1 = await synthesizeSpeech({
+          storyId: 'rubber-plantation',
+          speaker: 'narrator',
+          mood: 'calm',
+          deliveryNote: 'ไพม่อนเล่าสบายๆ',
+          text: 'ทางนี้ดูเงียบดีนะ',
+        });
+
+        expect(res1?.provider).toBe('elevenlabs');
+        expect(calledUrls1.some((u) => u.includes('api.elevenlabs.io'))).toBe(true);
+        expect(calledUrls1.some((u) => u.includes('modal.run'))).toBe(false);
+
+        // Case 2: ElevenLabs hits 402 quota -> wakes Modal/VoiceStudio immediately before Gemini/Edge
+        const calledUrls2: string[] = [];
+        fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+          const url = String(input);
+          calledUrls2.push(url);
+          if (url.includes('api.elevenlabs.io')) {
+            return new Response('quota exceeded', { status: 402 });
+          }
+          if (url.includes('modal.run')) {
+            return makeAudioResponse([82, 73, 70, 70], 'audio/wav');
+          }
+          return makeAudioResponse([1, 2], 'audio/mpeg');
+        });
+
+        const res2 = await synthesizeSpeech({
+          storyId: 'rubber-plantation',
+          speaker: 'narrator',
+          mood: 'panic',
+          deliveryNote: 'ไพม่อนตกใจ',
+          text: 'เฮ้ย ประตูปิดเอง!',
+        });
+
+        expect(res2?.provider).toBe('local');
+        expect(res2?.mimeType).toBe('audio/wav');
+        expect(calledUrls2[0]).toContain('api.elevenlabs.io');
+        expect(calledUrls2[1]).toBe('https://ivoice-omnivoice.modal.run/v1/audio/speech');
+      } finally {
+        delete process.env.ELEVENLABS_API_KEY;
+        delete process.env.VOICESTUDIO_BASE_URL;
+        delete process.env.VOICESTUDIO_PRIORITY;
+        delete process.env.VOICESTUDIO_MODEL;
+      }
+    });
   });
 });

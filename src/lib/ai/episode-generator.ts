@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { SfxCue, StoryBlueprint, StoryTheme } from '@/stories/types';
 import {
   getGeminiKeyCount,
+  getOrderedGeminiKeys,
+  isRateLimitError,
   runWithGeminiKeyFailover,
 } from './gemini-keys';
 import {
@@ -27,8 +29,16 @@ import {
 import { getStoryDesignRulesPrompt } from './story-rules';
 
 const GENERATOR_TIMEOUT_MS = 35_000;
+const OPENAI_GENERATOR_TIMEOUT_MS = 20_000;
 const RESEARCH_TIMEOUT_MS = 8_000;
+const SEARCH_GROUNDING_COOLDOWN_MS = 30 * 60_000;
 const DEFAULT_COMPANION_NAME = 'ไพม่อน';
+
+let searchGroundingCooldownUntil = 0;
+
+export function resetEpisodeGeneratorStateForTests(): void {
+  searchGroundingCooldownUntil = 0;
+}
 const CAR_ONLY_SFX = new Set<SfxCue>([
   'car_horn_distant',
   'brakes_screech',
@@ -177,31 +187,35 @@ async function researchRealWorldContext(
   if (!shouldResearchPrompt(prompt) || getGeminiKeyCount() === 0) {
     return null;
   }
+  if (Date.now() < searchGroundingCooldownUntil) {
+    return null;
+  }
+  const apiKey = getOrderedGeminiKeys()[0];
+  if (!apiKey) return null;
+
   const startedAt = Date.now();
   try {
-    const brief = await runWithGeminiKeyFailover(async (apiKey) => {
-      const ai = new GoogleGenAI({ apiKey });
-      const geminiModel =
-        process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
-      const thinkingConfig = buildResearchThinkingConfig(geminiModel);
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: geminiModel,
-          contents: `ตรวจสอบว่าไอเดียเกมเสียงนี้มีชื่อสถานที่ องค์กร แบรนด์ คอมมูนิตี้ กิจกรรม เกม หรือสิ่งที่มีอยู่จริงหรือไม่: "${prompt}"
+    const ai = new GoogleGenAI({ apiKey });
+    const geminiModel =
+      process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
+    const thinkingConfig = buildResearchThinkingConfig(geminiModel);
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: geminiModel,
+        contents: `ตรวจสอบว่าไอเดียเกมเสียงนี้มีชื่อสถานที่ องค์กร แบรนด์ คอมมูนิตี้ กิจกรรม เกม หรือสิ่งที่มีอยู่จริงหรือไม่: "${prompt}"
 - ถ้ามี ให้ค้นหาข้อมูลจริงจาก Google Search แล้วสรุปข้อเท็จจริงสั้นๆ 3-5 ข้อเป็นภาษาไทย (ไม่เกิน 600 ตัวอักษร) บอกว่าคืออะไร มีกิจกรรม สถานที่/ห้อง/โซน คำศัพท์เฉพาะ หรือจุดเด่นอะไรบ้าง เพื่อนำไปผูกเป็นฉาก เบาะแส และ Easter Egg ในเกมอย่างสร้างสรรค์
 - ถ้าเป็นเรื่องแต่งล้วน ไม่มีชื่อเฉพาะในโลกจริง หรือค้นไม่พบข้อมูลที่เชื่อถือได้ ให้ตอบคำว่า NONE เท่านั้น`,
-          config: {
-            tools: [{ googleSearch: {} }],
-            temperature: 0.2,
-            maxOutputTokens: 450,
-            ...(thinkingConfig ? { thinkingConfig } : {}),
-          },
-        }),
-        RESEARCH_TIMEOUT_MS,
-        'Gemini Real-World Grounding'
-      );
-      return response.text?.trim() ?? '';
-    });
+        config: {
+          tools: [{ googleSearch: {} }],
+          temperature: 0.2,
+          maxOutputTokens: 450,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+        },
+      }),
+      RESEARCH_TIMEOUT_MS,
+      'Gemini Real-World Grounding'
+    );
+    const brief = response.text?.trim() ?? '';
 
     if (!brief || /^NONE\b/i.test(brief) || brief.length < 15) {
       return null;
@@ -211,9 +225,13 @@ async function researchRealWorldContext(
       latencyMs: Date.now() - startedAt,
     };
   } catch (error) {
+    if (isRateLimitError(error)) {
+      // Cool down search grounding independently so it NEVER pollutes the main Gemini key pool
+      searchGroundingCooldownUntil = Date.now() + SEARCH_GROUNDING_COOLDOWN_MS;
+    }
     console.warn(
       '[iVoice Generator] Google Search grounding skipped:',
-      error instanceof Error ? error.message : error
+      error instanceof Error ? error.message.slice(0, 200) : error
     );
     return null;
   }
@@ -1397,7 +1415,7 @@ async function callLocalOpenAiEpisodeGenerator(
   const apiKey = process.env.IVOICE_OPENAI_API_KEY?.trim() || 'local';
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), GENERATOR_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), OPENAI_GENERATOR_TIMEOUT_MS);
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -1417,7 +1435,8 @@ async function callLocalOpenAiEpisodeGenerator(
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`Local AI HTTP ${res.status}`);
+      const errBody = await res.text().catch(() => '');
+      throw new Error(`Local AI HTTP ${res.status}: ${errBody.slice(0, 200)}`);
     }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;

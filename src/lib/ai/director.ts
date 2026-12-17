@@ -35,7 +35,7 @@ import {
 } from '@/stories/rubber-plantation-rules';
 import {
   getGeminiKeyCount,
-  runWithGeminiKeyFailover,
+  runWithGeminiModelFailover,
 } from './gemini-keys';
 import {
   CrisisEventSchema,
@@ -2138,78 +2138,83 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       ? await callLocalOpenAiCompatible(systemInstruction, userPrompt, blueprint)
       : null;
 
+    let activeModel = model;
     const parsed =
       localParsed ??
-      (await runWithGeminiKeyFailover(async (apiKey) => {
-        const ai = new GoogleGenAI({ apiKey });
-        const geminiModel =
-          process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
-        const thinkingConfig = buildThinkingConfig(geminiModel);
-        const requestParams = {
-          model: geminiModel,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
-            temperature: 0.85,
-            maxOutputTokens: 2200,
-            ...(thinkingConfig ? { thinkingConfig } : {}),
-          },
-        };
+      (await (async () => {
+        const { result, model: usedModel } = await runWithGeminiModelFailover(
+          async (apiKey, geminiModel) => {
+            const ai = new GoogleGenAI({ apiKey });
+            const thinkingConfig = buildThinkingConfig(geminiModel);
+            const requestParams = {
+              model: geminiModel,
+              contents: userPrompt,
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+                responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
+                temperature: 0.85,
+                maxOutputTokens: 2200,
+                ...(thinkingConfig ? { thinkingConfig } : {}),
+              },
+            };
 
-        let rawText = '';
-        const canStreamEarly =
-          Boolean(options?.onFirstSegmentReady) &&
-          typeof ai.models.generateContentStream === 'function';
+            let rawText = '';
+            const canStreamEarly =
+              Boolean(options?.onFirstSegmentReady) &&
+              typeof ai.models.generateContentStream === 'function';
 
-        if (canStreamEarly) {
-          rawText = await withTimeout(
-            (async () => {
-              const stream = await ai.models.generateContentStream(requestParams);
-              let buffer = '';
-              let firedEarly = false;
+            if (canStreamEarly) {
+              rawText = await withTimeout(
+                (async () => {
+                  const stream = await ai.models.generateContentStream(requestParams);
+                  let buffer = '';
+                  let firedEarly = false;
 
-              for await (const chunk of stream) {
-                const piece = chunk?.text ?? '';
-                if (!piece) continue;
-                buffer += piece;
+                  for await (const chunk of stream) {
+                    const piece = chunk?.text ?? '';
+                    if (!piece) continue;
+                    buffer += piece;
 
-                if (!firedEarly) {
-                  const firstSeg = extractFirstSegmentFromPartialJson(buffer);
-                  if (firstSeg) {
-                    firedEarly = true;
-                    try {
-                      options?.onFirstSegmentReady?.(firstSeg);
-                    } catch {
-                      // Best-effort pre-warm callback must never interrupt generation
+                    if (!firedEarly) {
+                      const firstSeg = extractFirstSegmentFromPartialJson(buffer);
+                      if (firstSeg) {
+                        firedEarly = true;
+                        try {
+                          options?.onFirstSegmentReady?.(firstSeg);
+                        } catch {
+                          // Best-effort pre-warm callback must never interrupt generation
+                        }
+                      }
                     }
                   }
-                }
-              }
 
-              return buffer.trim();
-            })(),
-            LLM_TIMEOUT_MS,
-            'Gemini Director generateContentStream'
-          );
-        } else {
-          const response = await withTimeout(
-            ai.models.generateContent(requestParams),
-            LLM_TIMEOUT_MS,
-            'Gemini Director generateContent'
-          );
-          rawText = response.text?.trim() ?? '';
-        }
+                  return buffer.trim();
+                })(),
+                LLM_TIMEOUT_MS,
+                'Gemini Director generateContentStream'
+              );
+            } else {
+              const response = await withTimeout(
+                ai.models.generateContent(requestParams),
+                LLM_TIMEOUT_MS,
+                'Gemini Director generateContent'
+              );
+              rawText = response.text?.trim() ?? '';
+            }
 
-        if (!rawText) {
-          throw new Error('Empty Game Master response');
-        }
+            if (!rawText) {
+              throw new Error('Empty Game Master response');
+            }
 
-        return GameMasterOutputSchema.parse(
-          sanitizeDirectorRawOutput(rawText, blueprint)
+            return GameMasterOutputSchema.parse(
+              sanitizeDirectorRawOutput(rawText, blueprint)
+            );
+          }
         );
-      }));
+        activeModel = usedModel;
+        return result;
+      })());
 
     const effectiveWorldUpdate: WorldStateUpdate = {
       ...parsed.worldStateUpdate,
@@ -2480,7 +2485,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
 
     logDirectorTelemetry({
       storyId: blueprint.id,
-      model,
+      model: activeModel,
       mode: 'gemini',
       latencyMs: Date.now() - startedAt,
       ended: shouldEnd,

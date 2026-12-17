@@ -3,11 +3,15 @@ import { runWithGeminiRetry } from './retry';
 
 const DEFAULT_COOLDOWN_MS = 60_000;
 const AUTH_ERROR_COOLDOWN_MS = 30 * 60_000;
+const MODEL_UNAVAILABLE_COOLDOWN_MS = 2 * 60_000;
 const MAX_BYOK_KEY_LENGTH = 256;
+const DEFAULT_PRIMARY_LLM_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_FALLBACK_LLM_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
 export const BYOK_GEMINI_HEADER = 'x-ivoice-gemini-key';
 
 const keyCooldowns = new Map<string, number>();
+const modelCooldowns = new Map<string, number>();
 let roundRobinCursor = 0;
 
 const byokGeminiStorage = new AsyncLocalStorage<string>();
@@ -45,6 +49,7 @@ export function runWithByokGeminiKey<T>(
 
 export function resetGeminiKeysForTests(): void {
   keyCooldowns.clear();
+  modelCooldowns.clear();
   roundRobinCursor = 0;
 }
 
@@ -95,6 +100,33 @@ export function isRateLimitError(error: unknown): boolean {
   return /429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(message);
 }
 
+export function isModelUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const status = (error as { status?: unknown }).status;
+  if (status === 503 || status === 504 || status === 404) return true;
+  const message =
+    error instanceof Error
+      ? error.message
+      : String((error as { message?: unknown }).message ?? '');
+  return /503|UNAVAILABLE|high demand|overloaded|model.*not found/i.test(message);
+}
+
+export function getOrderedGeminiLlmModels(): string[] {
+  const primary =
+    process.env.IVOICE_LLM_MODEL?.trim() || DEFAULT_PRIMARY_LLM_MODEL;
+  const fallbackRaw = process.env.IVOICE_LLM_FALLBACK_MODELS?.trim();
+  const fallbacks = fallbackRaw
+    ? fallbackRaw
+        .split(/[\s,]+/)
+        .map((m) => m.trim())
+        .filter(Boolean)
+    : DEFAULT_FALLBACK_LLM_MODELS;
+  const all = Array.from(new Set([primary, ...fallbacks]));
+  const now = Date.now();
+  const ready = all.filter((m) => (modelCooldowns.get(m) ?? 0) <= now);
+  return ready.length > 0 ? ready : all;
+}
+
 function isAuthError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const status = (error as { status?: unknown }).status;
@@ -142,7 +174,7 @@ export function getOrderedGeminiKeys(byokKey?: string): string[] {
 
 export async function runWithGeminiKeyFailover<T>(
   fn: (apiKey: string) => Promise<T>,
-  opts?: { byokKey?: string }
+  opts?: { byokKey?: string; failFastOnModelUnavailable?: boolean }
 ): Promise<T> {
   const effectiveByok = sanitizeByokKey(opts?.byokKey) ?? getByokGeminiKey();
   const keys = getOrderedGeminiKeys(effectiveByok);
@@ -160,6 +192,12 @@ export async function runWithGeminiKeyFailover<T>(
         try {
           return await fn(apiKey);
         } catch (err) {
+          if (opts?.failFastOnModelUnavailable && isModelUnavailableError(err)) {
+            throw Object.assign(new Error('MODEL_UNAVAILABLE'), {
+              status: 400,
+              cause: err,
+            });
+          }
           if (isRateLimitError(err) && i < keys.length - 1) {
             if (!isByok) {
               markGeminiKeyRateLimited(apiKey);
@@ -176,12 +214,15 @@ export async function runWithGeminiKeyFailover<T>(
     } catch (err) {
       const unwrapped =
         err instanceof Error &&
-        err.message === 'KEY_RATE_LIMITED' &&
+        (err.message === 'KEY_RATE_LIMITED' || err.message === 'MODEL_UNAVAILABLE') &&
         'cause' in err
           ? (err as { cause?: unknown }).cause
           : err;
       lastError = unwrapped;
 
+      if (opts?.failFastOnModelUnavailable && isModelUnavailableError(unwrapped)) {
+        throw unwrapped;
+      }
       if (isNonFailoverError(unwrapped)) {
         throw unwrapped;
       }
@@ -206,4 +247,39 @@ export async function runWithGeminiKeyFailover<T>(
   }
 
   throw lastError ?? new Error('All Gemini API keys failed');
+}
+
+export async function runWithGeminiModelFailover<T>(
+  fn: (apiKey: string, model: string) => Promise<T>,
+  opts?: { byokKey?: string }
+): Promise<{ result: T; model: string }> {
+  const models = getOrderedGeminiLlmModels();
+  let lastError: unknown;
+
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    const hasNextModel = i < models.length - 1;
+    try {
+      const result = await runWithGeminiKeyFailover(
+        (apiKey) => fn(apiKey, model),
+        {
+          byokKey: opts?.byokKey,
+          failFastOnModelUnavailable: hasNextModel,
+        }
+      );
+      return { result, model };
+    } catch (err) {
+      lastError = err;
+      if (hasNextModel && isModelUnavailableError(err)) {
+        modelCooldowns.set(model, Date.now() + MODEL_UNAVAILABLE_COOLDOWN_MS);
+        console.warn(
+          `[iVoice Gemini] Model "${model}" unavailable (503/high demand), failing over to "${models[i + 1]}"`
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError ?? new Error('All Gemini models failed');
 }

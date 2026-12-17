@@ -5,7 +5,7 @@ import {
   getGeminiKeyCount,
   getOrderedGeminiKeys,
   isRateLimitError,
-  runWithGeminiKeyFailover,
+  runWithGeminiModelFailover,
 } from './gemini-keys';
 import {
   AmbientProfileSchema,
@@ -1493,35 +1493,39 @@ export async function generateCustomEpisode(
       ? await callLocalOpenAiEpisodeGenerator(systemPrompt, options)
       : null;
 
-    const runGeminiOnce = (useResponseJsonSchema: boolean) =>
-      runWithGeminiKeyFailover(async (apiKey) => {
-        const ai = new GoogleGenAI({ apiKey });
-        const geminiModel =
-          process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
-        const thinkingConfig = buildThinkingConfig(geminiModel);
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: geminiModel,
-            contents: `สร้างตอนใหม่จากธีมนี้: "${options.prompt}"`,
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: 'application/json',
-              ...(useResponseJsonSchema
-                ? { responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA }
-                : {}),
-              temperature: 0.9,
-              ...(thinkingConfig ? { thinkingConfig } : {}),
-            },
-          }),
-          GENERATOR_TIMEOUT_MS,
-          'Gemini Episode Generator'
-        );
-        const rawText = response.text?.trim();
-        if (!rawText) throw new Error('Empty episode generator response');
-        return GeneratedBlueprintSchema.parse(
-          sanitizeGeneratedBlueprint(rawText, options)
-        );
-      });
+    let activeModel = model;
+    const runGeminiOnce = async (useResponseJsonSchema: boolean) => {
+      const { result, model: usedModel } = await runWithGeminiModelFailover(
+        async (apiKey, geminiModel) => {
+          const ai = new GoogleGenAI({ apiKey });
+          const thinkingConfig = buildThinkingConfig(geminiModel);
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model: geminiModel,
+              contents: `สร้างตอนใหม่จากธีมนี้: "${options.prompt}"`,
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                ...(useResponseJsonSchema
+                  ? { responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA }
+                  : {}),
+                temperature: 0.9,
+                ...(thinkingConfig ? { thinkingConfig } : {}),
+              },
+            }),
+            GENERATOR_TIMEOUT_MS,
+            'Gemini Episode Generator'
+          );
+          const rawText = response.text?.trim();
+          if (!rawText) throw new Error('Empty episode generator response');
+          return GeneratedBlueprintSchema.parse(
+            sanitizeGeneratedBlueprint(rawText, options)
+          );
+        }
+      );
+      activeModel = usedModel;
+      return result;
+    };
 
     let parsed = localParsed;
     if (!parsed) {
@@ -1550,7 +1554,7 @@ export async function generateCustomEpisode(
       JSON.stringify({
         event: 'episode.generate',
         storyId: id,
-        model,
+        model: activeModel,
         mode: 'gemini',
         grounded: Boolean(research),
         researchMs: research?.latencyMs ?? 0,

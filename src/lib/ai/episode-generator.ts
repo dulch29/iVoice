@@ -27,6 +27,7 @@ import {
 import { getStoryDesignRulesPrompt } from './story-rules';
 
 const GENERATOR_TIMEOUT_MS = 35_000;
+const RESEARCH_TIMEOUT_MS = 8_000;
 const DEFAULT_COMPANION_NAME = 'ไพม่อน';
 const CAR_ONLY_SFX = new Set<SfxCue>([
   'car_horn_distant',
@@ -148,6 +149,74 @@ function buildThinkingConfig(modelName: string) {
     return { thinkingBudget: 512 };
   }
   return undefined;
+}
+
+function buildResearchThinkingConfig(modelName: string) {
+  if (/gemini-3/i.test(modelName)) {
+    return { thinkingLevel: ThinkingLevel.MINIMAL ?? ThinkingLevel.LOW };
+  }
+  if (/gemini-2\.5/i.test(modelName)) {
+    return { thinkingBudget: 0 };
+  }
+  return undefined;
+}
+
+const REAL_WORLD_PROMPT_CUE_RE =
+  /[A-Za-z]{2,}|โรงเรียน|มหาลัย|มหาวิทยาลัย|ห้าง|วัด|สถานี|ตลาด|จังหวัด|อำเภอ|คณะ|บริษัท|เทศกาล|คอมมู|แคมป์|ค่าย|ฮับ|คาเฟ่|พิพิธภัณฑ์|สนามบิน|สวนสนุก/;
+
+export function shouldResearchPrompt(prompt: string): boolean {
+  if (process.env.IVOICE_EPISODE_SEARCH?.trim().toLowerCase() === 'false') {
+    return false;
+  }
+  return REAL_WORLD_PROMPT_CUE_RE.test(prompt);
+}
+
+async function researchRealWorldContext(
+  prompt: string
+): Promise<{ brief: string; latencyMs: number } | null> {
+  if (!shouldResearchPrompt(prompt) || getGeminiKeyCount() === 0) {
+    return null;
+  }
+  const startedAt = Date.now();
+  try {
+    const brief = await runWithGeminiKeyFailover(async (apiKey) => {
+      const ai = new GoogleGenAI({ apiKey });
+      const geminiModel =
+        process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
+      const thinkingConfig = buildResearchThinkingConfig(geminiModel);
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: geminiModel,
+          contents: `ตรวจสอบว่าไอเดียเกมเสียงนี้มีชื่อสถานที่ องค์กร แบรนด์ คอมมูนิตี้ กิจกรรม เกม หรือสิ่งที่มีอยู่จริงหรือไม่: "${prompt}"
+- ถ้ามี ให้ค้นหาข้อมูลจริงจาก Google Search แล้วสรุปข้อเท็จจริงสั้นๆ 3-5 ข้อเป็นภาษาไทย (ไม่เกิน 600 ตัวอักษร) บอกว่าคืออะไร มีกิจกรรม สถานที่/ห้อง/โซน คำศัพท์เฉพาะ หรือจุดเด่นอะไรบ้าง เพื่อนำไปผูกเป็นฉาก เบาะแส และ Easter Egg ในเกมอย่างสร้างสรรค์
+- ถ้าเป็นเรื่องแต่งล้วน ไม่มีชื่อเฉพาะในโลกจริง หรือค้นไม่พบข้อมูลที่เชื่อถือได้ ให้ตอบคำว่า NONE เท่านั้น`,
+          config: {
+            tools: [{ googleSearch: {} }],
+            temperature: 0.2,
+            maxOutputTokens: 450,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+          },
+        }),
+        RESEARCH_TIMEOUT_MS,
+        'Gemini Real-World Grounding'
+      );
+      return response.text?.trim() ?? '';
+    });
+
+    if (!brief || /^NONE\b/i.test(brief) || brief.length < 15) {
+      return null;
+    }
+    return {
+      brief: brief.slice(0, 750),
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    console.warn(
+      '[iVoice Generator] Google Search grounding skipped:',
+      error instanceof Error ? error.message : error
+    );
+    return null;
+  }
 }
 
 function clampInt(
@@ -652,7 +721,10 @@ function stripMarkdownFences(rawText: string): string {
   return trimmed;
 }
 
-function buildGeneratorPrompt(options: CustomEpisodeOptions): string {
+function buildGeneratorPrompt(
+  options: CustomEpisodeOptions,
+  realWorldBrief?: string | null
+): string {
   const storyDesignRules = getStoryDesignRulesPrompt();
   const durationMinutes = options.durationMinutes ?? 15;
   const endMinuteStr = String(durationMinutes).padStart(2, '0');
@@ -685,10 +757,13 @@ function buildGeneratorPrompt(options: CustomEpisodeOptions): string {
     customConstraints.push(`- กฎพิเศษที่ผู้เล่นต้องการ (ต้องใส่ใน specialRules): "${options.specialRule}"`);
   }
   const constraintsBlock = `\nเงื่อนไขเพิ่มเติมจากผู้เล่น:\n${customConstraints.join('\n')}\n`;
+  const groundedBlock = realWorldBrief
+    ? `\nข้อมูลโลกจริงจากการค้นหา (นำรายละเอียด กิจกรรม สถานที่/โซน คำศัพท์เฉพาะ และ Easter Egg จริงด้านล่างมาดัดแปลงเข้ากับฉาก ตัวละคร เบาะแส และชื่อห้องบนแผนที่อย่างสร้างสรรค์ ห้ามแต่งหลุดบริบทของสถานที่/องค์กรจริง):\n${realWorldBrief}\n`
+    : '';
 
   return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบได้ (Project iVoice — รองรับทั้งระทึกขวัญ สืบสวน จับผิดคนในกลุ่ม สยองขวัญ และปั่นประสาทชุลมุน)
 จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${options.prompt}"
-${constraintsBlock}
+${constraintsBlock}${groundedBlock}
 ${storyDesignRules}
 
 ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
@@ -711,7 +786,7 @@ ${storyDesignRules}
    - activeThreads: ปมเริ่มต้น 2-3 ข้อ (ข้อแรกต้องขึ้นต้นด้วย "เป้าหมาย: ..." ให้ชัดเจน)
    - sceneMap: แผนที่เรียลไทม์เริ่มต้นที่สมบูรณ์
      * currentNodeId ต้องตรงกับ initialWorldState.location
-     * nodes: 2-3 โหนดที่เชื่อมถึงกัน มีพิกัด gridX, gridY เป็นจำนวนเต็มไม่ซ้ำกัน (เช่น (0,0), (0,-1), (1,-1)) โหนดเริ่มต้นเป็น status: 'visited' โหนดถัดไปเป็น 'hinted' หรือ 'discovered'
+     * nodes: 3-4 โหนดที่เชื่อมถึงกัน มีพิกัด gridX, gridY เป็นจำนวนเต็มไม่ซ้ำกัน (เช่น (0,0), (0,-1), (1,-1), (0,-2)) โหนดเริ่มต้นเป็น status: 'visited' โหนดถัดไปเป็น 'hinted' หรือ 'discovered'
      * edges: เชื่อมโหนดทั้งหมดให้ต่อกันครบ
      * items: ไอเทมสำคัญ 1-2 ชิ้น (status: 'carried' หรือ 'spotted')
      * scoutNodeId และ scoutNote: ระบุโหนดที่${enableCompanion ? companionName + 'บินไปสอดแนมล่วงหน้า' : 'มองเห็นเป็นจุดหมายถัดไป'}พร้อมโน้ตสั้นๆ
@@ -1314,6 +1389,9 @@ async function callLocalOpenAiEpisodeGenerator(
 ): Promise<z.infer<typeof GeneratedBlueprintSchema> | null> {
   const baseUrl = process.env.IVOICE_OPENAI_BASE_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) return null;
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
 
   const model = process.env.IVOICE_OPENAI_MODEL?.trim() || 'default';
   const apiKey = process.env.IVOICE_OPENAI_API_KEY?.trim() || 'local';
@@ -1321,7 +1399,7 @@ async function callLocalOpenAiEpisodeGenerator(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), GENERATOR_TIMEOUT_MS);
   try {
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1390,7 +1468,8 @@ export async function generateCustomEpisode(
   }
 
   try {
-    const systemPrompt = buildGeneratorPrompt(options);
+    const research = await researchRealWorldContext(options.prompt);
+    const systemPrompt = buildGeneratorPrompt(options, research?.brief);
     const localParsed = hasLocalAi
       ? await callLocalOpenAiEpisodeGenerator(systemPrompt, options)
       : null;
@@ -1454,6 +1533,8 @@ export async function generateCustomEpisode(
         storyId: id,
         model,
         mode: 'gemini',
+        grounded: Boolean(research),
+        researchMs: research?.latencyMs ?? 0,
         latencyMs: Date.now() - startedAt,
       })
     );

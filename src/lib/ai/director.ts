@@ -1958,6 +1958,9 @@ async function callLocalOpenAiCompatible(
 ): Promise<z.infer<typeof GameMasterOutputSchema> | null> {
   const baseUrl = process.env.IVOICE_OPENAI_BASE_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) return null;
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
 
   const model = process.env.IVOICE_OPENAI_MODEL?.trim() || 'default';
   const apiKey = process.env.IVOICE_OPENAI_API_KEY?.trim() || 'local';
@@ -1965,7 +1968,7 @@ async function callLocalOpenAiCompatible(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
   try {
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

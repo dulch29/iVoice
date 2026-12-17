@@ -3,6 +3,7 @@ import {
   buildFallbackCustomBlueprint,
   generateCustomEpisode,
   sanitizeGeneratedBlueprint,
+  shouldResearchPrompt,
 } from '@/lib/ai/episode-generator';
 import { StoryBlueprintSchema } from '@/lib/ai/story-schema';
 
@@ -550,5 +551,46 @@ describe('episode-generator', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('uses Google Search grounding for real-world entities (e.g. Hamster Hub) and injects facts into blueprint generation', async () => {
+    process.env.GEMINI_API_KEY = 'mock-gemini-key';
+
+    expect(shouldResearchPrompt('ในคืนที่น่ากลัวของ Hamster Hub')).toBe(true);
+    expect(shouldResearchPrompt('ผีบนเตียง')).toBe(false);
+
+    generateContentMock
+      .mockResolvedValueOnce({
+        text: '- Hamster Hub เป็นคอมมูนิตี้และสถาบันสอนเขียนโค้ด ทำเกม และสตาร์ทอัพสำหรับวัยรุ่นในไทย\n- มีพื้นที่เรียนรู้ ห้องเวิร์กชอป และกิจกรรมแข่งทำโปรเจกต์อย่าง HamNest',
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          title: 'คืนเดโมร้างแห่ง Hamster Hub',
+          subtitle: 'Midnight Demo Night at Hamster Hub',
+          theme: 'mystery',
+          goal: 'กู้ไฟล์เดโมก่อนเส้นตาย 01:15 น. และหาตัวคนปิดไฟห้องเวิร์กชอป',
+          deadline: '15 นาที',
+          containment: 'ประตูคีย์การ์ดของฮับล็อกระบบอัตโนมัติหลังเที่ยงคืน',
+          specialRules: ['ห้ามปิดเซิร์ฟเวอร์เดโมกลางคัน'],
+          keyClues: ['ประวัติเข้าห้องเวิร์กชอป', 'โพสต์อิทบอร์ด Pitch', 'ไฟล์เสียงในเครื่องอัด'],
+          setting: 'พื้นที่เรียนรู้ Hamster Hub ยามดึกก่อนวันส่งโปรเจกต์',
+          premise: 'คุณและทีมอยู่ปั่นโปรเจกต์คืนสุดท้าย แต่ระบบคีย์การ์ดล็อกเอง',
+          openingSummary: 'ไฟห้องเวิร์กชอปดับลงพร้อมเสียงโปรเจกเตอร์เปิดเอง',
+          ambience: 'room',
+          truthSheet: 'ความจริง 1. มีคนแอบเข้ามาสลับแฟลชไดรฟ์เดโม 2. บันทึกคีย์การ์ดระบุเวลาชัดเจน',
+        }),
+      });
+
+    const result = await generateCustomEpisode('ในคืนที่น่ากลัวของ Hamster Hub');
+    expect(result.mode).toBe('gemini');
+    expect(result.blueprint.title).toBe('คืนเดโมร้างแห่ง Hamster Hub');
+    expect(generateContentMock).toHaveBeenCalledTimes(2);
+
+    const searchCall = generateContentMock.mock.calls[0][0];
+    expect(searchCall.config.tools).toEqual([{ googleSearch: {} }]);
+
+    const blueprintCall = generateContentMock.mock.calls[1][0];
+    expect(blueprintCall.config.systemInstruction).toContain('ข้อมูลโลกจริงจากการค้นหา');
+    expect(blueprintCall.config.systemInstruction).toContain('HamNest');
   });
 });

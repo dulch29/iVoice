@@ -6,7 +6,11 @@ const AUTH_ERROR_COOLDOWN_MS = 30 * 60_000;
 const MODEL_UNAVAILABLE_COOLDOWN_MS = 2 * 60_000;
 const MAX_BYOK_KEY_LENGTH = 256;
 const DEFAULT_PRIMARY_LLM_MODEL = 'gemini-3.5-flash-lite';
-const DEFAULT_FALLBACK_LLM_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const DEFAULT_FALLBACK_LLM_MODELS = [
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview',
+];
 
 export const BYOK_GEMINI_HEADER = 'x-ivoice-gemini-key';
 

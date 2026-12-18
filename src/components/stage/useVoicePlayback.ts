@@ -253,7 +253,7 @@ export function useVoicePlayback({
       }
 
       const getCacheKey = (seg: NarrationSegment) =>
-        `${storyBlueprint.id}|${seg.speaker}|${seg.mood}|${(seg.spokenText || seg.text).trim()}`;
+        `${storyBlueprint.id}|${storyBlueprint.theme ?? ''}|${storyBlueprint.customTheme ?? ''}|${seg.speaker}|${seg.mood}|${(seg.spokenText || seg.text).trim()}`;
 
       const fetchSegmentTts = (
         seg: NarrationSegment,
@@ -293,6 +293,10 @@ export function useVoicePlayback({
           signal: reqController.signal,
           body: JSON.stringify({
             storyId: storyBlueprint.id,
+            ...(storyBlueprint.theme ? { theme: storyBlueprint.theme } : {}),
+            ...(storyBlueprint.customTheme
+              ? { customTheme: storyBlueprint.customTheme }
+              : {}),
             text: seg.text,
             spokenText: seg.spokenText,
             speaker: seg.speaker,

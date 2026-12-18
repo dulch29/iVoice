@@ -496,7 +496,7 @@ test.describe('iVoice Extended E2E Coverage (Zero Paid API Spend)', () => {
 
     await page.goto('/');
     await page.getByRole('button', { name: 'ภาพ + แผนที่' }).click();
-    await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
+    await page.getByRole('button', { name: 'เริ่มเล่น' }).click();
 
     const header = page.locator('main > header');
     await expect(header).toBeVisible();
@@ -555,7 +555,7 @@ test.describe('iVoice Extended E2E Coverage (Zero Paid API Spend)', () => {
     await stubAudioAndTts(page, 40);
 
     await page.goto('/');
-    await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
+    await page.getByRole('button', { name: 'เริ่มเล่น' }).click();
 
     const notesBtn = page.getByRole('button', { name: 'เปิดหรือปิดบันทึกและเบาะแส' });
     await expect(notesBtn).toBeVisible();

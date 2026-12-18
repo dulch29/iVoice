@@ -153,6 +153,20 @@ describe('StartScreen', () => {
     const coopBtn = screen.getByRole('button', { name: /Co-op/i });
     fireEvent.click(coopBtn);
     expect(onOpenMultiplayer).toHaveBeenCalledWith(secondStory.id);
+
+    // Primary CTA opens Custom Story studio with starter idea chips, long-prompt textarea, 5-min, and custom genre
+    fireEvent.click(
+      screen.getByRole('button', { name: /สร้างเรื่องราวของคุณ/i })
+    );
+    const chip = screen.getByRole('button', { name: 'กาวระดับ Roblox' });
+    fireEvent.click(chip);
+    const promptArea = screen.getByLabelText('ธีมเรื่องใหม่') as HTMLTextAreaElement;
+    expect(promptArea.maxLength).toBe(4000);
+    expect(promptArea.value).toContain('Roblox');
+
+    expect(screen.getByRole('button', { name: '5 นาที' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'อื่นๆ (ระบุเอง)' }));
+    expect(screen.getByLabelText('ระบุแนวเรื่องเอง')).toBeInTheDocument();
   });
 });
 

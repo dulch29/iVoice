@@ -9,6 +9,7 @@ import type {
   NarrationSegment,
   SpeakerId,
   StoryBlueprint,
+  StoryTheme,
   VoiceProviderType,
 } from '@/stories/types';
 import {
@@ -112,6 +113,8 @@ function getLocalTtsTimeoutMs(): number {
 
 export interface TtsRequest {
   storyId?: string;
+  theme?: StoryTheme;
+  customTheme?: string;
   text: string;
   spokenText?: string;
   previousText?: string;
@@ -121,6 +124,77 @@ export interface TtsRequest {
   deliveryNote: string;
   voiceName?: string;
   gender?: 'male' | 'female';
+}
+
+type ThemeVoiceEnergy =
+  | 'chaotic'
+  | 'energetic'
+  | 'warm'
+  | 'slick'
+  | 'custom'
+  | 'horror';
+
+function resolveThemeVoiceProfile(req: TtsRequest): {
+  energy: ThemeVoiceEnergy;
+  thaiStyleHint: string;
+  enStyleHint: string;
+} {
+  const story = req.storyId ? getStoryById(req.storyId) : undefined;
+  const theme = req.theme ?? story?.theme;
+  const customTheme = (req.customTheme ?? story?.customTheme)?.trim();
+
+  if (theme === 'chaos-meme' || theme === 'panic-comedy') {
+    return {
+      energy: 'chaotic',
+      thaiStyleHint:
+        'พากย์โทนตลกกาว บ้าพลัง เว่อร์วัง ตบมุกจังหวะไว เหมือนนักพากย์การ์ตูนหรือซิทคอมสุดปั่น (ห้ามทำเสียงหลอน)',
+      enStyleHint:
+        'Deliver in an exaggerated, comedic, wild, punchy anime/cartoon comedy voice (never creepy or slow horror).',
+    };
+  }
+  if (theme === 'action-shonen' || theme === 'fantasy-isekai') {
+    return {
+      energy: 'energetic',
+      thaiStyleHint:
+        'พากย์โทนอนิเมะแอ็กชัน/แฟนตาซี มันส์ ดุดัน มีพลัง ใส่อารมณ์จัดเต็ม (ห้ามทำเสียงหลอน)',
+      enStyleHint:
+        'Deliver in an energetic, heroic, dramatic anime action/isekai voice (never flat or creepy horror).',
+    };
+  }
+  if (theme === 'romcom-drama' || theme === 'slice-of-life') {
+    return {
+      energy: 'warm',
+      thaiStyleHint:
+        'พากย์โทนรักวุ่น/วัยรุ่น สดใส ขี้เล่น หรือซึ้งเป็นธรรมชาติตามอารมณ์ฉาก (ห้ามทำเสียงหลอน)',
+      enStyleHint:
+        'Deliver in a warm, playful, expressive teen rom-com/drama voice (never creepy horror).',
+    };
+  }
+  if (theme === 'sci-fi-cyberpunk') {
+    return {
+      energy: 'slick',
+      thaiStyleHint:
+        'พากย์โทนไซไฟเท่ๆ คมชัด กระชับ ลุ้นระทึกสไตล์โลกอนาคต',
+      enStyleHint:
+        'Deliver in a sharp, sleek, cinematic sci-fi voice.',
+    };
+  }
+  if (theme === 'custom') {
+    return {
+      energy: 'custom',
+      thaiStyleHint: customTheme
+        ? `พากย์ให้เข้ากับแนว "${customTheme}" อย่างมีสีสันและเป็นธรรมชาติ`
+        : 'พากย์อย่างมีชีวิตชีวาและเป็นธรรมชาติตามเนื้อเรื่อง',
+      enStyleHint: customTheme
+        ? `Match the vocal performance vividly to the "${customTheme}" genre.`
+        : 'Deliver vividly and naturally to match the scene.',
+    };
+  }
+  return {
+    energy: 'horror',
+    thaiStyleHint: '',
+    enStyleHint: '',
+  };
 }
 
 export type TtsResult = CachedTtsAudio;
@@ -190,11 +264,17 @@ function getTtsCacheKey(
   gender: 'male' | 'female',
   providerTier: 'local_primary' | 'elevenlabs_primary' | 'tier2_primary'
 ): string {
+  const story = req.storyId ? getStoryById(req.storyId) : undefined;
+  const effectiveTheme = req.theme ?? story?.theme ?? '';
+  const effectiveCustomTheme =
+    (req.customTheme ?? story?.customTheme)?.trim() ?? '';
   const raw = [
     'v4',
     providerTier,
     isCompanionPlayfulNarrator(req) ? 'companion' : 'standard',
     req.storyId ?? '',
+    effectiveTheme,
+    effectiveCustomTheme,
     req.speaker,
     gender,
     voiceName,
@@ -343,21 +423,43 @@ async function synthesizeWithElevenLabs(
   });
 
   const isCompanionNarrator = isCompanionPlayfulNarrator(req);
-  const stability = isCompanionNarrator
-    ? (ELEVENLABS_COMPANION_STABILITY_BY_MOOD[req.mood] ?? 0.34)
-    : (ELEVENLABS_STABILITY_BY_MOOD[req.mood] ?? 0.45);
+  const themeProfile = resolveThemeVoiceProfile(req);
+  const stability =
+    themeProfile.energy === 'chaotic'
+      ? req.mood === 'panic'
+        ? 0.25
+        : 0.28
+      : themeProfile.energy === 'energetic'
+        ? 0.32
+        : themeProfile.energy === 'warm' ||
+            themeProfile.energy === 'custom' ||
+            themeProfile.energy === 'slick'
+          ? 0.36
+          : isCompanionNarrator
+            ? (ELEVENLABS_COMPANION_STABILITY_BY_MOOD[req.mood] ?? 0.34)
+            : (ELEVENLABS_STABILITY_BY_MOOD[req.mood] ?? 0.45);
   const voiceSettings: Record<string, number | boolean> = {
     stability,
-    similarity_boost: isCompanionNarrator ? 0.8 : 0.78,
+    similarity_boost:
+      isCompanionNarrator || themeProfile.energy !== 'horror' ? 0.8 : 0.78,
   };
   if (!modelId.startsWith('eleven_v4')) {
-    voiceSettings.style = isCompanionNarrator
-      ? req.mood === 'calm'
-        ? 0.58
-        : 0.72
-      : req.mood === 'calm'
-        ? 0.25
-        : 0.52;
+    voiceSettings.style =
+      themeProfile.energy === 'chaotic'
+        ? 0.85
+        : themeProfile.energy === 'energetic'
+          ? 0.76
+          : themeProfile.energy === 'warm' ||
+              themeProfile.energy === 'custom' ||
+              themeProfile.energy === 'slick'
+            ? 0.62
+            : isCompanionNarrator
+              ? req.mood === 'calm'
+                ? 0.58
+                : 0.72
+              : req.mood === 'calm'
+                ? 0.25
+                : 0.52;
   }
 
   const byokKey = getByokElevenLabsKey();
@@ -464,10 +566,14 @@ async function synthesizeWithGemini(
     keepEllipsis: true,
   });
   const effectiveDeliveryNote = buildEffectiveDeliveryNote(req);
+  const themeProfile = resolveThemeVoiceProfile(req);
   const companionHint = isCompanionPlayfulNarrator(req)
     ? ' น้ำเสียงสดใส มีชีวิตชีวา ตอบสนองไวเหมือนเพื่อนร่วมทางตัวจิ๋ว ไม่ราบเรียบ'
     : '';
-  const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด${companionHint}):
+  const themeHint = themeProfile.thaiStyleHint
+    ? ` ${themeProfile.thaiStyleHint}`
+    : '';
+  const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด${companionHint}${themeHint}):
 [อารมณ์: ${req.mood} | วิธีพากย์: ${effectiveDeliveryNote}]
 "${cleanText}"`;
 
@@ -583,6 +689,7 @@ function getOpenAiVoice(
 
 function buildOpenAiInstructions(req: TtsRequest): string {
   const isCompanionNarrator = isCompanionPlayfulNarrator(req);
+  const themeProfile = resolveThemeVoiceProfile(req);
   const moodGuide: Record<MoodType, string> = isCompanionNarrator
     ? {
         whisper:
@@ -597,21 +704,34 @@ function buildOpenAiInstructions(req: TtsRequest): string {
           'Speak in Thai with bright, animated surprise and expressive pitch.',
         calm: 'Speak warmly, brightly, and playfully in Thai like an energetic companion.',
       }
-    : {
-        whisper:
-          'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
-        panic:
-          'Speak urgently in Thai with a shaken, breathless, terrified voice.',
-        tense: 'Speak in Thai with a low, guarded, suspenseful voice.',
-        eerie:
-          'Speak slowly in Thai with a calm yet unsettling, haunting tone.',
-        revelation: 'Speak in Thai with quiet shock and heavy realization.',
-        calm: 'Speak naturally in Thai with a steady, grounded storytelling tone.',
-      };
+    : themeProfile.energy !== 'horror'
+      ? {
+          whisper:
+            'Speak softly and mischievously in Thai as if sharing a secret or plotting a prank.',
+          panic:
+            'Speak fast, loud, and hilariously dramatic in Thai with high comedic or action energy.',
+          tense:
+            'Speak briskly and intensely in Thai with lively dramatic energy.',
+          eerie:
+            'Speak in Thai with playful suspense or dramatic curiosity, never dull.',
+          revelation:
+            'Speak in Thai with huge animated surprise and expressive pitch.',
+          calm: 'Speak brightly, naturally, and expressively in Thai.',
+        }
+      : {
+          whisper:
+            'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
+          panic:
+            'Speak urgently in Thai with a shaken, breathless, terrified voice.',
+          tense: 'Speak in Thai with a low, guarded, suspenseful voice.',
+          eerie:
+            'Speak slowly in Thai with a calm yet unsettling, haunting tone.',
+          revelation: 'Speak in Thai with quiet shock and heavy realization.',
+          calm: 'Speak naturally in Thai with a steady, grounded storytelling tone.',
+        };
   const note = buildEffectiveDeliveryNote(req);
-  return note
-    ? `${moodGuide[req.mood]} Direction: ${note}`
-    : moodGuide[req.mood];
+  const parts = [moodGuide[req.mood], themeProfile.enStyleHint, note ? `Direction: ${note}` : ''].filter(Boolean);
+  return parts.join(' ');
 }
 
 async function synthesizeWithOpenAi(
@@ -698,7 +818,8 @@ function getNeuralProsody(
   speaker: SpeakerId,
   gender: 'male' | 'female',
   mood: MoodType,
-  isCompanionNarrator = false
+  isCompanionNarrator = false,
+  energy: ThemeVoiceEnergy = 'horror'
 ): { rate: string; pitch: string } {
   if (isCompanionNarrator) {
     if (mood === 'whisper') return { rate: '-4%', pitch: '+2Hz' };
@@ -706,6 +827,25 @@ function getNeuralProsody(
     if (mood === 'tense') return { rate: '+6%', pitch: '+6Hz' };
     if (mood === 'eerie') return { rate: '+0%', pitch: '+4Hz' };
     return { rate: '+5%', pitch: '+5Hz' };
+  }
+
+  if (energy === 'chaotic') {
+    return {
+      rate: mood === 'panic' ? '+16%' : '+10%',
+      pitch: mood === 'panic' ? '+10Hz' : '+6Hz',
+    };
+  }
+  if (energy === 'energetic') {
+    return {
+      rate: mood === 'panic' ? '+12%' : '+6%',
+      pitch: '+5Hz',
+    };
+  }
+  if (energy === 'warm' || energy === 'custom') {
+    return { rate: '+3%', pitch: '+3Hz' };
+  }
+  if (energy === 'slick') {
+    return { rate: '+4%', pitch: '+0Hz' };
   }
 
   if (gender === 'female') {
@@ -745,11 +885,13 @@ async function synthesizeWithAzure(
   }
 
   const voice = getAzureVoice(req.speaker, gender);
+  const themeProfile = resolveThemeVoiceProfile(req);
   const prosody = getNeuralProsody(
     req.speaker,
     gender,
     req.mood,
-    isCompanionPlayfulNarrator(req)
+    isCompanionPlayfulNarrator(req),
+    themeProfile.energy
   );
   const cleanText = normalizeThaiForTts(req.text, { keepAudioTags: false });
   // Turn clause commas into natural dramatic pauses in SSML
@@ -875,7 +1017,11 @@ function resolveVoiceStudioSpeed(req: TtsRequest): number {
   };
   const base = baseByMood[req.mood] ?? 1.0;
   const companionBump = isCompanionPlayfulNarrator(req) ? 0.04 : 0;
-  return Number(Math.min(1.25, Math.max(0.8, base + companionBump)).toFixed(2));
+  const energy = resolveThemeVoiceProfile(req).energy;
+  const themeBump = energy === 'chaotic' ? 0.08 : energy === 'energetic' ? 0.05 : 0;
+  return Number(
+    Math.min(1.25, Math.max(0.8, base + companionBump + themeBump)).toFixed(2)
+  );
 }
 
 async function synthesizeWithVoiceStudio(
@@ -1073,11 +1219,13 @@ async function synthesizeWithEdgeTts(
 ): Promise<{ result: TtsResult | null; reason?: string }> {
   const voice =
     gender === 'female' ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
+  const themeProfile = resolveThemeVoiceProfile(req);
   const prosody = getNeuralProsody(
     req.speaker,
     gender,
     req.mood,
-    isCompanionPlayfulNarrator(req)
+    isCompanionPlayfulNarrator(req),
+    themeProfile.energy
   );
   // PremwadeeNeural drops WS on long Thai utterances; <=70-char chunks + 3 retries keep it stable.
   const chunks =
@@ -1370,6 +1518,8 @@ export function prewarmSegmentTts(
     const castMember = blueprint.cast?.[segment.speaker];
     const req: TtsRequest = {
       storyId: blueprint.id,
+      theme: blueprint.theme,
+      customTheme: blueprint.customTheme,
       speaker: segment.speaker,
       mood: segment.mood,
       deliveryNote: segment.deliveryNote ?? '',

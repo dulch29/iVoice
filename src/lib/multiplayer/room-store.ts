@@ -8,7 +8,7 @@ import {
   put as blobPut,
 } from '@vercel/blob';
 import { generateNextTurn } from '@/lib/ai/director';
-import { getStoryById } from '@/stories/registry';
+import { getStoryById, isCasualTheme } from '@/stories/registry';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
   DirectorTurnResponse,
@@ -33,7 +33,7 @@ import type {
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 4;
 const ROOM_CODE_REGEX = /^[A-Z0-9]{4}$/;
-export const MAX_PLAYERS_PER_ROOM = 4;
+export const MAX_PLAYERS_PER_ROOM = 6;
 const MAX_CONCURRENT_ROOMS = 200;
 const DEFAULT_ROOM_TTL_MINUTES = 10;
 const REDIS_KEY_PREFIX = 'ivoice:room:';
@@ -42,7 +42,7 @@ const BLOB_DEGRADED_COOLDOWN_MS = 10 * 60_000;
 const RESOLVING_STALE_MS = 45_000;
 const HOST_STALE_MS = 45_000;
 const HEARTBEAT_THROTTLE_MS = 10_000;
-const MAX_CAS_RETRIES = 4;
+const MAX_CAS_RETRIES = 8;
 const MAX_HISTORY_ENTRIES = 50;
 const MAX_TRANSCRIPT_ENTRIES = 80;
 
@@ -643,32 +643,43 @@ function isHostStale(room: MultiplayerRoom, now: number): boolean {
 
 export function assignSecretRoles(
   players: RoomPlayer[],
-  blueprint: StoryBlueprint
+  blueprint: StoryBlueprint,
+  enableSecretRoles?: boolean
 ): Record<string, PlayerSecretRole> {
-  if (players.length < 2) {
+  if (enableSecretRoles === false || players.length < 2) {
     return {};
   }
 
+  const isCasual = isCasualTheme(blueprint.theme);
   const isSocialThriller = blueprint.theme === 'social-thriller';
   const firstClueHint = blueprint.keyClues?.[0]?.trim();
 
-  const saboteurRole: PlayerSecretRole = isSocialThriller
+  const saboteurRole: PlayerSecretRole = isCasual
     ? {
         id: 'saboteur',
-        title: 'หนอนบ่อนไส้ (ผู้ทรยศ)',
+        title: 'ตัวป่วนลับ (Chaos Agent)',
         objective:
-          'แอบปั่นความระแวง กีดกันเบาะแส หรือชิงของสำคัญหนีคนเดียวโดยอย่าให้เพื่อนจับได้',
+          'แอบปั่นเรื่องให้วุ่นวาย พลิกแพลงสถานการณ์ให้ฮาหรือปั่นประสาทเพื่อนแบบเนียนๆ โดยอย่าให้ทีมโหวตจับได้',
         intel:
-          'แผนลับ: เบี่ยงประเด็นจากเบาะแสหลักและป้ายสีเพื่อน — ถ้าจบเกมโดยทีมโหวตผิดคน คุณชนะฝั่งหนอน!',
+          'แผนลับ: แกล้งช่วยเพื่อนแต่แอบโยนระเบิดความกาวหรือเบี่ยงทางเลือก — ถ้าจบเรื่องโดยเพื่อนโหวตไม่โดน คุณชนะฝั่งตัวป่วน!',
       }
-    : {
-        id: 'saboteur',
-        title: 'ผู้ถูกครอบงำ (คนทรยศลับ)',
-        objective:
-          'แอบชักนำเพื่อนเข้าสู่ความเสี่ยง ซ่อนความจริง หรือเอาตัวรอดคนเดียวโดยไม่ให้เพื่อนรู้ตัว',
-        intel:
-          'แผนลับ: ทำตัวเนียนเหมือนเพื่อนปกติ แต่แอบพาทีมออกนอกเส้นทาง — ถ้าจบเกมโดยเพื่อนจับไม่ได้ คุณชนะ!',
-      };
+    : isSocialThriller
+      ? {
+          id: 'saboteur',
+          title: 'หนอนบ่อนไส้ (ผู้ทรยศ)',
+          objective:
+            'แอบปั่นความระแวง กีดกันเบาะแส หรือชิงของสำคัญหนีคนเดียวโดยอย่าให้เพื่อนจับได้',
+          intel:
+            'แผนลับ: เบี่ยงประเด็นจากเบาะแสหลักและป้ายสีเพื่อน — ถ้าจบเกมโดยทีมโหวตผิดคน คุณชนะฝั่งหนอน!',
+        }
+      : {
+          id: 'saboteur',
+          title: 'ผู้ถูกครอบงำ (คนทรยศลับ)',
+          objective:
+            'แอบชักนำเพื่อนเข้าสู่ความเสี่ยง ซ่อนความจริง หรือเอาตัวรอดคนเดียวโดยไม่ให้เพื่อนรู้ตัว',
+          intel:
+            'แผนลับ: ทำตัวเนียนเหมือนเพื่อนปกติ แต่แอบพาทีมออกนอกเส้นทาง — ถ้าจบเกมโดยเพื่อนจับไม่ได้ คุณชนะ!',
+        };
 
   const saboteurIdx = randomInt(players.length);
   const survivorIndices = players
@@ -689,23 +700,33 @@ export function assignSecretRoles(
     const intel =
       idx === seerIdx && firstClueHint
         ? `เบาะแสวงใน (เห็นคนเดียว): จับตาดูเรื่องนี้ไว้ — ${firstClueHint}`
-        : 'ข้อมูลลับ: มีหนอนบ่อนไส้ 1 คนแฝงตัวในห้องนี้ คอยจับผิดคนที่ชวนเลือกทางเสี่ยงหรือเบี่ยงประเด็น';
+        : isCasual
+          ? 'ข้อมูลลับ: มีตัวป่วนลับ 1 คนแฝงตัวอยู่ในแก๊งนี้ คอยจับตาคนที่ชอบพาออกทะเลหรือชงมุกแปลกๆ'
+          : 'ข้อมูลลับ: มีหนอนบ่อนไส้ 1 คนแฝงตัวในห้องนี้ คอยจับผิดคนที่ชวนเลือกทางเสี่ยงหรือเบี่ยงประเด็น';
 
-    assigned[p.id] = isSocialThriller
+    assigned[p.id] = isCasual
       ? {
           id: 'survivor',
-          title: 'สมาชิกทีม (ผู้เอาตัวรอด)',
+          title: 'สมาชิกแก๊ง (ทีมหลัก)',
           objective:
-            'ช่วยกันเก็บเบาะแส จับพิรุธหนอนบ่อนไส้ในกลุ่ม และหาทางรอดไปด้วยกันก่อนหมดเวลา',
+            'ช่วยกันดำเนินเรื่องให้ไปถึงฉากจบที่ต้องการ พร้อมคอยจับพิรุธตัวป่วนลับในกลุ่ม',
           intel,
         }
-      : {
-          id: 'survivor',
-          title: 'ผู้รอดชีวิต (ทีมหลัก)',
-          objective:
-            'ช่วยกันสืบหาเบาะแส ระวังคนในกลุ่มที่ทำตัวมีพิรุธ และเอาชีวิตรอดก่อนหมดเวลา',
-          intel,
-        };
+      : isSocialThriller
+        ? {
+            id: 'survivor',
+            title: 'สมาชิกทีม (ผู้เอาตัวรอด)',
+            objective:
+              'ช่วยกันเก็บเบาะแส จับพิรุธหนอนบ่อนไส้ในกลุ่ม และหาทางรอดไปด้วยกันก่อนหมดเวลา',
+            intel,
+          }
+        : {
+            id: 'survivor',
+            title: 'ผู้รอดชีวิต (ทีมหลัก)',
+            objective:
+              'ช่วยกันสืบหาเบาะแส ระวังคนในกลุ่มที่ทำตัวมีพิรุธ และเอาชีวิตรอดก่อนหมดเวลา',
+            intel,
+          };
   });
   return assigned;
 }
@@ -754,13 +775,15 @@ function buildVoteVerdict(room: MultiplayerRoom): VoteVerdict | null {
     topAccused && topAccused.publicId === saboteurPlayer.publicId
   );
 
+  const isCasual = isCasualTheme(room.blueprint.theme);
+  const roleNoun = isCasual ? 'ตัวป่วน' : 'หนอน';
   let summary: string;
   if (caughtSaboteur && topAccused) {
-    summary = `จับหนอนสำเร็จ! ทีมโหวตสงสัย “${topAccused.name}” (${topAccused.count} เสียง) ตรงตัวพอดี`;
+    summary = `จับ${roleNoun}สำเร็จ! ทีมโหวตสงสัย “${topAccused.name}” (${topAccused.count} เสียง) ตรงตัวพอดี`;
   } else if (topAccused) {
-    summary = `หนอนลอยนวล! ทีมโหวตพลาดไปที่ “${topAccused.name}” — หนอนตัวจริงคือ “${saboteurPlayer.name}”`;
+    summary = `${roleNoun}ลอยนวล! ทีมโหวตพลาดไปที่ “${topAccused.name}” — ${roleNoun}ตัวจริงคือ “${saboteurPlayer.name}”`;
   } else {
-    summary = `ไม่มีใครโหวตชี้ตัวได้ชัดเจน — หนอนตัวจริงคือ “${saboteurPlayer.name}” รอดตัวไปได้!`;
+    summary = `ไม่มีใครโหวตชี้ตัวได้ชัดเจน — ${roleNoun}ตัวจริงคือ “${saboteurPlayer.name}” รอดตัวไปได้!`;
   }
 
   return {
@@ -865,6 +888,8 @@ function toPublicView(
       suspectVotes: countsByPublicId[p.publicId] ?? 0,
     })),
     maxPlayers: MAX_PLAYERS_PER_ROOM,
+    enableSecretRoles:
+      room.enableSecretRoles ?? !isCasualTheme(room.blueprint.theme),
     isHost: Boolean(self && self.id === room.hostId),
     selfPublicId: self?.publicId ?? null,
     selfHasSubmitted: Boolean(selfPending),
@@ -892,6 +917,7 @@ export async function createRoom(params: {
   hostName: string;
   storyId: string;
   customBlueprint?: StoryBlueprint;
+  enableSecretRoles?: boolean;
 }): Promise<{ room: RoomPublicView; playerId: string; code: string }> {
   const now = Date.now();
 
@@ -929,6 +955,8 @@ export async function createRoom(params: {
       peakTension: initialState.tension,
       currentTurn: blueprint.openingTurn,
       secretWhisper: null,
+      enableSecretRoles:
+        params.enableSecretRoles ?? !isCasualTheme(blueprint.theme),
       secretRoles: {},
       suspectVotes: {},
       actionTimeline: [],
@@ -1077,7 +1105,11 @@ export async function startRoom(
     room.status = 'playing';
     room.peakTension = room.gameState.tension;
     room.secretWhisper = null;
-    room.secretRoles = assignSecretRoles(room.players, room.blueprint);
+    room.secretRoles = assignSecretRoles(
+      room.players,
+      room.blueprint,
+      room.enableSecretRoles
+    );
     room.suspectVotes = {};
     room.actionTimeline = [];
     room.turnVersion = 1;
@@ -1124,7 +1156,11 @@ export async function rematchRoom(
     room.peakTension = room.gameState.tension;
     room.currentTurn = room.blueprint.openingTurn;
     room.secretWhisper = null;
-    room.secretRoles = assignSecretRoles(room.players, room.blueprint);
+    room.secretRoles = assignSecretRoles(
+      room.players,
+      room.blueprint,
+      room.enableSecretRoles
+    );
     room.suspectVotes = {};
     room.actionTimeline = [];
     room.status = 'playing';

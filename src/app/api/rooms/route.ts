@@ -12,6 +12,7 @@ const CreateRoomSchema = z.object({
   hostName: z.string().trim().min(1).max(24),
   storyId: z.string().trim().min(1).max(80).default('clubroom-404'),
   customBlueprint: StoryBlueprintSchema.optional(),
+  enableSecretRoles: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
 
   try {
-    const bodyResult = await readJsonBodyWithLimit(request, 48 * 1024);
+    const bodyResult = await readJsonBodyWithLimit(request, 96 * 1024);
     if (!bodyResult.ok) return bodyResult.response;
 
     const parsed = CreateRoomSchema.safeParse(bodyResult.data);

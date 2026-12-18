@@ -8,6 +8,7 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default: 'border-border bg-zinc-900 text-zinc-300',
+        spotlight: 'border-orange-500/40 bg-orange-500/15 text-orange-300',
         crimson: 'border-red-900/60 bg-red-950/40 text-red-400',
         muted: 'border-border bg-card text-muted-foreground',
       },

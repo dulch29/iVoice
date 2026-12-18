@@ -132,7 +132,7 @@ function makeRoom(overrides?: Partial<RoomPublicView>): RoomPublicView {
         isSelf: false,
       },
     ],
-    maxPlayers: 4,
+    maxPlayers: 6,
     isHost: true,
     selfPublicId: 'p1',
     selfHasSubmitted: false,
@@ -347,7 +347,7 @@ describe('Phase 1 QA Regression & Component Suite', () => {
       render(<GameStage />);
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'เริ่มฟังเทป' }));
+        fireEvent.click(screen.getByRole('button', { name: 'เริ่มเล่น' }));
         await vi.advanceTimersByTimeAsync(50);
       });
 
@@ -627,7 +627,7 @@ describe('Phase 1 QA Regression & Component Suite', () => {
       render(<GameStage />);
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'เริ่มฟังเทป' }));
+        fireEvent.click(screen.getByRole('button', { name: 'เริ่มเล่น' }));
         await vi.advanceTimersByTimeAsync(50);
       });
 

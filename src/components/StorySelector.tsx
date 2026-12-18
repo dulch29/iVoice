@@ -50,7 +50,7 @@ export function StorySelector({
   return (
     <div
       role="radiogroup"
-      aria-label="เลือกตลับเทป"
+      aria-label="เลือกเรื่องราว"
       className={
         isStrip
           ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 lg:grid lg:grid-cols-5 lg:overflow-visible'
@@ -58,7 +58,7 @@ export function StorySelector({
       }
     >
       {!hideHeading && !isStrip && (
-        <span className="text-xs text-muted-foreground">เลือกตลับเทป</span>
+        <span className="text-xs text-muted-foreground">เลือกเรื่องราว</span>
       )}
       {stories.map((story) => {
         const selected = story.id === selectedId;

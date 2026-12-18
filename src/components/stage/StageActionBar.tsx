@@ -180,8 +180,8 @@ export function StageActionBar({
             }
             className={
               isListening
-                ? 'min-h-[48px] w-full rounded-[2px] border border-red-700 bg-red-950/80 px-4 text-sm font-medium text-red-200 hover:bg-red-950'
-                : 'min-h-[48px] w-full rounded-[2px] border border-red-900/60 bg-accent px-4 text-sm font-medium text-accent-foreground hover:bg-red-800'
+                ? 'min-h-[48px] w-full rounded-[2px] border border-red-600 bg-red-950/80 px-4 text-sm font-medium text-red-200 hover:bg-red-950'
+                : 'min-h-[48px] w-full rounded-[2px] border border-orange-400/30 bg-accent px-4 text-sm font-semibold text-accent-foreground hover:bg-[#FB923C]'
             }
           >
             {isTranscribing ? (
@@ -198,7 +198,7 @@ export function StageActionBar({
               <>
                 <Mic className="h-4 w-4" aria-hidden="true" />
                 <span>{micIdleLabel}</span>
-                <kbd className="hidden h-5 items-center justify-center rounded-[2px] border border-white/25 bg-black/25 px-1.5 font-mono text-[11px] font-normal text-accent-foreground/90 sm:inline-flex">
+                <kbd className="hidden h-5 items-center justify-center rounded-[2px] border border-black/25 bg-black/15 px-1.5 font-mono text-[11px] font-normal text-accent-foreground sm:inline-flex">
                   Space
                 </kbd>
               </>

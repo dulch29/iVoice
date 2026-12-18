@@ -1,6 +1,6 @@
 # Project iVoice — Project Context
 
-**Project iVoice** (`ivoice` v0.1.0) is an audio-first Thai interactive thriller, mystery, social deduction, and horror web game. Players interact via voice or text across **Solo**, hands-free **Driving Mode**, and **2–4 player Co-op** (Werewolf-lite secret roles, simultaneous blind actions, and suspect voting), or embed the engine into external games and bots via the headless REST API (`/api/v1/*`) and live playground (`/sdk`).
+**Project iVoice** (`ivoice` v0.1.0) is an audio-first Thai interactive storytelling, mystery, social deduction, and horror web game. Players interact via voice or text across **Solo**, hands-free **Driving Mode**, and **2–6 player Co-op** (optional Werewolf-lite secret roles, simultaneous blind actions, and suspect voting), or embed the engine into external games and bots via the headless REST API (`/api/v1/*`) and live playground (`/sdk`).
 
 - **Stack:** Next.js `16.4.6` (App Router), React `19.3.0`, TypeScript `5`, Tailwind CSS `4`, Zod `4.6.7`, `@google/genai`, `inkjs`, `msedge-tts`, `@vercel/blob`, Vitest, Playwright.
 
@@ -53,7 +53,7 @@ Load the target document for your task branch:
 - **Soundscape & DSP (`src/lib/audio/soundscape.ts`):** `HorrorAudioEngine` handles Web Audio API ambient loops, `StereoPannerNode` spatial ducking, voice DSP (`VoiceDspProfile`), and SFX assets in `public/audio/`.
 
 ### 5. Multiplayer, Persistence & API Surface
-- **Co-op Room Store (`src/lib/multiplayer/room-store.ts`):** 4-character room codes, up to 4 players, simultaneous blind `pendingActions`, secret roles (`survivor` vs `saboteur`), and suspect voting; persists via Upstash Redis / Vercel KV → Vercel Blob CAS → In-memory.
+- **Co-op Room Store (`src/lib/multiplayer/room-store.ts`):** 4-character room codes, up to 6 players, simultaneous blind `pendingActions`, optional secret roles (`survivor` vs `saboteur` / `Chaos Agent`), and suspect voting; persists via Upstash Redis / Vercel KV → Vercel Blob CAS → In-memory.
 - **Local Storage:** `src/lib/storage/progress.ts` (auto-save and unlocked endings) and `src/lib/storage/options.ts`.
 - **Security:** `src/lib/security/rate-limit.ts` (per-IP rate limiting) and `src/lib/security/client-auth.ts` (optional `IVOICE_ACCESS_CODE` gate).
 - **API Routes (`src/app/api/`):** `story/turn`, `story/generate`, `voice/tts`, `health`, `rooms/*`, and CORS-enabled headless SDK `v1/*` (`stories`, `sessions/start`, `sessions/turn`, `tts`).

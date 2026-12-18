@@ -11,6 +11,7 @@ import {
 import {
   MoodTypeSchema,
   SpeakerIdSchema,
+  StoryThemeSchema,
 } from '@/lib/ai/story-schema';
 import { synthesizeSpeech, type TtsRequest } from '@/lib/ai/tts';
 import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
@@ -34,6 +35,8 @@ const ALLOWED_VOICE_NAMES = [
 
 const TtsBodySchema = z.object({
   storyId: z.string().trim().max(100).optional(),
+  theme: StoryThemeSchema.optional(),
+  customTheme: z.string().trim().max(80).optional(),
   text: z.string().min(1).max(500),
   spokenText: z.string().max(650).optional(),
   speaker: SpeakerIdSchema,

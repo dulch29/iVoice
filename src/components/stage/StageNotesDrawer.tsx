@@ -167,7 +167,7 @@ export function StageNotesDrawer({
       <div
         ref={drawerRef}
         tabIndex={-1}
-        className="ivoice-panel-enter mx-auto flex h-full w-full max-w-4xl flex-col px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] focus:outline-none sm:px-8 sm:py-6"
+        className="ivoice-panel-enter mx-auto flex h-full w-full max-w-6xl flex-col px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] focus:outline-none sm:px-8 sm:py-6"
       >
         {/* Top Overlay Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 pb-3">
@@ -457,10 +457,13 @@ export function StageNotesDrawer({
           )}
 
           {activeTab === 'map' && hasMap && sceneMap && (
-            <div className="mx-auto w-full max-w-3xl pb-4">
+            <div className="w-full pb-4">
               <MinimalMinimap
                 embeddedInOverlay
                 sceneMap={sceneMap}
+                theme={blueprint.theme}
+                questText={blueprint.goal}
+                minutesLeft={worldState.minutesLeft}
                 companionName={companionName}
                 disabled={actionsDisabled}
                 onSelectNode={onSelectNode}

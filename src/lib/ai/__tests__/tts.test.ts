@@ -966,4 +966,58 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       }
     });
   });
+
+  describe('Theme-matched voice acting', () => {
+    it('uses high-energy ElevenLabs stability/style for chaos-meme without affecting horror defaults', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-theme-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      delete process.env.ELEVENLABS_MODEL_ID;
+
+      let chaosBody: Record<string, unknown> = {};
+      fetchSpy.mockImplementationOnce(async (_url: string | URL | Request, init?: RequestInit) => {
+        chaosBody = JSON.parse(String(init?.body ?? '{}'));
+        return makeAudioResponse([1, 2], 'audio/mpeg');
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'custom-chaos-1',
+        theme: 'chaos-meme',
+        speaker: 'mint',
+        mood: 'calm',
+        deliveryNote: 'พากย์ฮาๆ บ้าพลัง',
+        text: 'ลุงหมูปิ้งเปิดอัลติแล้ว!',
+        spokenText: '[laughs] ลุงหมูปิ้งเปิดอัลติแล้ว!',
+      });
+
+      expect(res?.provider).toBe('elevenlabs');
+      const settings = chaosBody.voice_settings as Record<string, number>;
+      expect(settings.stability).toBeLessThanOrEqual(0.3);
+      expect(settings.style).toBeGreaterThanOrEqual(0.8);
+    });
+
+    it('uses non-horror comedic instructions on OpenAI TTS for chaos-meme', async () => {
+      process.env.OPENAI_API_KEY = 'oa-theme-key';
+      process.env.IVOICE_TTS_ROUTING = 'cloud_only';
+
+      let openAiBody: Record<string, unknown> = {};
+      fetchSpy.mockImplementationOnce(async (_url: string | URL | Request, init?: RequestInit) => {
+        openAiBody = JSON.parse(String(init?.body ?? '{}'));
+        return makeAudioResponse([3, 4], 'audio/mpeg');
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'custom-chaos-2',
+        theme: 'chaos-meme',
+        speaker: 'narrator',
+        mood: 'panic',
+        deliveryNote: 'ตกใจแบบตลก',
+        text: 'รถเข็นหมูปิ้งลอยขึ้นฟ้าแล้ว!',
+      });
+
+      expect(res?.provider).toBe('openai');
+      const instructions = String(openAiBody.instructions ?? '');
+      expect(instructions).toContain('comedy');
+      expect(instructions).not.toContain('terrified');
+    });
+  });
 });

@@ -86,6 +86,8 @@ export interface MultiplayerRoom {
   peakTension: number;
   currentTurn: DirectorTurnResponse;
   secretWhisper: RoomSecretWhisper | null;
+  /** Whether secret roles (saboteur/chaos agent) are enabled for this room. */
+  enableSecretRoles?: boolean;
   /** Secret role per player.id (server-side only; never leaked to other players while playing). */
   secretRoles?: Record<string, PlayerSecretRole>;
   /** Suspect votes keyed by voter player.id -> accused player.publicId. */
@@ -118,6 +120,7 @@ export interface RoomPublicView {
   blueprint: StoryBlueprint;
   players: RoomPublicPlayer[];
   maxPlayers: number;
+  enableSecretRoles?: boolean;
   isHost: boolean;
   selfPublicId: string | null;
   selfHasSubmitted: boolean;

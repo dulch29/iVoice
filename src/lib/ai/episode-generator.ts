@@ -48,13 +48,31 @@ const CAR_ONLY_SFX = new Set<SfxCue>([
 export interface CustomEpisodeOptions {
   prompt: string;
   theme?: StoryTheme;
-  durationMinutes?: 10 | 15 | 20;
+  customTheme?: string;
+  durationMinutes?: 5 | 10 | 15 | 20;
   mintName?: string;
   knightName?: string;
   startingInventory?: string[];
   specialRule?: string;
   enableCompanion?: boolean;
   companionName?: string;
+}
+
+const HORROR_EXPLICIT_THEMES = new Set<StoryTheme>([
+  'classic-horror',
+  'psychological-horror',
+  'mystery',
+  'social-thriller',
+  'panic-comedy',
+]);
+const HORROR_PROMPT_RE =
+  /ผี|สยอง|หลอน|ฆาตกรรม|วิญญาณ|อาถรรพ์|คำสาป|ปล้น|ร้าง|สืบสวน|ศพ/i;
+
+function isHorrorEpisodeMode(options: CustomEpisodeOptions): boolean {
+  if (options.theme) {
+    return HORROR_EXPLICIT_THEMES.has(options.theme);
+  }
+  return HORROR_PROMPT_RE.test(options.prompt);
 }
 
 const GeneratedBlueprintSchema = z.object({
@@ -184,7 +202,11 @@ export function shouldResearchPrompt(prompt: string): boolean {
 async function researchRealWorldContext(
   prompt: string
 ): Promise<{ brief: string; latencyMs: number } | null> {
-  if (!shouldResearchPrompt(prompt) || getGeminiKeyCount() === 0) {
+  if (
+    prompt.trim().length > 300 ||
+    !shouldResearchPrompt(prompt) ||
+    getGeminiKeyCount() === 0
+  ) {
     return null;
   }
   if (Date.now() < searchGroundingCooldownUntil) {
@@ -275,6 +297,7 @@ function normalizeOptions(
   return {
     ...input,
     prompt: input.prompt.trim(),
+    customTheme: input.customTheme?.trim().slice(0, 80) || undefined,
     mintName: input.mintName?.trim() || undefined,
     knightName: input.knightName?.trim() || undefined,
     specialRule: input.specialRule?.trim() || undefined,
@@ -748,11 +771,21 @@ function buildGeneratorPrompt(
   const endMinuteStr = String(durationMinutes).padStart(2, '0');
   const enableCompanion = options.enableCompanion !== false;
   const companionName = options.companionName?.trim() || DEFAULT_COMPANION_NAME;
+  const isHorrorMode = isHorrorEpisodeMode(options);
   const customConstraints: string[] = [];
   if (options.theme) {
     customConstraints.push(`- ธีมที่ผู้เล่นเลือก (ต้องใช้ค่านี้): '${options.theme}'`);
   }
-  customConstraints.push(`- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, เส้นตาย 01:00 -> 01:${endMinuteStr} น.)`);
+  if (options.customTheme) {
+    customConstraints.push(
+      `- แนวเรื่องที่ผู้เล่นระบุเอง (ต้องยึดแนวนี้เป็นหลัก): "${options.customTheme}"`
+    );
+  }
+  customConstraints.push(
+    isHorrorMode
+      ? `- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, เส้นตาย 01:00 -> 01:${endMinuteStr} น.)`
+      : `- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, กำหนดเวลาเริ่มต้นให้เข้ากับฉาก ไม่ต้องบังคับตีหนึ่ง)`
+  );
   if (enableCompanion) {
     customConstraints.push(
       `- โหมดเพื่อนร่วมทาง + แผนที่เรียลไทม์: เปิดใช้งาน — ชื่อคู่หูนำทาง "${companionName}" (ต้องใส่ companionMode: { enabled: true, name: "${companionName}", personality, speechStyle } และให้ cast.narrator เป็น "${companionName}" ที่คอยสอดแนมล่วงหน้า)`
@@ -779,8 +812,45 @@ function buildGeneratorPrompt(
     ? `\nข้อมูลโลกจริงจากการค้นหา (นำรายละเอียด กิจกรรม สถานที่/โซน คำศัพท์เฉพาะ และ Easter Egg จริงด้านล่างมาดัดแปลงเข้ากับฉาก ตัวละคร เบาะแส และชื่อห้องบนแผนที่อย่างสร้างสรรค์ ห้ามแต่งหลุดบริบทของสถานที่/องค์กรจริง):\n${realWorldBrief}\n`
     : '';
 
+  if (!isHorrorMode) {
+    return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบสุดสร้างสรรค์ (Project iVoice — โหมดสร้างเรื่องอิสระ: ต่างโลก แฟนตาซี แอ็กชันโชเน็น ไซไฟ รักวุ่น ดราม่า ชีวิตประจำวัน แนวกาวปั่นสุดขีดสไตล์ Roblox/มีม หรือแนวเฉพาะที่ผู้เล่นแต่งเอง)
+จงสร้าง StoryBlueprint ที่สนุก เฮฮา มันส์ หรืออินจัดตามไอเดียของผู้เล่นที่ส่งมาในข้อความผู้ใช้โดยตรง (ห้ามยัดเยียดความสยองขวัญ ผี หรือเวลาตีหนึ่งถ้าผู้เล่นไม่ได้ขอ)
+${constraintsBlock}${groundedBlock}
+ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
+1. theme: เลือก 1 ธีมที่ตรงไอเดียที่สุด ('fantasy-isekai' | 'action-shonen' | 'sci-fi-cyberpunk' | 'romcom-drama' | 'slice-of-life' | 'chaos-meme' | 'custom' | 'panic-comedy' | 'mystery' | 'social-thriller' | 'classic-horror' | 'psychological-horror') — หากผู้เล่นระบุธีมไว้ด้านบนให้ใช้ธีมนั้นตรงๆ
+2. goal & deadline: กำหนด **Quest หลักที่ท้าทายและชัดเจน** (เช่น "กู้ระเบิดเวลาในห้องแล็บภายใน 5 นาที", "รวบรวมวัตถุดิบสูตรลับ 3 อย่างจาก 3 โซนก่อนออดเลิกเรียน", "ปิดประตูมิติบนยอดหอคอยก่อนจอมมารตื่น") ให้ผู้เล่นเข้าใจทันทีตั้งแต่เทิร์น 1 และกรอบเวลาที่เข้ากับเรื่อง (ไม่จำเป็นต้องเป็นตีหนึ่ง ใช้เวลาที่เหมาะกับฉาก เช่น 08:30, 14:00, เย็นวันงาน ฯลฯ)
+3. containment & specialRules: ระบุเหตุผลที่สถานการณ์นี้กำลังสนุก/ป่วน/ห้ามพลาด และกฎพิเศษหรือกิมมิคฮาๆ/แฟนตาซี 2-3 ข้อ
+4. keyClues: สิ่งสำคัญ/ความลับ/เงื่อนงำหรือจุดหักมุม 3-4 ข้อที่ผู้เล่นจะค้นพบหรือปลดล็อกระหว่างเล่น
+5. cast ต้องมีครบ 4 คีย์คือ narrator, mint, knight, tape (แต่ละตัวมี id ตรงกับคีย์, gender เป็น 'male' หรือ 'female', voiceName เป็น 'Charon' | 'Aoede' | 'Fenrir' | 'Kore', register และ dspProfile ที่เข้ากับบทบาท — ใช้ dspProfile: 'room_human' เป็นหลัก):
+   - narrator: ${enableCompanion ? `คู่หูนำทาง "${companionName}" สุดแสบที่คอยบรรยายและตบมุก (male, Charon, register: 'narrator', dspProfile: 'room_human')` : `ผู้บรรยายสุดอินที่เล่าเรื่องตามโทนของแนวนี้ (male, Charon, register: 'narrator', dspProfile: 'room_human')`}
+   - mint: ตัวละครหลักที่ร่วมซีนกับผู้เล่น — เช่น เพื่อนซี้สุดกาว นางเอก/รุ่นพี่ จอมเวท หรือคู่หูต่างโลก (female, Aoede)
+   - knight: บุคคลที่สามตัวชงสถานการณ์ — เช่น คู่แข่ง หัวหน้ากิลด์ อาจารย์ บอสสุดเบียว หรือ NPC สุดปั่น (male, Fenrir)
+   - tape: เสียงระบบ/ประกาศ/ข้อความ — เช่น เสียงระบบต่างโลก (System AI), แชทกลุ่ม, ประกาศโรงเรียน หรือเสียงสวรรค์ (female, Kore)
+6. ambience: ใช้ 'silent' สำหรับแนวที่ไม่ใช่สยองขวัญ (หรือ 'room'/'car'/'condo'/'forest' เฉพาะถ้าฉากต้องการเสียงฝน/ป่าจริงๆ)
+7. initialWorldState:
+   - minutesLeft: ${durationMinutes}
+   - tapeState: 'stopped'
+   - doorState: 'forced_open'
+   - lightsOn: true
+   - inventory: ของติดตัวสนุกๆ หรือเข้ากับธีม 2-4 ชิ้นที่เอาไปใช้แก้สถานการณ์หรือปั่นเรื่องได้จริง
+   - activeThreads: ปมหรือเป้าหมายเริ่มต้น 2-3 ข้อ (ข้อแรกขึ้นต้นด้วย "เป้าหมาย: ...")
+   - sceneMap: แผนที่เรียลไทม์เริ่มต้น **4–5 โหนดที่เชื่อมถึงกัน** (จุดที่ 1..5 เช่น จุดเริ่มต้น, โซนหาของ, ด่านอุปสรรค, จุดไคลแมกซ์) ให้ผู้เล่นวางแผนเดินทางหรือแยกกันสำรวจเป็นจุดๆ ได้จริง (currentNodeId ตรงกับ initialWorldState.location, พิกัด gridX/gridY จำนวนเต็มไม่ซ้ำกัน, มี edges ต่อครบ, items 1-2 ชิ้น, scoutNodeId และ scoutNote)
+8. beats: 5 ช่วงเหตุการณ์ (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า
+9. endings: 4 ฉากจบสนุกๆ ที่แตกต่างกัน (True/Epic Ending, Chaotic/Meme Ending, Plot Twist Ending, Fail/Comedy Ending)
+10. truthSheet: ข้อมูลเบื้องหลังโลก/ความลับตัวละคร 5-8 ข้อเพื่อให้เรื่องต่อกันเนียนไม่หลุดคอนเซปต์
+11. openingSegments: 3 ท่อนสั้นๆ เปิดเรื่องทันทีให้สนุกและเข้าใจง่าย (ห้ามใส่แท็ก [...] ใน text, ใส่แท็ก ElevenLabs ได้เฉพาะใน spokenText):
+   - ปรับ \`deliveryNote\`, \`mood\`, และแท็กการพากย์ใน \`spokenText\` ให้ตรงกับแนวเรื่องสุดขีด:
+     * แนวกาว/ฮา/ปั่น (\`chaos-meme\`, \`panic-comedy\`): พากย์เว่อร์ๆ บ้าพลัง ตบมุกไวสไตล์การ์ตูน/ซิทคอม ใช้ \`[laughs]\`, \`[giggles]\`, \`[excited]\`, \`[shouts]\`, \`[sarcastic]\`, \`[gasps]\` (ห้ามใช้ \`[whispers]\` หรือทำเสียงช้าหลอน!)
+     * แนวแอ็กชัน/ต่างโลก (\`action-shonen\`, \`fantasy-isekai\`): พากย์มันส์ ดุดัน มีพลังสไตล์อนิเมะ ใช้ \`[excited]\`, \`[shouts]\`, \`[gasps]\`
+     * แนวรักวุ่น/ชีวิตประจำวัน (\`romcom-drama\`, \`slice-of-life\`): พากย์สดใส ขี้เล่น แซวกัน หรือซึ้งตามอารมณ์ ใช้ \`[giggles]\`, \`[chuckles]\`, \`[sighs]\`, \`[nervous]\`
+     * แนวระบุเอง (\`custom\`): ปรับน้ำเสียงและแท็กพากย์ให้เข้ากับแนวเรื่องที่ผู้เล่นระบุอย่างมีสีสัน
+12. openingChoices: 3 ตัวเลือกสนุกๆ ที่ชวนให้ผู้เล่นอยากลองกดหรือพูดต่อยอดเอง
+
+ตอบเป็น JSON เท่านั้น`;
+  }
+
   return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบได้ (Project iVoice — รองรับทั้งระทึกขวัญ สืบสวน จับผิดคนในกลุ่ม สยองขวัญ และปั่นประสาทชุลมุน)
-จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${options.prompt}"
+จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่นที่ส่งมาในข้อความผู้ใช้
 ${constraintsBlock}${groundedBlock}
 ${storyDesignRules}
 
@@ -841,26 +911,40 @@ export function buildFallbackCustomBlueprint(
   const companionName = options.companionName || DEFAULT_COMPANION_NAME;
   const mintName = options.mintName || 'มิน';
   const knightName = options.knightName || 'ก้อง';
-  const isCar = /รถ|ทางด่วน|ขับ|ถนน/.test(userPrompt);
-  const isCondo = /คอนโด|หอพัก|ห้องพัก|อพาร์ตเมนต์|โรงแรม/.test(userPrompt);
-  const ambience: StoryBlueprint['ambience'] = isCar
-    ? 'car'
-    : isCondo
-      ? 'condo'
-      : 'room';
+  const isCasual = !isHorrorEpisodeMode(options);
+  const isCar = !isCasual && /รถ|ทางด่วน|ขับ|ถนน/.test(userPrompt);
+  const isCondo =
+    !isCasual && /คอนโด|หอพัก|ห้องพัก|อพาร์ตเมนต์|โรงแรม/.test(userPrompt);
+  const ambience: StoryBlueprint['ambience'] = isCasual
+    ? 'silent'
+    : isCar
+      ? 'car'
+      : isCondo
+        ? 'condo'
+        : 'room';
   const safeTitle = cleanShortTitle(userPrompt);
-  const locationId = isCar ? 'car_cabin' : 'main_room';
-  const locationLabel = isCar
-    ? 'ห้องโดยสารรถ · ถนนสายเปลี่ยว'
-    : isCondo
-      ? 'ห้องพักชั้นบน · กลางดึก'
-      : 'จุดเกิดเหตุหลัก · อาคารปิดตาย';
+  const locationId = isCasual
+    ? 'main_plaza'
+    : isCar
+      ? 'car_cabin'
+      : 'main_room';
+  const locationLabel = isCasual
+    ? 'ลานกิจกรรมหลัก · จุดเริ่มต้นเรื่องราว'
+    : isCar
+      ? 'ห้องโดยสารรถ · ถนนสายเปลี่ยว'
+      : isCondo
+        ? 'ห้องพักชั้นบน · กลางดึก'
+        : 'จุดเกิดเหตุหลัก · อาคารปิดตาย';
 
-  const goalText = `เปิดโปงความจริงเบื้องหลังเหตุการณ์คืนนี้และหาทางออกจาก${locationLabel}ให้ปลอดภัยก่อน 01:${endMinuteStr} น.`;
+  const goalText = isCasual
+    ? `พิชิตภารกิจของ "${safeTitle}" และสร้างฉากจบสุดปังให้สำเร็จก่อนหมดเวลา ${durationMinutes} นาที`
+    : `เปิดโปงความจริงเบื้องหลังเหตุการณ์คืนนี้และหาทางออกจาก${locationLabel}ให้ปลอดภัยก่อน 01:${endMinuteStr} น.`;
   const startingInventory =
     options.startingInventory && options.startingInventory.length > 0
       ? options.startingInventory
-      : ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'];
+      : isCasual
+        ? ['มือถือพร้อมกล้อง', 'ไอเทมปริศนาประจำตัว']
+        : ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'];
   const specialRules = [
     ...(options.specialRule ? [options.specialRule] : []),
     ...(enableCompanion
@@ -886,7 +970,8 @@ export function buildFallbackCustomBlueprint(
     subtitle: enableCompanion
       ? `Custom Episode · ${companionName}นำทาง · แผนที่เรียลไทม์`
       : 'Custom Episode · แผนที่เรียลไทม์',
-    theme: options.theme ?? 'mystery',
+    theme: options.theme ?? (isCasual ? 'chaos-meme' : 'mystery'),
+    ...(options.customTheme ? { customTheme: options.customTheme } : {}),
     goal: goalText,
     deadline: `${durationMinutes} นาที (01:00 → 01:${endMinuteStr} น.) ก่อนที่ทางออกและสัญญาณช่วยเหลือจะถูกตัดขาด`,
     containment: isCar
@@ -1346,7 +1431,8 @@ function normalizeGeneratedBlueprint(
   id: string,
   parsed: z.infer<typeof GeneratedBlueprintSchema>,
   mode: 'gemini' | 'demo',
-  durationMinutes = 15
+  durationMinutes = 15,
+  customTheme?: string
 ): StoryBlueprint {
   const firstClock = parsed.beats[0]?.clockTime || '01:00';
   const sanitizedSegments = parsed.openingSegments.map((seg) => ({
@@ -1368,6 +1454,7 @@ function normalizeGeneratedBlueprint(
     title: parsed.title,
     subtitle: parsed.subtitle,
     theme: parsed.theme,
+    ...(customTheme ? { customTheme } : {}),
     goal: parsed.goal,
     deadline: parsed.deadline,
     containment: parsed.containment,
@@ -1547,7 +1634,8 @@ export async function generateCustomEpisode(
       id,
       parsed,
       'gemini',
-      durationMinutes
+      durationMinutes,
+      options.customTheme
     );
 
     console.info(

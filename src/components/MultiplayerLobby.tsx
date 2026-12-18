@@ -31,6 +31,7 @@ import { useCustomStories } from '@/lib/storage/progress';
 import {
   getStoryBackgroundImage,
   getStoryById,
+  isCasualTheme,
   listStorySummaries,
   STORIES,
   STORY_THEME_LABELS,
@@ -41,6 +42,7 @@ const BUILTIN_SUMMARIES = listStorySummaries();
 const POLL_INTERVAL_MS = 2000;
 const MAX_CONSECUTIVE_404 = 3;
 const MP_NAME_STORAGE_KEY = 'ivoice:mp-name';
+const MP_JOIN_MUTED_STORAGE_KEY = 'ivoice:mp-join-muted';
 
 // Same rule as the server: names made only of zero-width / control characters count as empty
 const INVISIBLE_NAME_CHARS =
@@ -103,6 +105,10 @@ export function MultiplayerLobby({
   const [copiedLink, setCopiedLink] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [showCustomStudio, setShowCustomStudio] = useState(false);
+  const [secretRolesOverride, setSecretRolesOverride] = useState<boolean | null>(
+    null
+  );
+  const [joinMuted, setJoinMuted] = useState(false);
 
   const enteredStageRef = useRef(false);
   const missCountRef = useRef(0);
@@ -226,12 +232,15 @@ export function MultiplayerLobby({
 
     try {
       const isBuiltin = Boolean(getStoryById(selectedBlueprint.id));
+      const enableSecretRoles =
+        secretRolesOverride ?? !isCasualTheme(selectedBlueprint.theme);
       const res = await fetch('/api/rooms', {
         method: 'POST',
         headers: getApiHeaders(),
         body: JSON.stringify({
           hostName: trimmedName,
           storyId: selectedBlueprint.id,
+          enableSecretRoles,
           ...(isBuiltin ? {} : { customBlueprint: selectedBlueprint }),
         }),
       });
@@ -255,6 +264,11 @@ export function MultiplayerLobby({
         return;
       }
 
+      try {
+        window.sessionStorage.setItem(MP_JOIN_MUTED_STORAGE_KEY, '0');
+      } catch {
+        // ignore storage failures
+      }
       enteredStageRef.current = false;
       setHoverStoryId(null);
       setPlayerId(data.playerId);
@@ -307,6 +321,14 @@ export function MultiplayerLobby({
         return;
       }
 
+      try {
+        window.sessionStorage.setItem(
+          MP_JOIN_MUTED_STORAGE_KEY,
+          joinMuted ? '1' : '0'
+        );
+      } catch {
+        // ignore storage failures
+      }
       enteredStageRef.current = false;
       setHoverStoryId(null);
       setPlayerId(data.playerId);
@@ -430,21 +452,21 @@ export function MultiplayerLobby({
 
   const nicknameInputId = initialJoinCode ? 'mp-join-name' : 'mp-host-name';
   const hasValidJoinCode = joinCode.trim().length === 4;
+  const effectiveSecretRoles =
+    secretRolesOverride ?? !isCasualTheme(selectedBlueprint.theme);
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col overflow-hidden bg-[#060607]">
+    <main className="relative flex min-h-dvh w-full flex-col overflow-hidden bg-background">
+      {lobbyBackdrop && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 bg-cover bg-center opacity-25 transition-[background-image] duration-500"
+          style={{ backgroundImage: `url('${lobbyBackdrop}')` }}
+        />
+      )}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-cover bg-center opacity-50 transition-[background-image] duration-500"
-        style={{ backgroundImage: `url('${lobbyBackdrop}')` }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#060607]/80 via-[#060607]/45 to-[#060607]/95"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-r from-[#060607]/85 via-[#060607]/35 to-transparent"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#09090B]/88 via-[#09090B]/72 to-[#09090B]/95"
       />
       {options.vhsEffects && (
         <div
@@ -464,7 +486,7 @@ export function MultiplayerLobby({
         />
       )}
 
-      <section className="relative z-20 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-4 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-6 sm:px-10 sm:pt-6 sm:pb-10">
+      <section className="relative z-20 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between gap-4 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-6 sm:px-10 sm:pt-6 sm:pb-10">
         <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 pb-3">
           <div className="flex items-center gap-2 sm:gap-3">
             <Button
@@ -492,7 +514,7 @@ export function MultiplayerLobby({
                 aria-hidden="true"
                 className="h-1.5 w-1.5 rounded-full bg-accent"
               />
-              Co-op 2–4 คน
+              Co-op 2–6 คน
             </span>
           </div>
 
@@ -538,7 +560,7 @@ export function MultiplayerLobby({
                       {copiedCode ? (
                         <>
                           <Check
-                            className="h-4 w-4 text-red-400"
+                            className="h-4 w-4 text-accent"
                             aria-hidden="true"
                           />
                           คัดลอกแล้ว
@@ -561,7 +583,7 @@ export function MultiplayerLobby({
                       {copiedLink ? (
                         <>
                           <Check
-                            className="h-4 w-4 text-red-400"
+                            className="h-4 w-4 text-accent"
                             aria-hidden="true"
                           />
                           คัดลอกแล้ว
@@ -586,7 +608,7 @@ export function MultiplayerLobby({
                   className="min-h-[44px] w-fit justify-start px-2 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <Headphones
-                    className="h-4 w-4 text-red-400"
+                    className="h-4 w-4 text-accent"
                     aria-hidden="true"
                   />
                   แตะเพื่อเตรียมระบบเสียงให้พร้อมเล่นทันที
@@ -611,20 +633,22 @@ export function MultiplayerLobby({
                   >
                     <Play className="h-4 w-4" aria-hidden="true" />
                     {isStarting
-                      ? 'กำลังเริ่มเทปพร้อมกัน...'
-                      : 'เริ่มฟังเทปพร้อมกัน'}
+                      ? 'กำลังเริ่มเล่นพร้อมกัน...'
+                      : 'เริ่มเล่นพร้อมกัน'}
                   </Button>
                   {room.players.length < 2 && (
                     <p className="text-xs text-muted-foreground">
-                      ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม
-                      (บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป)
-                      หรือกดเริ่มฟังเทปได้เลย
+                      ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม (สูงสุด {room.maxPlayers} คน)
+                      {room.enableSecretRoles !== false
+                        ? ' — บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป'
+                        : ''}
+                      {' '}หรือกดเริ่มได้เลย
                     </p>
                   )}
                 </div>
               ) : (
                 <p className="border-l-2 border-accent pl-3 py-1 text-sm text-muted-foreground">
-                  กำลังรอเจ้าของห้องกดเริ่มฟังเทปพร้อมกัน...
+                  กำลังรอเจ้าของห้องกดเริ่มเล่นพร้อมกัน...
                 </p>
               )}
             </div>
@@ -635,7 +659,7 @@ export function MultiplayerLobby({
                   <Users className="h-4 w-4" aria-hidden="true" />
                   <span>สมาชิกในห้อง</span>
                 </div>
-                <Badge variant="crimson">
+                <Badge variant="spotlight">
                   {room.players.length}/{room.maxPlayers} คน
                 </Badge>
               </div>
@@ -654,7 +678,7 @@ export function MultiplayerLobby({
                     </div>
                     <div className="flex items-center gap-2">
                       {p.isSelf && <Badge variant="muted">คุณ</Badge>}
-                      {p.isHost && <Badge variant="crimson">เจ้าของห้อง</Badge>}
+                      {p.isHost && <Badge variant="spotlight">เจ้าของห้อง</Badge>}
                     </div>
                   </li>
                 ))}
@@ -738,8 +762,12 @@ export function MultiplayerLobby({
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <div
                       aria-hidden="true"
-                      className="h-[50px] w-[88px] shrink-0 rounded-[2px] border border-border/60 bg-cover bg-center"
-                      style={{ backgroundImage: `url('${selectedTapeThumb}')` }}
+                      className="h-[50px] w-[88px] shrink-0 rounded-[2px] border border-border/60 bg-[#111114] bg-cover bg-center"
+                      style={
+                        selectedTapeThumb
+                          ? { backgroundImage: `url('${selectedTapeThumb}')` }
+                          : undefined
+                      }
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-foreground">
@@ -841,6 +869,37 @@ export function MultiplayerLobby({
                   </div>
                 )}
 
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-border/70 bg-[#0E0E10]/85 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-foreground">
+                      {isCasualTheme(selectedBlueprint.theme)
+                        ? 'บทบาทลับ (ตัวป่วนลับ 1 คน)'
+                        : 'บทบาทลับ (หนอนบ่อนไส้ 1 คน)'}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {effectiveSecretRoles
+                        ? 'เปิด — สุ่ม 1 คนแอบปั่นเรื่องและโหวตจับผิดตอนท้าย'
+                        : 'ปิด — ทุกคนช่วยกันเล่นและสร้างเรื่องไปด้วยกัน'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={effectiveSecretRoles}
+                    aria-label="เปิดหรือปิดระบบบทบาทลับ"
+                    onClick={() =>
+                      setSecretRolesOverride(!effectiveSecretRoles)
+                    }
+                    className={`inline-flex min-h-[44px] min-w-[52px] shrink-0 cursor-pointer items-center justify-center rounded-[2px] border px-2.5 font-mono text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      effectiveSecretRoles
+                        ? 'border-accent bg-accent/20 text-foreground'
+                        : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {effectiveSecretRoles ? 'เปิด' : 'ปิด'}
+                  </button>
+                </div>
+
                 <Button
                   type="submit"
                   variant={hasValidJoinCode ? 'secondary' : 'default'}
@@ -889,6 +948,31 @@ export function MultiplayerLobby({
                       }`}
                     />
                   </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-border/70 bg-[#0E0E10]/85 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-foreground">
+                      ปิดเสียงเครื่องนี้ (ฟังจากจอหลัก)
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      แนะนำเมื่อเล่นบนเวทีหรือนั่งวงเดียวกัน เพื่อไม่ให้เสียงพากย์ก้องตีกัน
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={joinMuted}
+                    aria-label="ปิดเสียงเครื่องนี้เพื่อฟังจากจอหลัก"
+                    onClick={() => setJoinMuted((v) => !v)}
+                    className={`inline-flex min-h-[44px] min-w-[52px] shrink-0 cursor-pointer items-center justify-center rounded-[2px] border px-2.5 font-mono text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      joinMuted
+                        ? 'border-accent bg-accent/20 text-foreground'
+                        : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {joinMuted ? 'เปิด' : 'ปิด'}
+                  </button>
                 </div>
 
                 <Button

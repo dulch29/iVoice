@@ -135,8 +135,8 @@ export function StageHeader({
 
   return (
     <header
-      className={`sticky top-0 z-30 -mx-4 flex flex-col gap-2 border-b bg-gradient-to-b from-[#060607]/95 via-[#060607]/80 to-[#060607]/50 px-4 pt-2 pb-3 backdrop-blur-[2px] transition-colors duration-300 sm:-mx-6 sm:px-6 ${
-        isUrgent ? 'border-red-900/70' : 'border-border/50'
+      className={`sticky top-0 z-30 -mx-4 flex flex-col gap-2 border-b bg-[#09090B]/95 px-4 pt-2 pb-3 transition-colors duration-300 sm:-mx-6 sm:px-6 ${
+        isUrgent ? 'border-red-900/70' : 'border-border'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -155,7 +155,7 @@ export function StageHeader({
           <span
             aria-hidden="true"
             className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
-              isLiveIndicatorActive ? 'bg-red-600' : 'bg-zinc-700'
+              isLiveIndicatorActive ? 'bg-accent' : 'bg-zinc-700'
             }`}
           />
           <span className="shrink-0 font-mono text-sm text-zinc-200 tabular-nums">
@@ -343,14 +343,14 @@ export function StageHeader({
                 key={p.publicId}
                 className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 ${
                   p.hasSubmitted
-                    ? 'border-red-900/60 bg-red-950/30 text-zinc-200'
+                    ? 'border-accent/60 bg-accent/15 text-foreground'
                     : 'border-border bg-card text-muted-foreground'
                 }`}
               >
                 <span
                   aria-hidden="true"
                   className={`h-1.5 w-1.5 rounded-full ${
-                    p.hasSubmitted ? 'bg-red-500' : 'bg-zinc-600'
+                    p.hasSubmitted ? 'bg-accent' : 'bg-zinc-600'
                   }`}
                 />
                 <span>

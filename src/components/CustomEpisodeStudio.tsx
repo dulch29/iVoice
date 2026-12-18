@@ -27,7 +27,39 @@ const THEME_OPTIONS: Array<{ id: StoryTheme | 'auto'; label: string }> = [
   ),
 ];
 
-const DURATION_OPTIONS: Array<10 | 15 | 20> = [10, 15, 20];
+const DURATION_OPTIONS: Array<5 | 10 | 15 | 20> = [5, 10, 15, 20];
+const MAX_PROMPT_LENGTH = 4000;
+
+const STARTER_IDEA_CHIPS: Array<{
+  label: string;
+  theme: StoryTheme;
+  prompt: string;
+}> = [
+  {
+    label: 'เกิดใหม่ต่างโลก',
+    theme: 'fantasy-isekai',
+    prompt:
+      'เกิดใหม่ต่างโลกในฐานะผู้กล้าสายป่วนที่มีสกิลสุดแปลก ต้องรวมตี้บุกปราสาทจอมมารก่อนเที่ยง',
+  },
+  {
+    label: 'รักวุ่นวัยเรียน',
+    theme: 'romcom-drama',
+    prompt:
+      'แอบชอบรุ่นพี่ประธานนักเรียน แต่ดันเผลอส่งแชทสารภาพรักผิดกลุ่มเข้าแชทรวมทั้งโรงเรียน',
+  },
+  {
+    label: 'ดราม่าหักมุม',
+    theme: 'romcom-drama',
+    prompt:
+      'งานเลี้ยงรุ่น 10 ปีที่เพื่อนรักสมัยมัธยมกลับมาพร้อมความลับที่เปลี่ยนชีวิตทุกคนในโต๊ะ',
+  },
+  {
+    label: 'กาวระดับ Roblox',
+    theme: 'chaos-meme',
+    prompt:
+      'ติดอยู่ในเซิร์ฟเวอร์ Roblox สุดปั่นที่มีบอสสกิบิดี้กับลุงขายหมูปิ้งคุมกฎฟิสิกส์เพี้ยนๆ',
+  },
+];
 
 export interface CustomEpisodeStudioProps {
   /** Called after the user confirms playing solo from the preview card */
@@ -59,7 +91,8 @@ export function CustomEpisodeStudio({
 }: CustomEpisodeStudioProps) {
   const [prompt, setPrompt] = useState('');
   const [theme, setTheme] = useState<StoryTheme | 'auto'>('auto');
-  const [durationMinutes, setDurationMinutes] = useState<10 | 15 | 20>(15);
+  const [customTheme, setCustomTheme] = useState('');
+  const [durationMinutes, setDurationMinutes] = useState<5 | 10 | 15 | 20>(15);
   const [enableCompanion, setEnableCompanion] = useState(true);
   const [companionName, setCompanionName] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -126,6 +159,9 @@ export function CustomEpisodeStudio({
         body: JSON.stringify({
           prompt: trimmed,
           ...(theme !== 'auto' ? { theme } : {}),
+          ...(theme === 'custom' && customTheme.trim()
+            ? { customTheme: customTheme.trim() }
+            : {}),
           durationMinutes,
           enableCompanion,
           ...(enableCompanion && companionName.trim()
@@ -190,7 +226,12 @@ export function CustomEpisodeStudio({
   if (preview) {
     const bp = preview.blueprint;
     const isAi = preview.mode === 'gemini';
-    const themeLabel = bp.theme ? STORY_THEME_LABELS[bp.theme] : null;
+    const themeLabel =
+      bp.theme === 'custom' && bp.customTheme
+        ? bp.customTheme
+        : bp.theme
+          ? STORY_THEME_LABELS[bp.theme]
+          : null;
     const companionLabel = bp.companionMode?.enabled ? bp.companionMode.name : null;
     const mapNodeCount = bp.initialWorldState.sceneMap?.nodes.length ?? 0;
 
@@ -198,7 +239,7 @@ export function CustomEpisodeStudio({
       <div
         role="region"
         aria-label="พรีวิวตอนที่สร้าง"
-        className="ivoice-popover-enter flex flex-col gap-3 rounded-md border border-border bg-zinc-950 p-3 text-xs"
+        className="ivoice-popover-enter flex flex-col gap-3 rounded-[2px] border border-border bg-card p-4 text-xs"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
           <div className="min-w-0 flex-1">
@@ -230,7 +271,7 @@ export function CustomEpisodeStudio({
         {(companionLabel || mapNodeCount > 0) && (
           <div className="flex flex-wrap items-center gap-2">
             {companionLabel && (
-              <Badge variant="crimson">คู่หู: {companionLabel}</Badge>
+              <Badge variant="spotlight">คู่หู: {companionLabel}</Badge>
             )}
             {mapNodeCount > 0 && (
               <Badge variant="default">
@@ -253,7 +294,7 @@ export function CustomEpisodeStudio({
         <p className="leading-relaxed text-zinc-300">{bp.premise}</p>
 
         {bp.goal && (
-          <div className="border-l-2 border-red-800 pl-2.5 text-zinc-300">
+          <div className="border-l-2 border-accent pl-2.5 text-zinc-300">
             <span className="font-medium text-zinc-100">เป้าหมาย: </span>
             {bp.goal}
           </div>
@@ -351,48 +392,57 @@ export function CustomEpisodeStudio({
   }
 
   return (
-    <div className="ivoice-popover-enter flex flex-col gap-3 rounded-md border border-border bg-zinc-950 p-3">
-      {/* Main Idea Input */}
-      <div className="flex items-center gap-2">
-        <Input
-          value={prompt}
-          onChange={(e) => {
-            setPrompt(e.target.value);
-            if (error) setError('');
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void handleGenerate();
-            }
-          }}
-          maxLength={500}
-          placeholder="เช่น หนีผีในโรงพยาบาลร้าง, คดีฆาตกรรมในบ้านพัก, ปล้นแผนพังผ่านวิทยุ..."
-          disabled={isGenerating}
-          aria-label="ธีมเรื่องใหม่"
-          className="min-h-[44px] border-zinc-800 bg-transparent text-xs"
-        />
-        {micSupported && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="icon"
-            disabled={isGenerating || isTranscribing}
-            onClick={handleToggleMic}
-            aria-label="พูดธีมเรื่องใหม่"
-            aria-pressed={isListening}
-            className="min-h-[44px] min-w-[44px] shrink-0"
-          >
-            {isListening ? (
-              <MicOff className="h-4 w-4 text-red-400" aria-hidden="true" />
-            ) : (
-              <Mic
-                className={isTranscribing ? 'h-4 w-4 animate-pulse' : 'h-4 w-4'}
-                aria-hidden="true"
-              />
-            )}
-          </Button>
-        )}
+    <div className="ivoice-popover-enter flex flex-col gap-3.5 rounded-[2px] border border-border bg-card p-4 sm:p-5">
+      {/* Main Idea Input (Multi-line for rich creative prompts) */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-start gap-2">
+          <textarea
+            value={prompt}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              if (error) setError('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void handleGenerate();
+              }
+            }}
+            rows={3}
+            maxLength={MAX_PROMPT_LENGTH}
+            placeholder="พิมพ์ไอเดียหรือพล็อตเรื่องยาวๆ ได้เลย เช่น เกิดใหม่เป็นสไลม์ในโรงเรียนเวทมนตร์, จีบรุ่นพี่ตอนกินชาบู, ลุงข้างบ้านบุกเซิร์ฟ Roblox..."
+            disabled={isGenerating}
+            aria-label="ธีมเรื่องใหม่"
+            className="min-h-[84px] w-full resize-y rounded-[2px] border border-zinc-800 bg-transparent px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          {micSupported && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              disabled={isGenerating || isTranscribing}
+              onClick={handleToggleMic}
+              aria-label="พูดธีมเรื่องใหม่"
+              aria-pressed={isListening}
+              className="min-h-[44px] min-w-[44px] shrink-0"
+            >
+              {isListening ? (
+                <MicOff className="h-4 w-4 text-red-400" aria-hidden="true" />
+              ) : (
+                <Mic
+                  className={isTranscribing ? 'h-4 w-4 animate-pulse' : 'h-4 w-4'}
+                  aria-hidden="true"
+                />
+              )}
+            </Button>
+          )}
+        </div>
+        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <span>กด Ctrl+Enter เพื่อสร้างทันที</span>
+          <span className="font-mono tabular-nums">
+            {prompt.length.toLocaleString()} / {MAX_PROMPT_LENGTH.toLocaleString()}
+          </span>
+        </div>
       </div>
 
       {micError && (
@@ -400,6 +450,29 @@ export function CustomEpisodeStudio({
           {micError}
         </p>
       )}
+
+      {/* Quick Starter Idea Chips */}
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs text-muted-foreground">ไอเดียเริ่มต้น (กดเพื่อเติมแล้วแก้ต่อได้)</span>
+        <div className="flex flex-wrap gap-1.5">
+          {STARTER_IDEA_CHIPS.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              disabled={isGenerating}
+              onClick={() => {
+                onUiClick?.('select');
+                setPrompt(chip.prompt);
+                setTheme(chip.theme);
+                setError('');
+              }}
+              className="min-h-[44px] cursor-pointer rounded border border-border bg-card px-2.5 py-1 text-xs text-zinc-300 transition-colors duration-150 hover:border-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Theme Selector */}
       <div className="flex flex-col gap-1.5">
@@ -419,8 +492,8 @@ export function CustomEpisodeStudio({
                 aria-pressed={active}
                 className={`min-h-[44px] cursor-pointer rounded border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
                   active
-                    ? 'border-accent bg-red-950/40 text-zinc-100'
-                    : 'border-border bg-card text-muted-foreground hover:border-zinc-600 hover:text-zinc-200'
+                    ? 'border-accent bg-accent/15 text-foreground'
+                    : 'border-border bg-background text-muted-foreground hover:border-zinc-600 hover:text-zinc-200'
                 }`}
               >
                 {opt.label}
@@ -428,6 +501,17 @@ export function CustomEpisodeStudio({
             );
           })}
         </div>
+        {theme === 'custom' && (
+          <Input
+            value={customTheme}
+            onChange={(e) => setCustomTheme(e.target.value)}
+            maxLength={80}
+            disabled={isGenerating}
+            aria-label="ระบุแนวเรื่องเอง"
+            placeholder="ระบุแนวเรื่อง เช่น เกมโชว์เอาชีวิตรอด, ย้อนยุคอยุธยา, มวยปล้ำสัตว์ประหลาด..."
+            className="mt-1 min-h-[44px] border-zinc-800 bg-transparent text-xs"
+          />
+        )}
       </div>
 
       {/* Duration Selector */}
@@ -448,8 +532,8 @@ export function CustomEpisodeStudio({
                 aria-pressed={active}
                 className={`min-h-[44px] cursor-pointer whitespace-nowrap rounded border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
                   active
-                    ? 'border-accent bg-red-950/40 text-zinc-100'
-                    : 'border-border bg-card text-muted-foreground hover:border-zinc-600 hover:text-zinc-200'
+                    ? 'border-accent bg-accent/15 text-foreground'
+                    : 'border-border bg-background text-muted-foreground hover:border-zinc-600 hover:text-zinc-200'
                 }`}
               >
                 {mins} นาที
@@ -486,14 +570,14 @@ export function CustomEpisodeStudio({
             aria-hidden="true"
             className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 ${
               enableCompanion
-                ? 'border-accent bg-red-950/60'
+                ? 'border-accent bg-accent/25'
                 : 'border-border bg-zinc-900'
             }`}
           >
             <span
               className={`h-3.5 w-3.5 rounded-full transition-transform duration-150 ${
                 enableCompanion
-                  ? 'translate-x-4 bg-red-600'
+                  ? 'translate-x-4 bg-accent'
                   : 'translate-x-0.5 bg-zinc-500'
               }`}
             />

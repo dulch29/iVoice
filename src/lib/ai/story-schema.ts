@@ -57,7 +57,7 @@ export const CastRegisterSchema = z.enum([
   'narrator',
 ]);
 
-export const AmbientProfileSchema = z.enum(['room', 'car', 'condo', 'forest']);
+export const AmbientProfileSchema = z.enum(['room', 'car', 'condo', 'forest', 'silent']);
 
 const SAFE_AUDIO_URL_REGEX = /^\/audio\/[a-zA-Z0-9/_-]+\.(mp3|wav|ogg|opus)$/;
 const SAFE_IMAGE_URL_REGEX = /^\/images\/[a-zA-Z0-9/_-]+\.(jpg|jpeg|png|webp)$/;
@@ -254,6 +254,13 @@ export const StoryThemeSchema = z.enum([
   'mystery',
   'social-thriller',
   'panic-comedy',
+  'fantasy-isekai',
+  'action-shonen',
+  'sci-fi-cyberpunk',
+  'romcom-drama',
+  'slice-of-life',
+  'chaos-meme',
+  'custom',
 ]);
 
 export const StoryBlueprintSchema = z.object({
@@ -261,6 +268,7 @@ export const StoryBlueprintSchema = z.object({
   title: z.string().min(1).max(200),
   subtitle: z.string().min(1).max(200),
   theme: StoryThemeSchema.optional(),
+  customTheme: z.string().max(80).optional(),
   goal: z.string().max(400).optional(),
   deadline: z.string().max(200).optional(),
   containment: z.string().max(1000).optional(),

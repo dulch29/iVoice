@@ -61,14 +61,21 @@ export type VoiceProviderType =
   | 'gtts'
   | 'browser';
 
-export type AmbientProfile = 'room' | 'car' | 'condo' | 'forest';
+export type AmbientProfile = 'room' | 'car' | 'condo' | 'forest' | 'silent';
 
 export type StoryTheme =
   | 'classic-horror'
   | 'psychological-horror'
   | 'mystery'
   | 'social-thriller'
-  | 'panic-comedy';
+  | 'panic-comedy'
+  | 'fantasy-isekai'
+  | 'action-shonen'
+  | 'sci-fi-cyberpunk'
+  | 'romcom-drama'
+  | 'slice-of-life'
+  | 'chaos-meme'
+  | 'custom';
 
 export type NarrativeFrame = 'storyline' | 'diverged';
 
@@ -286,6 +293,7 @@ export interface StoryBlueprint {
   title: string;
   subtitle: string;
   theme?: StoryTheme;
+  customTheme?: string;
   goal?: string;
   deadline?: string;
   containment?: string;

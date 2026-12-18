@@ -77,7 +77,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
 
     // Toggle audio-only first, verify StartScreen option persists, then switch back to visual-minimap
     await page.getByRole('button', { name: 'เสียงล้วน' }).click();
-    await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
+    await page.getByRole('button', { name: 'เริ่มเล่น' }).click();
 
     // Wait for StageHeader to appear
     const backBtn = page.getByRole('button', { name: 'กลับไปหน้าเมนู' });
@@ -215,7 +215,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
         blueprint: RUBBER_PLANTATION_BLUEPRINT,
         status: 'playing',
         turnVersion: 1,
-        maxPlayers: 4,
+        maxPlayers: 6,
         players: [
           {
             publicId: HOST_ID,
@@ -341,7 +341,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     await page.getByRole('button', { name: 'สร้างห้อง' }).click();
 
     await expect(page.getByTestId('room-code')).toHaveText(ROOM_CODE);
-    await page.getByRole('button', { name: 'เริ่มฟังเทปพร้อมกัน' }).click();
+    await page.getByRole('button', { name: 'เริ่มเล่นพร้อมกัน' }).click();
 
     // SecretRoleReveal modal appears immediately on entry
     const roleDialog = page.getByRole('dialog');
@@ -400,7 +400,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
       await expect(visualBtn).toHaveAttribute('aria-pressed', 'true');
 
       // Start game
-      await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
+      await page.getByRole('button', { name: 'เริ่มเล่น' }).click();
 
       // Wait briefly for opening audio to settle
       await page.waitForTimeout(450);

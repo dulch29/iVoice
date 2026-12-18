@@ -13,6 +13,7 @@ import {
   countKeyCluesFound,
 } from '@/components/CaseTapeSummary';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
+import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
 import { SecretRoleReveal } from '@/components/stage/SecretRoleReveal';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
@@ -45,7 +46,7 @@ import {
   useGameOptions,
 } from '@/lib/storage/options';
 import { unlockEnding } from '@/lib/storage/progress';
-import { getSceneBackgroundImage } from '@/stories/registry';
+import { getSceneBackgroundImage, isCasualTheme } from '@/stories/registry';
 import type { StoryChoice } from '@/stories/types';
 
 const MAX_INPUT_LENGTH = 500;
@@ -107,12 +108,25 @@ export function MultiplayerStage({
   const [isSubmittingAction, setIsSubmittingAction] = useState(false);
   const [isForcingResolve, setIsForcingResolve] = useState(false);
   const [isRematching, setIsRematching] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
+  const [isMuted, setIsMuted] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        if (window.sessionStorage.getItem('ivoice:mp-join-muted') === '1') {
+          return true;
+        }
+      } catch {
+        // ignore storage failures
+      }
+    }
+    return false;
+  });
 
-  // Sync mute state from shared HorrorAudioEngine on mount (no Solo/Co-op mute desync)
+  // Sync guest stage-mute preference to shared HorrorAudioEngine on mount
   useEffect(() => {
-    setIsMuted(engineRef.current?.isMuted() ?? false);
-  }, [engineRef]);
+    if (isMuted) {
+      engineRef.current?.setMuted(true);
+    }
+  }, [engineRef, isMuted]);
   const [pauseOverlayTab, setPauseOverlayTab] = useState<null | 'notes' | 'map'>(
     null
   );
@@ -278,13 +292,16 @@ export function MultiplayerStage({
     }
     if (room.selfSecretWhisper !== lastWhisperRef.current) {
       lastWhisperRef.current = room.selfSecretWhisper;
-      engineRef.current?.playSfx('whisper_sting');
+      if (!isCasualTheme(blueprint.theme)) {
+        engineRef.current?.playSfx('whisper_sting');
+      }
     }
   }, [
     room.selfSecretWhisper,
     isPlayingQueue,
     isResolving,
     gameState.ended,
+    blueprint.theme,
     engineRef,
   ]);
 
@@ -297,7 +314,11 @@ export function MultiplayerStage({
     lastPlayedVersionRef.current = latest.turnVersion;
     const engine = engineRef.current;
     engine?.stopThinkingLoop();
-    engine?.setAmbientProfile(latest.blueprint.ambience ?? 'room');
+    engine?.setAmbientProfile(
+      isCasualTheme(latest.blueprint.theme)
+        ? 'silent'
+        : (latest.blueprint.ambience ?? 'room')
+    );
     engine?.setWorldAtmosphere({
       lightsOn: latest.gameState.worldState.lightsOn,
       tension: latest.gameState.tension,
@@ -1130,7 +1151,9 @@ export function MultiplayerStage({
     ) : null;
 
   const suspectVoteCard =
-    room.players.length >= 2 && !gameState.ended ? (
+    room.players.length >= 2 &&
+    room.enableSecretRoles !== false &&
+    !gameState.ended ? (
       <div
         role="group"
         aria-label="โหวตชี้ตัวผู้ต้องสงสัย"
@@ -1171,6 +1194,35 @@ export function MultiplayerStage({
               );
             })}
         </div>
+      </div>
+    ) : null;
+
+  const partyActionRevealCard =
+    room.players.length >= 2 &&
+    room.lastTurnActions.length > 0 &&
+    !isResolving &&
+    !gameState.ended ? (
+      <div
+        role="region"
+        aria-label="การกระทำของทีมในเทิร์นนี้"
+        className="w-full rounded-[2px] border border-border/80 bg-[#0E0E10]/90 px-3 py-2 text-left text-xs"
+      >
+        <p className="mb-1.5 font-mono text-[11px] text-muted-foreground">
+          คำสั่งทั้งทีมในเทิร์นนี้
+        </p>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1">
+          {room.lastTurnActions.map((act, idx) => (
+            <li
+              key={`${act.playerName}-${idx}`}
+              className="text-zinc-200"
+            >
+              <span className="font-medium text-orange-400">
+                {act.playerName}:
+              </span>{' '}
+              <span>{act.text}</span>
+            </li>
+          ))}
+        </ul>
       </div>
     ) : null;
 
@@ -1256,7 +1308,7 @@ export function MultiplayerStage({
   return (
     <main
       className={`mx-auto flex min-h-dvh flex-col justify-between px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8 sm:py-4 ${
-        isVisualMinimap && !gameState.ended ? 'max-w-6xl' : 'max-w-2xl'
+        isVisualMinimap && !gameState.ended ? 'max-w-7xl' : 'max-w-3xl'
       } ${impactFlash ? 'ivoice-shake' : ''}`}
     >
       {/* Living Cinema Scene Backdrop */}
@@ -1503,6 +1555,7 @@ export function MultiplayerStage({
           >
             {audioUnlockButton}
             {speakerMeta}
+            {partyActionRevealCard}
             {isResolving ? (
               <TurnProcessingBeat
                 actions={
@@ -1538,6 +1591,46 @@ export function MultiplayerStage({
             ) : null}
 
             {feedbackOverlays}
+
+          {blueprint.goal && (
+            <div
+              role="region"
+              aria-label="ภารกิจหลัก"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-border/80 bg-[#0E0E10]/90 px-3 py-2 text-xs"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Badge variant="spotlight" className="shrink-0 font-mono">
+                  QUEST
+                </Badge>
+                <span className="text-foreground">{blueprint.goal}</span>
+              </div>
+              {gameState.worldState.minutesLeft > 0 && (
+                <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                  เหลือ {gameState.worldState.minutesLeft} นาที
+                </span>
+              )}
+            </div>
+          )}
+
+          {hasMap &&
+            pauseOverlayTab === null &&
+            gameState.worldState.sceneMap && (
+              <MinimalMinimap
+                sceneMap={gameState.worldState.sceneMap}
+                theme={blueprint.theme}
+                companionName={blueprint.companionMode?.name}
+                defaultExpanded={false}
+                disabled={
+                  isSubmittingAction || isResolving || room.selfHasSubmitted
+                }
+                onSelectNode={(node) => {
+                  handlePrefillInput(`เดินไปที่${node.label}`);
+                }}
+                onSelectItem={(item) => {
+                  handlePrefillInput(`เก็บ${item.name}`);
+                }}
+              />
+            )}
           </div>
 
           {actionError && (
@@ -1568,148 +1661,211 @@ export function MultiplayerStage({
           </div>
         </section>
       ) : (
-        /* Beat 2: Player Turn / Waiting on Friends */
-        <section className="relative z-20 mx-auto my-auto flex w-full max-w-2xl flex-col gap-5 py-4">
-          {audioUnlockButton && (
-            <div className="flex justify-center">{audioUnlockButton}</div>
-          )}
+        /* Beat 2: Player Turn / Waiting on Friends (Director's Wide Stage) */
+        (() => {
+          const hasSidebar = Boolean(
+            blueprint.goal || (hasMap && gameState.worldState.sceneMap)
+          );
+          return (
+            <section
+              className={`relative z-20 mx-auto my-auto w-full py-4 ${
+                hasSidebar
+                  ? 'grid max-w-7xl grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start lg:gap-8'
+                  : 'flex max-w-3xl flex-col gap-5'
+              }`}
+            >
+              <div
+                className={`flex flex-col gap-5 ${
+                  hasSidebar ? 'lg:col-span-7' : 'w-full'
+                }`}
+              >
+                {audioUnlockButton && (
+                  <div className="flex justify-center">{audioUnlockButton}</div>
+                )}
 
-          {/* Layer 1: Character Quote Card */}
-          <div className="flex flex-col gap-1.5 border-l-2 border-accent pl-4">
-            <div className="flex items-center justify-between gap-2">
-              {speakerMeta}
-              {activeSegment && !isResolving && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void handleReplayTurn()}
-                  aria-label="ฟังเสียงเทิร์นนี้ซ้ำทั้งหมด"
-                  className="min-h-[44px] px-2 text-xs text-muted-foreground hover:text-foreground"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>ฟังซ้ำ</span>
-                </Button>
-              )}
-            </div>
+                {/* Layer 1: Character Quote Card */}
+                <div className="flex flex-col gap-1.5 border-l-2 border-accent pl-4">
+                  <div className="flex items-center justify-between gap-2">
+                    {speakerMeta}
+                    {activeSegment && !isResolving && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleReplayTurn()}
+                        aria-label="ฟังเสียงเทิร์นนี้ซ้ำทั้งหมด"
+                        className="min-h-[44px] px-2 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>ฟังซ้ำ</span>
+                      </Button>
+                    )}
+                  </div>
 
-            {activeSegment && (
-              <div className="ivoice-subtitle-shadow">
-                <TypewriterSubtitle
-                  text={activeSegment.text}
-                  isPlaying={false}
-                  mood={activeSegment.mood}
-                  instant
-                  durationMs={activeDurationMs}
-                  isAudioActive={!isBuffering}
-                  className="text-lg leading-relaxed sm:text-xl"
-                />
+                  {activeSegment && (
+                    <div className="ivoice-subtitle-shadow">
+                      <TypewriterSubtitle
+                        text={activeSegment.text}
+                        isPlaying={false}
+                        mood={activeSegment.mood}
+                        instant
+                        durationMs={activeDurationMs}
+                        isAudioActive={!isBuffering}
+                        className="text-lg leading-relaxed sm:text-xl"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {feedbackOverlays}
+
+                {(secretRoleCard || suspectVoteCard) && (
+                  <div className="flex flex-col gap-2">
+                    {secretRoleCard}
+                    {suspectVoteCard}
+                  </div>
+                )}
+
+                {actionError && (
+                  <p role="alert" className="text-center text-xs text-red-400">
+                    {actionError}
+                  </p>
+                )}
+
+                {room.selfHasSubmitted ? (
+                  <div className="flex flex-col gap-3 rounded-[2px] border border-border bg-card p-4">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-foreground">ส่งการกระทำของคุณแล้ว</span>
+                      <span className="font-mono text-muted-foreground tabular-nums">
+                        พร้อมแล้ว {room.readyCount}/{room.totalPlayers} คน
+                      </span>
+                    </div>
+                    {room.selfSubmittedText && (
+                      <p className="border-l-2 border-accent pl-3 text-sm text-zinc-200">
+                        “{room.selfSubmittedText}”
+                      </p>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      กำลังรอเพื่อนที่เหลือส่งการกระทำ...
+                    </p>
+                    {room.isHost && room.readyCount >= 1 && (
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="sm"
+                        disabled={isForcingResolve}
+                        onClick={() => void handleForceResolve()}
+                        className="min-h-[44px] self-start rounded-[2px]"
+                      >
+                        {isForcingResolve
+                          ? 'กำลังดำเนินเหตุการณ์...'
+                          : 'ดำเนินเหตุการณ์ต่อ'}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {visibleIdleNudge && (
+                      <p
+                        role="status"
+                        aria-live="polite"
+                        data-testid="idle-nudge"
+                        className="border-l-2 border-border bg-card/85 px-3 py-2 text-left text-xs text-foreground/90"
+                      >
+                        {visibleIdleNudge}
+                      </p>
+                    )}
+
+                    <StageActionBar
+                      micSupported={micSupported}
+                      isListening={isListening}
+                      isTranscribing={isTranscribing}
+                      interimTranscript={interimTranscript}
+                      micError={micError}
+                      onToggleMic={toggleListening}
+                      micIdleLabel="กดเพื่อพูดการกระทำของคุณ"
+                      customInput={customInput}
+                      onCustomInputChange={setCustomInput}
+                      maxInputLength={MAX_INPUT_LENGTH}
+                      inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำในเทิร์นนี้..."
+                      inputAriaLabel="พิมพ์การกระทำของคุณในเทิร์นนี้"
+                      submitAriaLabel="ส่งการกระทำ"
+                      isDisabled={isSubmittingAction}
+                      onSubmitText={(text) => void submitAction(text)}
+                      choices={currentTurn.choices}
+                      onSelectChoice={(choice: StoryChoice) =>
+                        void submitAction(choice.label)
+                      }
+                      focusSignal={inputFocusSignal}
+                      voiceProvider={voiceProvider}
+                      noThaiVoice={noThaiVoice}
+                      showFreeformTip={room.turnVersion <= 1}
+                    />
+
+                    {room.isHost && room.readyCount >= 1 && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={isForcingResolve}
+                        onClick={() => void handleForceResolve()}
+                        className="min-h-[44px] self-start rounded-[2px] text-xs"
+                      >
+                        {isForcingResolve
+                          ? 'กำลังดำเนินเหตุการณ์...'
+                          : `ดำเนินเหตุการณ์ต่อ (${room.readyCount}/${room.totalPlayers} พร้อมแล้ว)`}
+                      </Button>
+                    )}
+                  </>
+                )}
               </div>
-            )}
-          </div>
 
-          {feedbackOverlays}
+              {hasSidebar && (
+                <aside className="flex flex-col gap-3 lg:col-span-5 lg:sticky lg:top-20">
+                  {blueprint.goal && (
+                    <div
+                      role="region"
+                      aria-label="ภารกิจหลัก"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-border bg-card px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <Badge variant="spotlight" className="shrink-0 font-mono">
+                          QUEST
+                        </Badge>
+                        <span className="text-foreground">{blueprint.goal}</span>
+                      </div>
+                      {gameState.worldState.minutesLeft > 0 && (
+                        <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                          เหลือ {gameState.worldState.minutesLeft} นาที
+                        </span>
+                      )}
+                    </div>
+                  )}
 
-          {(secretRoleCard || suspectVoteCard) && (
-            <div className="flex flex-col gap-2">
-              {secretRoleCard}
-              {suspectVoteCard}
-            </div>
-          )}
-
-          {actionError && (
-            <p role="alert" className="text-center text-xs text-red-400">
-              {actionError}
-            </p>
-          )}
-
-          {room.selfHasSubmitted ? (
-            <div className="flex flex-col gap-3 rounded-[2px] border border-border bg-[#0E0E10] p-4">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-foreground">ส่งการกระทำของคุณแล้ว</span>
-                <span className="font-mono text-muted-foreground tabular-nums">
-                  พร้อมแล้ว {room.readyCount}/{room.totalPlayers} คน
-                </span>
-              </div>
-              {room.selfSubmittedText && (
-                <p className="border-l-2 border-red-700 pl-3 text-sm text-zinc-200">
-                  “{room.selfSubmittedText}”
-                </p>
+                  {hasMap &&
+                    pauseOverlayTab === null &&
+                    gameState.worldState.sceneMap && (
+                      <MinimalMinimap
+                        sceneMap={gameState.worldState.sceneMap}
+                        theme={blueprint.theme}
+                        companionName={blueprint.companionMode?.name}
+                        defaultExpanded
+                        disabled={
+                          isSubmittingAction || isResolving || room.selfHasSubmitted
+                        }
+                        onSelectNode={(node) => {
+                          handlePrefillInput(`เดินไปที่${node.label}`);
+                        }}
+                        onSelectItem={(item) => {
+                          handlePrefillInput(`เก็บ${item.name}`);
+                        }}
+                      />
+                    )}
+                </aside>
               )}
-              <p className="text-xs text-muted-foreground">
-                กำลังรอเพื่อนที่เหลือส่งการกระทำ...
-              </p>
-              {room.isHost && room.readyCount >= 1 && (
-                <Button
-                  type="button"
-                  variant="default"
-                  size="sm"
-                  disabled={isForcingResolve}
-                  onClick={() => void handleForceResolve()}
-                  className="min-h-[44px] self-start rounded-[2px]"
-                >
-                  {isForcingResolve
-                    ? 'กำลังดำเนินเหตุการณ์...'
-                    : 'ดำเนินเหตุการณ์ต่อ'}
-                </Button>
-              )}
-            </div>
-          ) : (
-            <>
-              {visibleIdleNudge && (
-                <p
-                  role="status"
-                  aria-live="polite"
-                  data-testid="idle-nudge"
-                  className="border-l-2 border-border bg-card/85 px-3 py-2 text-left text-xs text-foreground/90"
-                >
-                  {visibleIdleNudge}
-                </p>
-              )}
-
-              <StageActionBar
-                micSupported={micSupported}
-                isListening={isListening}
-                isTranscribing={isTranscribing}
-                interimTranscript={interimTranscript}
-                micError={micError}
-                onToggleMic={toggleListening}
-                micIdleLabel="กดเพื่อพูดการกระทำของคุณ"
-                customInput={customInput}
-                onCustomInputChange={setCustomInput}
-                maxInputLength={MAX_INPUT_LENGTH}
-                inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำในเทิร์นนี้..."
-                inputAriaLabel="พิมพ์การกระทำของคุณในเทิร์นนี้"
-                submitAriaLabel="ส่งการกระทำ"
-                isDisabled={isSubmittingAction}
-                onSubmitText={(text) => void submitAction(text)}
-                choices={currentTurn.choices}
-                onSelectChoice={(choice: StoryChoice) =>
-                  void submitAction(choice.label)
-                }
-                focusSignal={inputFocusSignal}
-                voiceProvider={voiceProvider}
-                noThaiVoice={noThaiVoice}
-                showFreeformTip={room.turnVersion <= 1}
-              />
-
-              {room.isHost && room.readyCount >= 1 && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={isForcingResolve}
-                  onClick={() => void handleForceResolve()}
-                  className="min-h-[44px] self-start rounded-[2px] text-xs"
-                >
-                  {isForcingResolve
-                    ? 'กำลังดำเนินเหตุการณ์...'
-                    : `ดำเนินเหตุการณ์ต่อ (${room.readyCount}/${room.totalPlayers} พร้อมแล้ว)`}
-                </Button>
-              )}
-            </>
-          )}
-        </section>
+            </section>
+          );
+        })()
       )}
     </main>
   );

@@ -70,7 +70,7 @@ function makeRoom(overrides?: Partial<RoomPublicView>): RoomPublicView {
         isSelf: false,
       },
     ],
-    maxPlayers: 4,
+    maxPlayers: 6,
     isHost: true,
     selfPublicId: 'p1',
     selfHasSubmitted: false,
@@ -1356,5 +1356,50 @@ describe('Phase C Stage Regression Tests', () => {
     // Submitting a choice fires 0ms tactile ack immediately
     fireEvent.click(screen.getByRole('button', { name: /เดินไปดูที่ช่องตาแมว/ }));
     expect(mockEngine.playImmediateAck).toHaveBeenCalledWith('forest');
+  });
+
+  it('renders Party Action Reveal (lastTurnActions) during Beat 1 when 2+ players are in the room', async () => {
+    const roomWithActions = makeRoom({
+      players: [
+        { publicId: 'p1', name: 'นัท', isHost: true, hasSubmitted: false, isSelf: true },
+        { publicId: 'p2', name: 'พิม', isHost: false, hasSubmitted: false, isSelf: false },
+      ],
+      totalPlayers: 2,
+      lastTurnActions: [
+        { playerName: 'นัท', text: 'โยนหมูปิ้งใส่บอส' },
+        { playerName: 'พิม', text: 'เปิดเพลงแดนซ์กลบเสียง' },
+      ],
+    });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+    const mockEngine = createMockEngine({
+      playAudioBase64: vi.fn().mockImplementation(() => new Promise(() => {})),
+      playBrowserTtsFallback: vi.fn().mockImplementation(() => new Promise(() => {})),
+    });
+
+    render(
+      <MultiplayerStage
+        initialRoom={roomWithActions}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(mockEngine)}
+        engineRef={{ current: mockEngine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    const reveal = screen.getByRole('region', {
+      name: 'การกระทำของทีมในเทิร์นนี้',
+    });
+    expect(reveal).toHaveTextContent('นัท:');
+    expect(reveal).toHaveTextContent('โยนหมูปิ้งใส่บอส');
+    expect(reveal).toHaveTextContent('พิม:');
+    expect(reveal).toHaveTextContent('เปิดเพลงแดนซ์กลบเสียง');
   });
 });

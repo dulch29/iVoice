@@ -507,4 +507,40 @@ describe('multiplayer/room-store', () => {
       }
     });
   });
+
+  describe('6-player cap & secret-role toggle', () => {
+    it('allows up to 6 players and rejects the 7th with 409 ROOM_FULL', async () => {
+      const created = await createRoom({
+        hostName: 'P1',
+        storyId: 'clubroom-404',
+      });
+      expect(created.room.maxPlayers).toBe(6);
+
+      for (let i = 2; i <= 6; i += 1) {
+        const joined = await joinRoom(created.code, `P${i}`);
+        expect(joined.room.players).toHaveLength(i);
+      }
+
+      await expect(joinRoom(created.code, 'P7')).rejects.toMatchObject({
+        status: 409,
+        code: 'ROOM_FULL',
+      });
+    });
+
+    it('skips secret role assignment when enableSecretRoles is false', async () => {
+      const created = await createRoom({
+        hostName: 'Host',
+        storyId: 'clubroom-404',
+        enableSecretRoles: false,
+      });
+      expect(created.room.enableSecretRoles).toBe(false);
+
+      const p2 = await joinRoom(created.code, 'Friend');
+      const started = await startRoom(created.code, created.playerId);
+      expect(started.selfSecretRole).toBeNull();
+
+      const viewP2 = await getRoom(created.code, p2.playerId);
+      expect(viewP2?.selfSecretRole).toBeNull();
+    });
+  });
 });

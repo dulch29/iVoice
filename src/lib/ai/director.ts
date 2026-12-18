@@ -2,6 +2,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { z } from 'zod';
 import { advanceInkStory } from '@/lib/narrative/ink-engine';
 import { getDemoNextTurn } from '@/stories/clubroom-404';
+import { isCasualTheme } from '@/stories/registry';
 import type {
   CastMember,
   CastRegister,
@@ -894,8 +895,11 @@ export function buildDirectorSystemPrompt(
    - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดไม่เกิน 3 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน${secretRoleGuide}${accusedGuide}`
     : '';
 
-  const allowedSfxLine =
-    blueprint.ambience === 'car'
+  const isCasual = isCasualTheme(blueprint.theme) || blueprint.ambience === 'silent';
+
+  const allowedSfxLine = isCasual
+    ? 'ใช้ได้เฉพาะ SFX กลางๆ ที่ไม่หลอน: none, footsteps, knock, phone_buzz, door_creak, teacup_clink, elevator_ding, water_splash, ending_sting_relief (ห้ามใช้ heartbeat_spike, whisper_sting, power_out, ending_sting_dark, car_horn_distant, brakes_screech!)'
+    : blueprint.ambience === 'car'
       ? 'ใช้ได้เฉพาะ: none, radio_static, gps_chime, car_horn_distant, brakes_screech, phone_buzz, heartbeat_spike, whisper_sting, door_lock, flashlight_click, crisis_alarm, ending_sting_dark, ending_sting_relief'
       : blueprint.ambience === 'condo'
         ? 'ใช้ได้เฉพาะ: none, intercom_buzz, radio_static, smart_lock_beep, teacup_clink, elevator_ding, door_creak, door_lock, knock, phone_buzz, heartbeat_spike, power_out, flashlight_click, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากคอนโด!)'
@@ -903,7 +907,10 @@ export function buildDirectorSystemPrompt(
           ? 'ใช้ได้เฉพาะ: none, water_splash, bats_flutter, wood_creak, jungle_wind, footsteps, door_creak, door_lock, flashlight_click, heartbeat_spike, whisper_sting, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากป่า/สวนยาง!)'
           : 'ใช้ได้เฉพาะ: none, tape_click, radio_static, intercom_buzz, door_lock, door_creak, flashlight_click, footsteps, knock, power_out, phone_buzz, heartbeat_spike, whisper_sting, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากห้อง!)';
 
-  const storyDesignRules = getStoryDesignRulesPrompt();
+  const storyDesignRules = isCasual
+    ? `โหมดเรื่องราวสร้างสรรค์ (Creative / Casual Story Mode): ยึดโทนเรื่องตามธีมที่ผู้เล่นสร้างเป็นหลัก (แฟนตาซี รักวุ่น ดราม่า หรือกาวปั่นสุดขีด) ห้ามยัดเยียดบรรยากาศผี สยองขวัญ หรือความมืดมนโดยที่ผู้เล่นไม่ได้พาไป ตอบรับไอเดียสุดกาวหรือมุกของผู้เล่นด้วย Yes-And ที่มีผลลัพธ์จริง สนุก กระชับ และชวนหัวเราะหรือลุ้นต่อ
+- กำกับการพากย์ให้ตรงธีม: เขียน deliveryNote และแท็กการแสดงใน spokenText ให้ตรงอารมณ์เรื่องเสมอ — แนวกาว/ฮาใช้ [laughs], [giggles], [excited], [shouts], [sarcastic] พร้อม deliveryNote สุดปั่น/บ้าพลัง; แนวแอ็กชัน/ต่างโลกใช้ [excited], [shouts], [gasps] สไตล์อนิเมะ; แนวรักวุ่น/ดราม่าใช้ [giggles], [chuckles], [sighs], [nervous]${blueprint.customTheme ? `; แนว "${blueprint.customTheme}" ให้พากย์เข้ากับแนวเรื่องอย่างมีสีสัน` : ''} (ห้ามทำเสียงกระซิบหลอนหรือลากช้าแบบหนังสยองขวัญ!)`
+    : getStoryDesignRulesPrompt();
 
   const themeGuideMap: Record<NonNullable<StoryBlueprint['theme']>, string> = {
     'classic-horror':
@@ -916,6 +923,21 @@ export function buildDirectorSystemPrompt(
       'Social Thriller / Deduction — ระทึกขวัญเชิงจิตวิทยาระหว่างคนในกลุ่ม (เช่น ฆาตกรรมในบ้านพัก, ปล้นแผนพัง, ทรัพยากรไม่พอรอดทุกคน) เน้นข้อมูลไม่เท่ากัน การบลัฟ จับผิด และหักหลัง (ห้ามใส่ผีหรือสิ่งเหนือธรรมชาติเด็ดขาด)',
     'panic-comedy':
       'Panic Chaos / Horror-Comedy — คงบรรยากาศและน้ำเสียงที่จริงจังกดดัน แต่ชงสถานการณ์ให้เกิดความชุลมุน ความโลภ และทางเลือกหักหลังเพื่อนสไตล์ Lethal Company / Phasmophobia',
+    'fantasy-isekai':
+      'ต่างโลก / แฟนตาซี (Fantasy & Isekai) — โลกเวทมนตร์ กิลด์ สกิลโกง บอสต่างโลก หรือระบบแจ้งเตือนเกม เน้นความมันส์ ผจญภัย ฮีโร่เบียว และพลิกแพลงพลังตามไอเดียผู้เล่น (ห้ามยัดเยียดความสยองขวัญ)',
+    'action-shonen':
+      'แอ็กชัน / โชเน็น (Action / Shonen) — การต่อสู้ ฝึกวิชา ศึกประลอง พลังมิตรภาพ และจังหวะพลิกเกมสุดเดือด (ห้ามยัดเยียดความสยองขวัญ)',
+    'sci-fi-cyberpunk':
+      'ไซไฟ / โลกอนาคต (Sci-Fi / Cyberpunk) — ยานอวกาศ AI กบฏ เทคโนโลยีล้ำยุค และภารกิจกู้ระบบสุดลุ้น',
+    'romcom-drama':
+      'รักวุ่น / ดราม่า (Rom-Com & Drama) — ความสัมพันธ์ จีบรุ่นพี่ รักสามเส้า ปมครอบครัว หรือดราม่าหักมุม เน้นบทสนทนาเขินๆ กัดกันน่ารัก ดราม่าเข้มข้น และทางเลือกชี้ชะตาความสัมพันธ์ (ห้ามใส่ผีหรือความสยองขวัญ)',
+    'slice-of-life':
+      'ชีวิตประจำวัน / โรงเรียน (Slice of Life) — ชมรม กิจกรรมโรงเรียน ภารกิจวุ่นๆ ของแก๊งเพื่อน และเรื่องฮาๆ ในชีวิตจริง (ห้ามใส่ผีหรือความสยองขวัญ)',
+    'chaos-meme':
+      'แนวกาว / ปั่นสุดขีด (Chaos / Roblox-Vibe Meme) — โทนตลกกาวสุดโต่ง อารมณ์คลิปไวรัล Roblox/มีมไทย ยิ่งผู้เล่นสั่งอะไรหลุดโลกยิ่งต่อยอด Yes-And ให้ปั่นและฮาแบบคาดไม่ถึง แต่ยังมีโครงเรื่องเดินหน้าไปสู่ฉากจบสุดปังได้จริง',
+    custom: blueprint.customTheme
+      ? `แนวเรื่องเฉพาะที่ผู้เล่นกำหนดเอง: "${blueprint.customTheme}" — ยึดบรรยากาศ กติกา และโทนเรื่องตามแนวนี้เป็นหลัก`
+      : 'แนวเรื่องอิสระตามบริบทของเรื่องที่ผู้เล่นสร้าง — ต่อยอดไอเดียของผู้เล่นด้วย Yes-And อย่างสร้างสรรค์',
   };
 
   const designContractLines: string[] = [];
@@ -1377,7 +1399,7 @@ function formatSceneMapPromptBlock(
 ): string {
   const currentNode = sceneMap.nodes.find((n) => n.id === sceneMap.currentNodeId);
   const nodesSummary = sceneMap.nodes
-    .map((n) => `${n.id} (${n.label} | ${n.kind} | ${n.status})`)
+    .map((n, idx) => `${idx + 1}. ${n.id} (${n.label} | ${n.kind} | ${n.status})`)
     .join(', ');
   const edgesSummary = sceneMap.edges
     .map((e) => `${e.from}<->${e.to}${e.blocked ? '[BLOCKED]' : ''}`)

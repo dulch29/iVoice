@@ -1,46 +1,32 @@
 import type { Metadata } from 'next';
 import {
-  Cormorant_Garamond,
   IBM_Plex_Mono,
-  Inter,
-  Noto_Sans_Thai,
-  Noto_Serif_Thai,
+  IBM_Plex_Sans_Thai,
+  Plus_Jakarta_Sans,
 } from 'next/font/google';
 import './globals.css';
 
-const cormorant = Cormorant_Garamond({
+const plusJakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
   weight: ['500', '600', '700'],
   variable: '--font-display',
 });
 
-const notoSerifThai = Noto_Serif_Thai({
-  subsets: ['thai'],
-  weight: ['500', '600', '700'],
-  variable: '--font-serif-thai',
-});
-
-const notoSansThai = Noto_Sans_Thai({
+const ibmPlexThai = IBM_Plex_Sans_Thai({
   subsets: ['thai'],
   weight: ['400', '500', '600', '700'],
   variable: '--font-thai',
 });
 
-const inter = Inter({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-inter',
-});
-
 const ibmPlexMono = IBM_Plex_Mono({
   subsets: ['latin'],
-  weight: ['400', '500'],
+  weight: ['400', '500', '600'],
   variable: '--font-mono',
 });
 
-const SITE_TITLE = 'iVoice — เกมระทึกขวัญ สืบสวน และสยองขวัญเชิงเสียงภาษาไทย';
+const SITE_TITLE = 'iVoice — สตูดิโอสร้างเรื่องราวและเกมเสียงพากย์สด AI';
 const SITE_DESCRIPTION =
-  'ใส่หูฟังแล้วฟังเทปเสียง พูดหรือพิมพ์โต้ตอบได้อิสระ เล่นคนเดียวหรือจับผิดปั่นหัวกับเพื่อน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทย';
+  'สร้างเรื่องราวของคุณได้ทุกแนว เล่นเดี่ยวหรือ Co-op 2–6 คนพร้อมกัน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทยสด';
 
 export const metadata: Metadata = {
   metadataBase: new URL(
@@ -71,11 +57,11 @@ export default function RootLayout({
   return (
     <html
       lang="th"
-      className={`dark ${cormorant.variable} ${notoSerifThai.variable} ${notoSansThai.variable} ${inter.variable} ${ibmPlexMono.variable}`}
+      className={`dark ${plusJakarta.variable} ${ibmPlexThai.variable} ${ibmPlexMono.variable}`}
     >
       <body
         suppressHydrationWarning
-        className="min-h-screen bg-background text-foreground antialiased selection:bg-red-950/60 selection:text-foreground"
+        className="min-h-screen bg-background text-foreground antialiased selection:bg-orange-500/30 selection:text-foreground"
       >
         {children}
       </body>

@@ -2,14 +2,17 @@
 
 :root {
   color-scheme: dark;
-  --background: #060607;
-  --foreground: #e8e4dc;
-  --card: #0e0e10;
-  --border: #282623;
-  --muted-foreground: #8c877e;
-  --accent: #9e1b1b;
-  --accent-foreground: #e8e4dc;
-  --ring: #9e1b1b;
+  --background: #09090b;
+  --foreground: #f5f4f0;
+  --card: #121216;
+  --border: #26262e;
+  --muted-foreground: #a1a1aa;
+  --accent: #f97316;
+  --accent-foreground: #09090b;
+  --ring: #f97316;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @theme inline {
@@ -21,8 +24,8 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-ring: var(--ring);
-  --font-serif: var(--font-display), var(--font-serif-thai), Georgia, serif;
-  --font-sans: var(--font-thai), var(--font-inter), "Sukhumvit Set", "SF Pro", system-ui, sans-serif;
+  --font-serif: var(--font-display), var(--font-thai), system-ui, sans-serif;
+  --font-sans: var(--font-thai), var(--font-display), system-ui, sans-serif;
   --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -30,7 +33,7 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
-  scrollbar-color: #282623 #060607;
+  scrollbar-color: #26262e #09090b;
   scrollbar-width: thin;
 }
 
@@ -67,7 +70,7 @@ body {
 .ivoice-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 9999px;
-  background: #282623;
+  background: #26262e;
 }
 
 .ivoice-range::-webkit-slider-thumb {
@@ -77,29 +80,29 @@ body {
   height: 16px;
   margin-top: -5px;
   border-radius: 9999px;
-  border: 2px solid #060607;
-  background: #9e1b1b;
+  border: 2px solid #09090b;
+  background: #f97316;
   cursor: pointer;
-  transition: transform 120ms ease-out, background-color 120ms ease-out;
+  transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out);
 }
 
 .ivoice-range::-webkit-slider-thumb:hover {
-  background: #b91c1c;
+  background: #fb923c;
   transform: scale(1.08);
 }
 
 .ivoice-range::-moz-range-track {
   height: 6px;
   border-radius: 9999px;
-  background: #282623;
+  background: #26262e;
 }
 
 .ivoice-range::-moz-range-thumb {
   width: 16px;
   height: 16px;
   border-radius: 9999px;
-  border: 2px solid #060607;
-  background: #9e1b1b;
+  border: 2px solid #09090b;
+  background: #f97316;
   cursor: pointer;
 }
 
@@ -184,16 +187,16 @@ body {
 @keyframes ivoice-panel-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 6px, 0) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 .ivoice-panel-enter {
-  animation: ivoice-panel-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation: ivoice-panel-enter 180ms var(--ease-out) backwards;
 }
 
 @keyframes ivoice-backdrop-enter {

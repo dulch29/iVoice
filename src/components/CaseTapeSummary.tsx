@@ -393,7 +393,7 @@ export function CaseTapeSummary({
             {players.map((player, idx) => (
               <Badge
                 key={`${player.name}-${idx}`}
-                variant={player.isHost ? 'crimson' : 'muted'}
+                variant={player.isHost ? 'spotlight' : 'muted'}
               >
                 {player.name}
                 {player.isHost ? ' · Host' : ''}
@@ -448,7 +448,7 @@ export function CaseTapeSummary({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="crimson">บทหนังรอบนี้</Badge>
+                <Badge variant="spotlight">บทหนังรอบนี้</Badge>
                 <Badge variant="default">{recap.mvpTag}</Badge>
               </div>
               {recap.mode === 'demo' && (

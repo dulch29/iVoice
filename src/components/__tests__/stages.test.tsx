@@ -1402,4 +1402,97 @@ describe('Phase C Stage Regression Tests', () => {
     expect(reveal).toHaveTextContent('พิม:');
     expect(reveal).toHaveTextContent('เปิดเพลงแดนซ์กลบเสียง');
   });
+
+  it('renders selfPartySkill badge in Beat 2 and actionOutcome pills with combo in partyActionRevealCard during Beat 1', async () => {
+    const roomWithOutcomes = makeRoom({
+      players: [
+        { publicId: 'p1', name: 'นัท', isHost: true, hasSubmitted: false, isSelf: true },
+        { publicId: 'p2', name: 'พิม', isHost: false, hasSubmitted: false, isSelf: false },
+      ],
+      totalPlayers: 2,
+      selfPartySkill: {
+        id: 'keen_observer',
+        title: 'ตาเหยี่ยวช่างสังเกต',
+        bonusHint: '+2 เมื่อตรวจค้น ส่องไฟ หรือสังเกตเบาะแส',
+        keywords: ['ตรวจ'],
+      },
+      lastTurnActions: [
+        { playerName: 'นัท', text: 'ส่องไฟฉายหาทางลับ' },
+        { playerName: 'พิม', text: 'เปิดประตูเสียงดัง' },
+      ],
+      currentTurn: {
+        ...makeRoom().currentTurn,
+        actionOutcomes: [
+          {
+            playerName: 'นัท',
+            roll: 19,
+            bonus: 2,
+            tier: 'critical',
+            tag: 'สำเร็จสุดปั่น',
+            comboWith: 'พิม',
+          },
+          {
+            playerName: 'พิม',
+            roll: 4,
+            tier: 'chaos_fail',
+            tag: 'พังยับแต่ฮา',
+          },
+        ],
+      },
+    });
+
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+    const beat1Engine = createMockEngine({
+      playAudioBase64: vi.fn().mockImplementation(() => new Promise(() => {})),
+      playBrowserTtsFallback: vi.fn().mockImplementation(() => new Promise(() => {})),
+    });
+
+    const { unmount } = render(
+      <MultiplayerStage
+        initialRoom={roomWithOutcomes}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(beat1Engine)}
+        engineRef={{ current: beat1Engine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    const reveal = screen.getByRole('region', {
+      name: 'การกระทำของทีมในเทิร์นนี้',
+    });
+    expect(reveal).toHaveTextContent('★ 19 สำเร็จสุดปั่น');
+    expect(reveal).toHaveTextContent('+คอมโบ พิม');
+    expect(reveal).toHaveTextContent('4 พังยับแต่ฮา');
+    unmount();
+
+    const beat2Engine = createMockEngine();
+    render(
+      <MultiplayerStage
+        initialRoom={roomWithOutcomes}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(beat2Engine)}
+        engineRef={{ current: beat2Engine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(
+      screen.getByText(/สกิลของคุณ: ตาเหยี่ยวช่างสังเกต/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/— \+2 เมื่อตรวจค้น ส่องไฟ หรือสังเกตเบาะแส/)
+    ).toBeInTheDocument();
+  });
 });

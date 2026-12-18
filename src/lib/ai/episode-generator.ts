@@ -28,7 +28,7 @@ import {
 } from './story-schema';
 import { getStoryDesignRulesPrompt } from './story-rules';
 
-const GENERATOR_TIMEOUT_MS = 35_000;
+const GENERATOR_TIMEOUT_MS = 22_000;
 const OPENAI_GENERATOR_TIMEOUT_MS = 20_000;
 const RESEARCH_TIMEOUT_MS = 8_000;
 const SEARCH_GROUNDING_COOLDOWN_MS = 30 * 60_000;
@@ -533,14 +533,88 @@ function findFreeGridCoordinate(
   return { gridX: preferredX + 99, gridY: preferredY };
 }
 
+function ensureDistributedSpottedItems(
+  items: z.infer<typeof SceneMapStateSchema>['items'],
+  nodes: z.infer<typeof SceneMapStateSchema>['nodes'],
+  currentNodeId: string,
+  questContext?: { keyClues?: string[]; goal?: string }
+): z.infer<typeof SceneMapStateSchema>['items'] {
+  const nonStartNodes = nodes.filter((n) => n.id !== currentNodeId);
+  if (nodes.length < 3 || nonStartNodes.length === 0) {
+    return items;
+  }
+
+  const result = [...items];
+  const seenItemIds = new Set(result.map((it) => it.id));
+  const usedNames = new Set(result.map((it) => it.name.trim().toLowerCase()));
+  const usedSpottedNodes = new Set(
+    result
+      .filter((it) => it.status === 'spotted' && it.nodeId !== currentNodeId)
+      .map((it) => it.nodeId)
+  );
+
+  const targetSpottedCount = Math.min(3, Math.max(2, nonStartNodes.length));
+  const availableNodes = nonStartNodes.filter((n) => !usedSpottedNodes.has(n.id));
+  const candidateNames = [
+    ...(questContext?.keyClues ?? [])
+      .map((c) => c.trim().slice(0, 80))
+      .filter(Boolean),
+    ...(questContext?.goal?.trim()
+      ? [`หลักฐานสำคัญ: ${questContext.goal.trim().slice(0, 64)}`]
+      : []),
+  ];
+
+  while (
+    usedSpottedNodes.size < targetSpottedCount &&
+    availableNodes.length > 0 &&
+    result.length < 8
+  ) {
+    const targetNode = availableNodes.shift()!;
+    const pool = [...candidateNames, `เบาะแสสำคัญที่${targetNode.label}`];
+    const pickedName =
+      pool.find((name) => name.length > 0 && !usedNames.has(name.toLowerCase())) ??
+      `เบาะแสที่${targetNode.label}`;
+    const trimmedName = pickedName.trim().slice(0, 120);
+
+    let nextIdx = result.length + 1;
+    let id = `quest_item_${nextIdx}`;
+    while (seenItemIds.has(id)) {
+      nextIdx += 1;
+      id = `quest_item_${nextIdx}`;
+    }
+
+    seenItemIds.add(id);
+    usedNames.add(trimmedName.toLowerCase());
+    usedSpottedNodes.add(targetNode.id);
+    result.push({
+      id,
+      name: trimmedName,
+      nodeId: targetNode.id,
+      status: 'spotted',
+      hint: `สำรวจได้ที่${targetNode.label}`.slice(0, 240),
+    });
+  }
+
+  return result;
+}
+
 function sanitizeSceneMap(
   rawSceneMap: unknown,
   fallbackSceneMap: z.infer<typeof SceneMapStateSchema>,
   enableCompanion: boolean,
-  companionName: string
+  companionName: string,
+  questContext?: { keyClues?: string[]; goal?: string }
 ): z.infer<typeof SceneMapStateSchema> {
   if (!rawSceneMap || typeof rawSceneMap !== 'object') {
-    return fallbackSceneMap;
+    const distributedFallbackItems = ensureDistributedSpottedItems(
+      fallbackSceneMap.items,
+      fallbackSceneMap.nodes,
+      fallbackSceneMap.currentNodeId,
+      questContext
+    );
+    return distributedFallbackItems === fallbackSceneMap.items
+      ? fallbackSceneMap
+      : { ...fallbackSceneMap, items: distributedFallbackItems };
   }
   const src = rawSceneMap as Record<string, unknown>;
   const usedCoords = new Set<string>();
@@ -693,13 +767,19 @@ function sanitizeSceneMap(
       });
     }
   }
-  const finalItems =
+  const baseItems =
     items.length > 0
       ? items
       : fallbackSceneMap.items.map((item, idx) => ({
           ...item,
           nodeId: idx === 0 ? currentNodeId : (nodes[1]?.id ?? currentNodeId),
         }));
+  const finalItems = ensureDistributedSpottedItems(
+    baseItems,
+    nodes,
+    currentNodeId,
+    questContext
+  );
 
   const rawThreat =
     typeof src.threatNodeId === 'string' ? src.threatNodeId.trim() : '';
@@ -899,6 +979,73 @@ function cleanShortTitle(userPrompt: string): string {
   return (lastSpace >= 20 ? cut.slice(0, lastSpace) : cut).trim();
 }
 
+function dedupeSpecialRules(rules: string[], customRule?: string): string[] {
+  const custom = customRule?.trim().slice(0, 300);
+  const customLower = custom?.toLowerCase();
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const addRule = (rule: string) => {
+    const trimmed = rule.trim().slice(0, 300);
+    if (trimmed.length < 4) return;
+    const lower = trimmed.toLowerCase();
+    if (seen.has(lower)) return;
+    if (
+      customLower &&
+      result.some((existing) => {
+        const exLower = existing.toLowerCase();
+        return (
+          (exLower.includes(customLower) || customLower.includes(exLower)) &&
+          (lower.includes(customLower) || customLower.includes(lower))
+        );
+      })
+    ) {
+      return;
+    }
+    seen.add(lower);
+    result.push(trimmed);
+  };
+
+  if (custom) {
+    const hasContaining = rules.some((r) =>
+      r.trim().toLowerCase().includes(customLower!)
+    );
+    if (!hasContaining) {
+      addRule(custom);
+    }
+  }
+  for (const r of rules) {
+    addRule(r);
+  }
+  return result;
+}
+
+function sanitizeActiveThreads(
+  threads: string[],
+  replacements: { mintName: string; knightName: string; companionName?: string }
+): string[] {
+  const mintReplacement =
+    replacements.mintName && !/^mint$/i.test(replacements.mintName.trim())
+      ? replacements.mintName.trim()
+      : replacements.companionName || 'เพื่อนร่วมทาง';
+  const knightReplacement =
+    replacements.knightName && !/^knight$/i.test(replacements.knightName.trim())
+      ? replacements.knightName.trim()
+      : 'ผู้ติดต่อ';
+
+  return threads
+    .map((t) =>
+      t
+        .replace(/\bMint\b/gi, mintReplacement)
+        .replace(/\bKnight\b/gi, knightReplacement)
+        .replace(/มิ้นต์/g, mintReplacement)
+        .replace(/ไนท์/g, knightReplacement)
+        .trim()
+        .slice(0, 200)
+    )
+    .filter((t) => t.length > 0);
+}
+
 export function buildFallbackCustomBlueprint(
   id: string,
   input: string | CustomEpisodeOptions
@@ -945,16 +1092,18 @@ export function buildFallbackCustomBlueprint(
       : isCasual
         ? ['มือถือพร้อมกล้อง', 'ไอเทมปริศนาประจำตัว']
         : ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'];
-  const specialRules = [
-    ...(options.specialRule ? [options.specialRule] : []),
-    ...(enableCompanion
-      ? [
-          `${companionName}เป็นเพื่อนร่วมทางตัวจิ๋วที่บินไปสอดแนมล่วงหน้าและอัปเดตแผนที่เรียลไทม์ให้ผู้เล่นได้ทุกเทิร์น`,
-        ]
-      : []),
-    'การทำลายอุปกรณ์สื่อสารไม่ได้ทำให้ปัญหาหายไป แต่จะตัดช่องทางขอความช่วยเหลือและเพิ่มความเสี่ยงทันที',
-    'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้คนรอบข้างเริ่มระวังตัวมากขึ้น',
-  ].slice(0, 6);
+  const specialRules = dedupeSpecialRules(
+    [
+      ...(enableCompanion
+        ? [
+            `${companionName}เป็นเพื่อนร่วมทางตัวจิ๋วที่บินไปสอดแนมล่วงหน้าและอัปเดตแผนที่เรียลไทม์ให้ผู้เล่นได้ทุกเทิร์น`,
+          ]
+        : []),
+      'การทำลายอุปกรณ์สื่อสารไม่ได้ทำให้ปัญหาหายไป แต่จะตัดช่องทางขอความช่วยเหลือและเพิ่มความเสี่ยงทันที',
+      'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้คนรอบข้างเริ่มระวังตัวมากขึ้น',
+    ],
+    options.specialRule
+  ).slice(0, 6);
   const sceneMap = buildDefaultSceneMap({
     location: locationId,
     locationLabel,
@@ -1164,10 +1313,10 @@ export function sanitizeGeneratedBlueprint(
         .filter((r): r is string => typeof r === 'string' && r.trim().length >= 4)
         .map((r) => r.trim().slice(0, 300))
     : [];
-  if (normalizedOptions.specialRule && !rawRules.some((r) => r.includes(normalizedOptions.specialRule!))) {
-    rawRules.unshift(normalizedOptions.specialRule.slice(0, 300));
-  }
-  const specialRules = (rawRules.length >= 1 ? rawRules : fallback.specialRules!).slice(0, 6);
+  const dedupedRules = dedupeSpecialRules(rawRules, normalizedOptions.specialRule);
+  const specialRules = (
+    dedupedRules.length >= 1 ? dedupedRules : fallback.specialRules!
+  ).slice(0, 6);
 
   const rawClues = Array.isArray(parsed.keyClues)
     ? parsed.keyClues
@@ -1269,11 +1418,21 @@ export function sanitizeGeneratedBlueprint(
     enableCompanion,
     companionName,
   });
+  const resolvedGoal = ensureStringLength(parsed.goal, 5, 400, fallback.goal!);
   const sceneMap = sanitizeSceneMap(
     rawWorld.sceneMap,
     defaultSceneMapForWorld,
     enableCompanion,
-    companionName
+    companionName,
+    { keyClues, goal: resolvedGoal }
+  );
+  const cleanedThreads = sanitizeActiveThreads(
+    rawThreads.length > 0 ? rawThreads : fallback.initialWorldState.activeThreads,
+    {
+      mintName: cast.mint.name,
+      knightName: cast.knight.name,
+      companionName: enableCompanion ? companionName : undefined,
+    }
   );
   const initialWorldState = {
     location: resolvedLocation,
@@ -1290,7 +1449,7 @@ export function sanitizeGeneratedBlueprint(
     mintStatus: ensureStringLength(rawWorld.mintStatus, 1, 300, fallback.initialWorldState.mintStatus),
     knightStatus: ensureStringLength(rawWorld.knightStatus, 1, 300, fallback.initialWorldState.knightStatus),
     inventory: mergedInv,
-    activeThreads: (rawThreads.length > 0 ? rawThreads : fallback.initialWorldState.activeThreads).slice(0, 20),
+    activeThreads: (cleanedThreads.length > 0 ? cleanedThreads : fallback.initialWorldState.activeThreads).slice(0, 20),
     minutesLeft: durationMinutes,
     narrativeFrame: 'storyline',
     sceneMap,
@@ -1444,7 +1603,11 @@ function normalizeGeneratedBlueprint(
         : seg.sfx,
   }));
 
-  const rawThreads = [...parsed.initialWorldState.activeThreads];
+  const rawThreads = sanitizeActiveThreads(parsed.initialWorldState.activeThreads, {
+    mintName: parsed.cast.mint.name,
+    knightName: parsed.cast.knight.name,
+    companionName: parsed.companionMode?.enabled ? parsed.companionMode.name : undefined,
+  });
   if (rawThreads.length === 0 || !rawThreads[0].includes('เป้าหมาย')) {
     rawThreads.unshift(`เป้าหมาย: ${parsed.goal.slice(0, 180)}`);
   }
@@ -1620,6 +1783,13 @@ export async function generateCustomEpisode(
         parsed = await runGeminiOnce(true);
       } catch (firstErr) {
         const dropSchema = isSchemaComplexityError(firstErr);
+        const isParseOrSchemaFailure =
+          dropSchema ||
+          firstErr instanceof SyntaxError ||
+          (firstErr as { name?: string } | null)?.name === 'ZodError';
+        if (!isParseOrSchemaFailure) {
+          throw firstErr;
+        }
         console.warn(
           dropSchema
             ? '[iVoice Generator] Gemini rejected responseJsonSchema, retrying with JSON-only mode:'

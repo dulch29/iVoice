@@ -593,4 +593,134 @@ describe('episode-generator', () => {
     expect(blueprintCall.config.systemInstruction).toContain('ข้อมูลโลกจริงจากการค้นหา');
     expect(blueprintCall.config.systemInstruction).toContain('HamNest');
   });
+
+  it('does not re-run the entire failover chain on timeout/429/503 errors', async () => {
+    process.env.GEMINI_API_KEY = 'mock-gemini-key';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // 3 models in default order -> each called once, NOT 2x (6 calls)
+    generateContentMock.mockRejectedValue(
+      new Error('Gemini Episode Generator timed out after 22000ms')
+    );
+
+    try {
+      const result = await generateCustomEpisode({
+        prompt: 'ลิฟต์ค้าง',
+      });
+      expect(result.mode).toBe('demo');
+      expect(result.fallbackReason).toContain('timed out');
+      expect(generateContentMock).toHaveBeenCalledTimes(3);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('deduplicates specialRules, distributes 2-3 spotted quest items across non-start nodes, and strips Mint/Knight leaks in activeThreads', async () => {
+    const sanitized = sanitizeGeneratedBlueprint(
+      JSON.stringify({
+        title: 'ปาร์ตี้หมูกระทะทะลุมิติ',
+        subtitle: 'BBQ Party',
+        theme: 'chaos-meme',
+        goal: 'รวบรวมวัตถุดิบลับครบ 3 อย่างก่อนเตาดับ',
+        deadline: '15 นาที',
+        containment: 'ประตูร้านหมูกระทะล็อกจนกว่าจะปิ้งหมูชิ้นสุดท้ายเสร็จ',
+        specialRules: [
+          'ห้ามแย่งเบคอนคนอื่น',
+          '  ห้ามแย่งเบคอนคนอื่น  ',
+          'ต้องใส่: ห้ามแอบเทน้ำจิ้ม',
+          'ห้ามแอบเทน้ำจิ้ม',
+          'ต้องร้องเพลงทุกครั้งที่พลิกหมู',
+        ],
+        keyClues: [
+          'ซอสสูตรลับถูกซ่อนหลังเคาน์เตอร์',
+          'ตะเกียบทองคำอยู่ในโซนของหวาน',
+          'ถ่านวิเศษอยู่หลังครัว',
+        ],
+        setting: 'ร้านหมูกระทะกลางคืนที่มีหมอกควันลอยฟุ้ง',
+        premise: 'ปาร์ตี้หมูกระทะกลายเป็นภารกิจกอบกู้วัตถุดิบลับ',
+        openingSummary: '01:00 เตาหมูกระทะเริ่มส่งแสงประหลาด',
+        ambience: 'room',
+        truthSheet: 'ความจริง 1. พ่อครัวซ่อนซอสสูตรลับไว้ 2. เพื่อนร่วมโต๊ะแอบสลับจาน',
+        initialWorldState: {
+          location: 'bbq_table',
+          locationLabel: 'โต๊ะหมูกระทะ',
+          tapeState: 'stopped',
+          doorState: 'locked',
+          lightsOn: true,
+          mintStatus: 'กำลังคีบหมู',
+          knightStatus: 'รออยู่หน้าร้าน',
+          inventory: ['ตะเกียบ'],
+          activeThreads: [
+            'เป้าหมาย: รวบรวมวัตถุดิบลับครบ 3 อย่าง',
+            'Mint กำลังแอบซ่อนน้ำจิ้มจาก Knight และ มิ้นต์ ไม่ยอมบอก ไนท์',
+          ],
+          minutesLeft: 15,
+          sceneMap: {
+            currentNodeId: 'bbq_table',
+            nodes: [
+              { id: 'bbq_table', label: 'โต๊ะหมูกระทะ', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+              { id: 'dessert_bar', label: 'โซนของหวาน', kind: 'room', status: 'discovered', gridX: 1, gridY: 0 },
+              { id: 'kitchen_back', label: 'หลังครัว', kind: 'landmark', status: 'hinted', gridX: 2, gridY: 0 },
+              { id: 'cashier_desk', label: 'เคาน์เตอร์', kind: 'landmark', status: 'hinted', gridX: 0, gridY: 1 },
+            ],
+            edges: [
+              { from: 'bbq_table', to: 'dessert_bar' },
+              { from: 'dessert_bar', to: 'kitchen_back' },
+              { from: 'bbq_table', to: 'cashier_desk' },
+            ],
+            items: [],
+          },
+        },
+        cast: {
+          narrator: { id: 'narrator', name: 'ไพม่อน', gender: 'female', role: 'Narrator', voiceName: 'Aoede', voiceDescription: 'ใส' },
+          mint: { id: 'mint', name: 'ข้าวปั้น', gender: 'female', role: 'เพื่อนสายกิน', voiceName: 'Aoede', voiceDescription: 'สนุก' },
+          knight: { id: 'knight', name: 'พี่เอก', gender: 'male', role: 'เจ้าของร้าน', voiceName: 'Fenrir', voiceDescription: 'เฮฮา' },
+          tape: { id: 'tape', name: 'ลำโพงร้าน', gender: 'female', role: 'ลำโพง', voiceName: 'Kore', voiceDescription: 'ก้อง' },
+        },
+      }),
+      {
+        prompt: 'ปาร์ตี้หมูกระทะทะลุมิติ',
+        theme: 'chaos-meme',
+        specialRule: 'ห้ามแอบเทน้ำจิ้ม',
+        mintName: 'ข้าวปั้น',
+        knightName: 'พี่เอก',
+      }
+    ) as {
+      specialRules: string[];
+      initialWorldState: {
+        activeThreads: string[];
+        sceneMap?: {
+          currentNodeId: string;
+          items: Array<{ id: string; name: string; nodeId: string; status: string }>;
+        };
+      };
+    };
+
+    // Deduped specialRules (case-insensitive + substring containment for custom specialRule)
+    expect(sanitized.specialRules).toEqual([
+      'ห้ามแย่งเบคอนคนอื่น',
+      'ต้องใส่: ห้ามแอบเทน้ำจิ้ม',
+      'ต้องร้องเพลงทุกครั้งที่พลิกหมู',
+    ]);
+
+    // Synthesized 3 distinct 'spotted' quest items on distinct non-start nodes
+    const map = sanitized.initialWorldState.sceneMap!;
+    const spottedNonStart = map.items.filter(
+      (it) => it.status === 'spotted' && it.nodeId !== map.currentNodeId
+    );
+    expect(spottedNonStart.length).toBeGreaterThanOrEqual(2);
+    expect(spottedNonStart.length).toBeLessThanOrEqual(3);
+    expect(new Set(spottedNonStart.map((it) => it.nodeId)).size).toBe(
+      spottedNonStart.length
+    );
+    expect(new Set(spottedNonStart.map((it) => it.name)).size).toBe(
+      spottedNonStart.length
+    );
+
+    // Horror template leaks (Mint / Knight / มิ้นต์ / ไนท์) stripped from activeThreads
+    const threadsText = sanitized.initialWorldState.activeThreads.join(' ');
+    expect(threadsText).not.toMatch(/\bMint\b|\bKnight\b|มิ้นต์|ไนท์/i);
+    expect(threadsText).toContain('ข้าวปั้น');
+    expect(threadsText).toContain('พี่เอก');
+  });
 });

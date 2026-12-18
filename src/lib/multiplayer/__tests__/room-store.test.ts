@@ -5,6 +5,10 @@ vi.mock('@/lib/ai/director', () => ({
   generateNextTurn: vi.fn(),
 }));
 
+vi.mock('@/lib/ai/showrunner', () => ({
+  generateShowrunnerNote: vi.fn().mockResolvedValue(null),
+}));
+
 const { mockBlobPut, mockBlobGet, mockBlobHead, mockBlobDel } = vi.hoisted(
   () => ({
     mockBlobPut: vi.fn(),
@@ -24,6 +28,7 @@ vi.mock('@vercel/blob', () => ({
 }));
 
 import { generateNextTurn } from '@/lib/ai/director';
+import { generateShowrunnerNote } from '@/lib/ai/showrunner';
 import {
   castSuspectVote,
   createRoom,
@@ -541,6 +546,98 @@ describe('multiplayer/room-store', () => {
 
       const viewP2 = await getRoom(created.code, p2.playerId);
       expect(viewP2?.selfSecretRole).toBeNull();
+    });
+  });
+
+  describe('partySkills, playerPositions & showrunnerNote', () => {
+    it('assigns partySkills and initializes sceneMap.playerPositions on startRoom, passes partyContext to generateNextTurn, and updates showrunnerNote async', async () => {
+      vi.mocked(generateShowrunnerNote).mockClear();
+      vi.mocked(generateShowrunnerNote).mockResolvedValueOnce(
+        'นัดต่อไปให้เพื่อนซุ่มดูห้องเก็บของ'
+      );
+      mockedGenerateNextTurn.mockResolvedValueOnce({
+        clockTime: '00:05',
+        currentBeat: 1,
+        tensionDelta: 5,
+        segments: [
+          {
+            speaker: 'narrator',
+            text: 'เสียงประตูดังขึ้น',
+            mood: 'tense',
+            deliveryNote: 'กระซิบตึงเครียด',
+            pauseMs: 200,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'เดินต่อ' }],
+        ended: false,
+        mode: 'demo',
+      });
+
+      const created = await createRoom({
+        hostName: 'นัท',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'พิม');
+
+      const started = await startRoom(created.code, created.playerId);
+      expect(started.selfPartySkill).toBeTruthy();
+      expect(started.players.every((p) => Boolean(p.partySkill))).toBe(true);
+      const startNodeId = started.gameState.worldState.sceneMap?.currentNodeId;
+      if (startNodeId) {
+        expect(started.gameState.worldState.sceneMap?.playerPositions).toEqual({
+          นัท: startNodeId,
+          พิม: startNodeId,
+        });
+      }
+
+      await submitRoomAction(created.code, created.playerId, 'ส่องไฟฉายดูรอบห้อง');
+      await submitRoomAction(created.code, p2.playerId, 'เปิดประตูตรวจดู');
+
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      const callArgs = mockedGenerateNextTurn.mock.calls[0];
+      expect(callArgs[7]).toEqual(
+        expect.objectContaining({
+          partyContext: expect.objectContaining({
+            actions: [
+              { playerName: 'นัท', text: 'ส่องไฟฉายดูรอบห้อง' },
+              { playerName: 'พิม', text: 'เปิดประตูตรวจดู' },
+            ],
+            playerSkills: expect.objectContaining({
+              นัท: expect.any(Object),
+              พิม: expect.any(Object),
+            }),
+          }),
+        })
+      );
+
+      // Allow fire-and-forget showrunner note promise to flush
+      await new Promise((r) => setTimeout(r, 20));
+      expect(generateShowrunnerNote).toHaveBeenCalledTimes(1);
+
+      // Next turn should receive the stored showrunnerNote in partyContext
+      mockedGenerateNextTurn.mockResolvedValueOnce({
+        clockTime: '00:10',
+        currentBeat: 2,
+        tensionDelta: 5,
+        segments: [
+          {
+            speaker: 'narrator',
+            text: 'เดินเข้าห้องเก็บของ',
+            mood: 'tense',
+            deliveryNote: 'เสียงต่ำระวังตัว',
+            pauseMs: 200,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'สำรวจต่อ' }],
+        ended: false,
+        mode: 'demo',
+      });
+      await submitRoomAction(created.code, created.playerId, 'เดินไปห้องเก็บของ');
+      await submitRoomAction(created.code, p2.playerId, 'ตามไปติดๆ');
+      const secondCallArgs = mockedGenerateNextTurn.mock.calls[1];
+      expect(secondCallArgs[7]?.partyContext?.showrunnerNote).toBe(
+        'นัดต่อไปให้เพื่อนซุ่มดูห้องเก็บของ'
+      );
     });
   });
 });

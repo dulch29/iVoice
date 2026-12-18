@@ -8,6 +8,8 @@ import {
   put as blobPut,
 } from '@vercel/blob';
 import { generateNextTurn } from '@/lib/ai/director';
+import { generateShowrunnerNote } from '@/lib/ai/showrunner';
+import { assignPartySkills } from '@/lib/story/game-mechanics';
 import { getStoryById, isCasualTheme } from '@/stories/registry';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
@@ -886,6 +888,7 @@ function toPublicView(
       hasSubmitted: Boolean(room.pendingActions[p.id]),
       isSelf: Boolean(self && p.id === self.id),
       suspectVotes: countsByPublicId[p.publicId] ?? 0,
+      partySkill: room.partySkills?.[p.name] ?? null,
     })),
     maxPlayers: MAX_PLAYERS_PER_ROOM,
     enableSecretRoles:
@@ -901,6 +904,10 @@ function toPublicView(
     peakTension: room.peakTension ?? room.gameState.tension,
     selfSecretWhisper,
     selfSecretRole,
+    selfPartySkill:
+      self && room.partySkills?.[self.name]
+        ? room.partySkills[self.name]
+        : null,
     selfSuspectTargetId,
     revealedRoles,
     voteVerdict,
@@ -1086,6 +1093,16 @@ export async function joinRoom(
   });
 }
 
+function initSceneMapPlayerPositions(room: MultiplayerRoom): void {
+  const sceneMap = room.gameState.worldState.sceneMap;
+  if (!sceneMap) return;
+  const positions: Record<string, string> = {};
+  for (const p of room.players) {
+    positions[p.name] = sceneMap.currentNodeId;
+  }
+  sceneMap.playerPositions = positions;
+}
+
 export async function startRoom(
   rawCode: string,
   playerId: string
@@ -1110,6 +1127,12 @@ export async function startRoom(
       room.blueprint,
       room.enableSecretRoles
     );
+    room.partySkills = assignPartySkills(
+      room.players.map((p) => p.name),
+      room.blueprint.theme
+    );
+    room.showrunnerNote = null;
+    initSceneMapPlayerPositions(room);
     room.suspectVotes = {};
     room.actionTimeline = [];
     room.turnVersion = 1;
@@ -1161,6 +1184,12 @@ export async function rematchRoom(
       room.blueprint,
       room.enableSecretRoles
     );
+    room.partySkills = assignPartySkills(
+      room.players.map((p) => p.name),
+      room.blueprint.theme
+    );
+    room.showrunnerNote = null;
+    initSceneMapPlayerPositions(room);
     room.suspectVotes = {};
     room.actionTimeline = [];
     room.status = 'playing';
@@ -1232,6 +1261,8 @@ export async function resolveRoomTurn(
           roleTitle: string;
         }>;
         accusedPlayer?: { playerName: string; voteCount: number } | null;
+        partySkills?: MultiplayerRoom['partySkills'];
+        showrunnerNote?: string | null;
         submittedActions: PendingAction[];
         timeoutText?: string;
       };
@@ -1323,6 +1354,8 @@ export async function resolveRoomTurn(
             ? { playerName: topAccused.name, voteCount: topAccused.count }
             : null;
         })(),
+        partySkills: room.partySkills,
+        showrunnerNote: room.showrunnerNote,
         submittedActions,
         timeoutText,
       },
@@ -1354,11 +1387,18 @@ export async function resolveRoomTurn(
       undefined,
       claimed.playerNames,
       claimed.secretRoleRoster,
-      claimed.accusedPlayer
+      claimed.accusedPlayer,
+      {
+        partyContext: {
+          actions: actionSummaries,
+          playerSkills: claimed.partySkills,
+          showrunnerNote: claimed.showrunnerNote,
+        },
+      }
     );
 
     // Phase 2: Persist resolved turn via CAS (preserves any player who late-joined during LLM generation)
-    return await mutateRoom(claimed.code, (room) => {
+    const saved = await mutateRoom(claimed.code, (room) => {
       const updatedState = applyTurnToGameState(
         room.gameState,
         turn,
@@ -1438,8 +1478,41 @@ export async function resolveRoomTurn(
       room.status = turn.ended ? 'ended' : 'playing';
       room.updatedAt = Date.now();
 
-      return { save: true, result: toPublicView(room, requesterId) };
+      return {
+        save: true,
+        result: {
+          view: toPublicView(room, requesterId),
+          showrunnerParams: !turn.ended
+            ? {
+                blueprint: room.blueprint,
+                state: room.gameState,
+                playerNames: room.players.map((p) => p.name),
+                lastTurnActions: actionSummaries,
+                turnVersion: nextVersion,
+              }
+            : null,
+        },
+      };
     });
+
+    if (saved.showrunnerParams) {
+      const { turnVersion: targetTurnVersion, ...params } =
+        saved.showrunnerParams;
+      void generateShowrunnerNote(params)
+        .then(async (note) => {
+          if (!note) return;
+          await mutateRoom(claimed.code, (room) => {
+            if (room.turnVersion !== targetTurnVersion || room.gameState.ended) {
+              return { save: false, result: null };
+            }
+            room.showrunnerNote = note;
+            return { save: true, result: null };
+          });
+        })
+        .catch(() => {});
+    }
+
+    return saved.view;
   } catch (error) {
     // Release lock on unexpected error so room never freezes in resolving state
     await mutateRoom(claimed.code, (room) => {

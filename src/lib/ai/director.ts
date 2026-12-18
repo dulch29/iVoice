@@ -12,6 +12,7 @@ import type {
   NarrativeFrame,
   NarrationSegment,
   OffScriptState,
+  PartySkill,
   SceneMapDelta,
   SceneMapState,
   SfxCue,
@@ -20,6 +21,12 @@ import type {
   WorldState,
 } from '@/stories/types';
 import { normalizeVoiceActionText } from '@/lib/story/action-normalizer';
+import {
+  evaluateQuestGate,
+  formatMechanicsPromptBlock,
+  rollPartyOutcomes,
+  sanitizeSceneSfx,
+} from '@/lib/story/game-mechanics';
 import { applyMapDelta } from '@/lib/story/scene-map';
 import {
   applyRubberSceneRules,
@@ -108,7 +115,14 @@ export interface TieredStoryChoice extends StoryChoice {
   scenarioTier?: z.infer<typeof ChoiceTierSchema>;
 }
 
+const WritersRoomSchema = z.object({
+  refereeVerdict: z.string().min(1).max(200).optional(),
+  twistHook: z.string().min(1).max(200).optional(),
+  spotlightPlayer: z.string().min(1).max(60).optional(),
+});
+
 const GameMasterOutputSchema = z.object({
+  writersRoom: WritersRoomSchema.optional(),
   gmDecision: GmDecisionSchema.optional(),
   worldStateUpdate: WorldStateUpdateSchema,
   mapDelta: SceneMapDeltaSchema.optional(),
@@ -272,6 +286,84 @@ export interface DirectorTurnOptions {
   previousRunMemory?: string;
   /** Fires as soon as `segments[0]` is complete in the Gemini JSON stream for early TTS pre-warm. */
   onFirstSegmentReady?: (segment: NarrationSegment) => void;
+  /** Optional party mode actions, assigned skills, and background showrunner director note. */
+  partyContext?: {
+    actions: Array<{ playerName: string; text: string }>;
+    playerSkills?: Record<string, PartySkill>;
+    showrunnerNote?: string | null;
+  };
+}
+
+function inferPartyPlayerMoves(
+  sceneMap: SceneMapState | undefined,
+  actions: Array<{ playerName: string; text: string }> | undefined,
+  llmMapDelta: SceneMapDelta | undefined
+): SceneMapDelta | undefined {
+  if (!sceneMap || !actions || actions.length === 0) {
+    return llmMapDelta;
+  }
+
+  const knownNodes = [...sceneMap.nodes];
+  if (llmMapDelta?.discoverNodes) {
+    for (const dn of llmMapDelta.discoverNodes) {
+      if (!knownNodes.some((n) => n.id === dn.id)) {
+        knownNodes.push({
+          id: dn.id,
+          label: dn.label,
+          kind: dn.kind,
+          status: dn.status ?? 'discovered',
+          gridX: 0,
+          gridY: 0,
+        });
+      }
+    }
+  }
+
+  const inferredPlayerMoves: Record<string, string> = {};
+  const explicitMoves = llmMapDelta?.playerMoves ?? {};
+  const moveToNodeId = llmMapDelta?.moveToNodeId?.trim();
+
+  for (const { playerName, text } of actions) {
+    const trimmedName = playerName.trim();
+    if (!trimmedName || explicitMoves[trimmedName]) continue;
+
+    const actionLower = text.toLowerCase();
+    const playerCurrentNodeId =
+      sceneMap.playerPositions?.[trimmedName] ?? sceneMap.currentNodeId;
+
+    const matches = knownNodes.filter((n) => {
+      const labelLower = n.label.trim().toLowerCase();
+      const idLower = n.id.trim().toLowerCase();
+      return (
+        (labelLower.length >= 2 && actionLower.includes(labelLower)) ||
+        (idLower.length >= 2 && actionLower.includes(idLower))
+      );
+    });
+
+    if (matches.length > 0) {
+      const preferred =
+        matches.find((m) => m.id !== playerCurrentNodeId) ?? matches[0];
+      inferredPlayerMoves[trimmedName] = preferred.id;
+    } else if (
+      moveToNodeId &&
+      knownNodes.some((n) => n.id === moveToNodeId) &&
+      playerCurrentNodeId === sceneMap.currentNodeId
+    ) {
+      inferredPlayerMoves[trimmedName] = moveToNodeId;
+    }
+  }
+
+  if (Object.keys(inferredPlayerMoves).length === 0) {
+    return llmMapDelta;
+  }
+
+  return {
+    ...(llmMapDelta ?? {}),
+    playerMoves: {
+      ...inferredPlayerMoves,
+      ...explicitMoves,
+    },
+  };
 }
 
 function sanitizePreviousRunMemory(memory?: string): string {
@@ -529,6 +621,30 @@ export function sanitizeDirectorRawOutput(
           : { id, label };
       })
       .filter(Boolean);
+  }
+
+  // Sanitize optional writersRoom
+  if (parsed.writersRoom !== undefined) {
+    if (!parsed.writersRoom || typeof parsed.writersRoom !== 'object' || Array.isArray(parsed.writersRoom)) {
+      delete parsed.writersRoom;
+    } else {
+      const wr = parsed.writersRoom as Record<string, unknown>;
+      const cleanedWr: Record<string, string> = {};
+      if (typeof wr.refereeVerdict === 'string' && wr.refereeVerdict.trim()) {
+        cleanedWr.refereeVerdict = wr.refereeVerdict.trim().slice(0, 200);
+      }
+      if (typeof wr.twistHook === 'string' && wr.twistHook.trim()) {
+        cleanedWr.twistHook = wr.twistHook.trim().slice(0, 200);
+      }
+      if (typeof wr.spotlightPlayer === 'string' && wr.spotlightPlayer.trim()) {
+        cleanedWr.spotlightPlayer = wr.spotlightPlayer.trim().slice(0, 60);
+      }
+      if (Object.keys(cleanedWr).length > 0) {
+        parsed.writersRoom = cleanedWr;
+      } else {
+        delete parsed.writersRoom;
+      }
+    }
   }
 
   // Sanitize optional endingOutcome
@@ -892,6 +1008,7 @@ export function buildDirectorSystemPrompt(
       : '';
   const coopBlock = isCoop
     ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)
+   - **แยกย้ายบนแผนที่ (\`mapDelta.playerMoves\`):** หากผู้เล่นแยกย้ายกันไปคนละจุด ให้ระบุ \`mapDelta.playerMoves: { "<ชื่อผู้เล่น>": "<nodeId>" }\` ให้ตรงกับการกระทำของแต่ละคน
    - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดไม่เกิน 3 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน${secretRoleGuide}${accusedGuide}`
     : '';
 
@@ -1015,7 +1132,8 @@ ${castLines}
 ${endingLines}
 
 กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด — สไตล์ Fears to Fathom 1st-Person):
-0. **ขั้นวางแผนของ GM (\`gmDecision\` — ทำก่อนเขียนบทพูดทุกครั้ง):**
+0. **ขั้นวางแผนของ GM (\`writersRoom\` และ \`gmDecision\` — ทำก่อนเขียนบทพูดทุกครั้ง):**
+   - กรอก \`writersRoom\` (\`refereeVerdict\`, \`twistHook\`, \`spotlightPlayer\`) เป็นอันดับแรกเพื่อสรุปผลทอยเต๋าของผู้เล่นทุกคน กำหนดจุดหักมุม/ความปั่น และเลือกผู้เล่นที่ได้ซีนเด่น — อย่าปล่อยให้ \`narrator\` พากย์คนเดียวทั้ง 3 ท่อน แต่ให้คู่หู/ตัวละครในฉากพูดโต้ตอบและสอดส่องพื้นที่ (\`mapDelta.scoutNodeId\` / \`scoutNote\`) ร่วมด้วย
    - วิเคราะห์สิ่งที่ผู้เล่นสั่งแบบตรงตัวใน \`gmDecision.literalAction\` และจัดหมวด \`actionCategory\` (\`dialogue\` | \`investigate\` | \`physical_action\` | \`use_item\` | \`breakout_escape\` | \`bluff\`)
    - **กฎสั่งทำอะไร ทำจริงทันที (Literal Action Fidelity):** หากผู้เล่นสั่งการกระทำทางกายภาพ (เช่น ต่อย, ชก, ถีบ, ทุบกระจก, พังประตู, วิ่งหนี, โยนของ, ใช้ไอเทม) ท่อนบรรยายแรก **ต้องให้การกระทำนั้นเกิดขึ้นจริงทันที!** ห้ามลดทอนเป็น "คุณคิดจะต่อยแต่ชะงัก" หรือเพิกเฉย ยกเว้นสิ่งที่เกินมนุษย์จริงๆ (เช่น เสกปืนกล/บินหนี) ให้จำลองความล้มเหลวแบบสมจริงแทน
 1. **มุมมองบุคคลที่ 1 (เลิกเหมือนดูหนัง!):** ผู้เล่นคือตัวเอกที่ *ยืนอยู่ในเหตุการณ์จริง* ${narratorRule1Clause} ให้ ${blueprint.cast.mint.name}, ${blueprint.cast.knight.name}, และ ${blueprint.cast.tape.name} **พูดคุย จี้ถาม เถียง หรือขอความช่วยเหลือจากผู้เล่นโดยตรง** และตอบสนองต่อสิ่งที่ผู้เล่นเพิ่งพูด/ทำจริงๆ
@@ -2050,6 +2168,17 @@ export async function generateNextTurn(
     blueprint.beats[blueprint.beats.length - 1]?.clockTime ??
     formatClockForBlueprint(blueprint, 0);
 
+  const actionsToRoll =
+    options?.partyContext?.actions && options.partyContext.actions.length > 0
+      ? options.partyContext.actions
+      : [{ playerName: 'คุณ', text: playerInput }];
+  const actionOutcomes = rollPartyOutcomes({
+    actions: actionsToRoll,
+    specialRules: blueprint.specialRules,
+    playerSkills: options?.partyContext?.playerSkills,
+    playerPositions: currentWorld.sceneMap?.playerPositions,
+  });
+
   if (!hasLocalAi && !hasGemini) {
     const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);
     logDirectorTelemetry({
@@ -2060,7 +2189,7 @@ export async function generateNextTurn(
       ended: fallback.ended,
       fallbackReason: 'missing_api_key',
     });
-    return fallback;
+    return { ...fallback, actionOutcomes };
   }
 
   try {
@@ -2127,9 +2256,22 @@ export async function generateNextTurn(
       ? `\n- ความจำข้ามรอบจากครั้งก่อน (หยอดเดจาวูสั้นๆ แบบแนบเนียนได้ 1 จังหวะ ห้ามสปอยล์เฉลย): ${cleanMemory}`
       : '';
 
+    const preTurnQuestGate = evaluateQuestGate(currentWorld.sceneMap, undefined, false);
+    const mechanicsPromptBlock = formatMechanicsPromptBlock(
+      actionOutcomes,
+      preTurnQuestGate.missingItems
+    );
+    const mechanicsSection = mechanicsPromptBlock ? `\n${mechanicsPromptBlock}` : '';
+    const cleanShowrunnerNote = sanitizePreviousRunMemory(
+      options?.partyContext?.showrunnerNote ?? undefined
+    );
+    const showrunnerNoteLine = cleanShowrunnerNote
+      ? `\n- บันทึกผู้กำกับ (Showrunner Note): ${cleanShowrunnerNote}`
+      : '';
+
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - กรอบการเล่น: ${currentFrame === 'diverged' ? 'กรอบนอก (diverged — ไล่ล่า/เอาตัวรอดเฉพาะหน้า)' : 'กรอบใน (storyline — เส้นเรื่องหลัก)'}
-- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}${previousRunMemoryLine}
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}${previousRunMemoryLine}${showrunnerNoteLine}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -2137,7 +2279,7 @@ export async function generateNextTurn(
 - ของที่มี: ${currentWorld.inventory.join(', ') || 'ไม่มี'}
 - เบาะแสที่พบแล้ว: ${state.cluesFound.join(' | ') || 'ยังไม่มี'}
 - ผลพวงที่เกิดขึ้นแล้ว: ${currentWorld.activeThreads.join(' | ') || 'ไม่มี'}
-- ความตึงเครียด: ${state.tension}/100${coopStatusLine}${sceneMapPromptBlock}
+- ความตึงเครียด: ${state.tension}/100${coopStatusLine}${sceneMapPromptBlock}${mechanicsSection}
 
 เหตุการณ์ล่าสุด:
 ${recentHistory}
@@ -2252,9 +2394,15 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       blueprint.initialWorldState.minutesLeft
     );
 
+    const effectiveMapDelta = inferPartyPlayerMoves(
+      currentWorld.sceneMap,
+      options?.partyContext?.actions,
+      parsed.mapDelta
+    );
+
     const { sceneMap: nextSceneMap, inventory: syncedInventory } = applyMapDelta(
       currentWorld.sceneMap,
-      parsed.mapDelta,
+      effectiveMapDelta,
       {
         inventory: nextWorld.inventory,
         prevInventory: currentWorld.inventory,
@@ -2326,8 +2474,23 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const prematureVictoryBlocked =
       genericVictoryBlocked || needsBedroom || missingBanishItems;
 
+    const isForcedFinalTurn = nextWorld.minutesLeft <= 0 || isFinalTurn;
+    const questGate = evaluateQuestGate(
+      nextWorld.sceneMap,
+      parsed.endingOutcome,
+      isForcedFinalTurn
+    );
+    const questGateBlocked =
+      !prematureVictoryBlocked &&
+      parsed.ended &&
+      !questGate.allowGoodEnding &&
+      !isForcedFinalTurn &&
+      parsed.endingOutcome !== 'bad';
+
     const shouldEnd =
-      !prematureVictoryBlocked && (parsed.ended || nextWorld.minutesLeft <= 0);
+      !prematureVictoryBlocked &&
+      !questGateBlocked &&
+      (parsed.ended || nextWorld.minutesLeft <= 0);
     const clockTime = formatClockForBlueprint(blueprint, nextWorld.minutesLeft);
     const currentBeat = computeBeatFromMinutesLeft(
       blueprint,
@@ -2344,7 +2507,10 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       (isDivergedFrame || /^(?:custom|diverged)_/i.test(parsed.endingId ?? ''));
     const finalEnding = matchedEnding ?? (isDynamicImprovisedEnding ? undefined : defaultEnding);
     const forcedTimeoutEnd =
-      !prematureVictoryBlocked && !parsed.ended && nextWorld.minutesLeft <= 0;
+      !prematureVictoryBlocked &&
+      !questGateBlocked &&
+      !parsed.ended &&
+      nextWorld.minutesLeft <= 0;
 
     let sanitizedSegments: NarrationSegment[];
     let safeChoices: StoryChoice[];
@@ -2389,6 +2555,17 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       const interruption = buildPrematureEndingInterruption(blueprint, nextWorld);
       sanitizedSegments = interruption.segments;
       safeChoices = interruption.choices;
+    } else if (questGateBlocked) {
+      const missingLabel = questGate.missingItems[0] ?? 'เบาะแสสำคัญ';
+      const interruption = buildPrematureEndingInterruption(blueprint, nextWorld);
+      sanitizedSegments = interruption.segments;
+      safeChoices =
+        parsed.choices.length > 0
+          ? shuffleAndStripChoiceTiers(parsed.choices)
+          : [
+              { id: 'c1', label: `ออกตามหา${missingLabel}ที่ยังขาดอยู่` },
+              ...interruption.choices.slice(0, 2),
+            ];
     } else {
       sanitizedSegments = parsed.segments.map((seg) => ({
         ...seg,
@@ -2426,6 +2603,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const canTriggerCrisis =
       !shouldEnd &&
       !prematureVictoryBlocked &&
+      !questGateBlocked &&
       state.turnCount >= 2 &&
       nextWorld.minutesLeft > 1 &&
       (state.crisisCount ?? 0) < 2;
@@ -2442,6 +2620,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const canTriggerWhisper =
       !shouldEnd &&
       !prematureVictoryBlocked &&
+      !questGateBlocked &&
       isCoop &&
       state.turnCount >= 2 &&
       (state.whisperCount ?? 0) < maxWhispers &&
@@ -2505,6 +2684,14 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       safeChoices = safeChoices.map((c) => ({ ...c, label: cleanRubberText(c.label) }));
     }
 
+    const currentNodeKind = nextWorld.sceneMap?.nodes.find(
+      (n) => n.id === nextWorld.sceneMap?.currentNodeId
+    )?.kind;
+    sanitizedSegments = sanitizedSegments.map((seg) => ({
+      ...seg,
+      sfx: sanitizeSceneSfx(seg.sfx, currentNodeKind, blueprint.ambience),
+    }));
+
     logDirectorTelemetry({
       storyId: blueprint.id,
       model: activeModel,
@@ -2528,12 +2715,14 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
             : 'บทสรุปของค่ำคืน')
       : undefined;
     const resolvedEndingOutcome: EndingOutcome | undefined = shouldEnd
-      ? parsed.endingOutcome ??
-        (isDivergedFrame && (nextWorld.offScript?.escapeProgress ?? 0) >= 100
-          ? 'good'
-          : forcedTimeoutEnd
-            ? 'bad'
-            : undefined)
+      ? isForcedFinalTurn && questGate.forcedOutcome
+        ? questGate.forcedOutcome
+        : parsed.endingOutcome ??
+          (isDivergedFrame && (nextWorld.offScript?.escapeProgress ?? 0) >= 100
+            ? 'good'
+            : forcedTimeoutEnd
+              ? 'bad'
+              : undefined)
       : undefined;
 
     const aiTurn: DirectorTurnResponse = {
@@ -2561,11 +2750,16 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
           )
         : undefined,
       endingOutcome: resolvedEndingOutcome,
+      actionOutcomes,
       mode: 'gemini',
     };
-    return isRubber
+    const finalTurn = isRubber
       ? finalizeRubberTurn(aiTurn, { prevWorld: currentWorld, playerInput, endings: blueprint.endings })
       : aiTurn;
+    return {
+      ...finalTurn,
+      actionOutcomes,
+    };
   } catch (error) {
     console.warn('[iVoice Director] Game Master fallback to demo:', error);
     const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);
@@ -2578,6 +2772,6 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       fallbackReason:
         error instanceof Error ? error.message.slice(0, 120) : 'unknown_error',
     });
-    return fallback;
+    return { ...fallback, actionOutcomes };
   }
 }

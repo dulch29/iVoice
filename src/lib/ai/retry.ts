@@ -4,9 +4,18 @@ export function isNonRetryableGeminiError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   if (error instanceof SyntaxError) return true;
   const name = (error as { name?: unknown }).name;
-  if (name === 'ZodError' || name === 'SyntaxError') return true;
+  if (name === 'ZodError' || name === 'SyntaxError' || name === 'AbortError') {
+    return true;
+  }
   const status = (error as { status?: unknown }).status;
-  return status === 400 || status === 401 || status === 403 || status === 404;
+  if (status === 400 || status === 401 || status === 403 || status === 404) {
+    return true;
+  }
+  const message =
+    error instanceof Error
+      ? error.message
+      : String((error as { message?: unknown }).message ?? '');
+  return /timed?\s*out|ETIMEDOUT|AbortError/i.test(message);
 }
 
 export async function runWithGeminiRetry<T>(

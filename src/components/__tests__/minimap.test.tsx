@@ -397,4 +397,40 @@ describe('MinimalMinimap, StageHeader visualMode toggle, and options persistence
       })
     ).toBe(DEFAULT_CUSTOM_BACKGROUND);
   });
+
+  it('renders per-player initial pins on map tiles and quest item counter badge in header', () => {
+    const splitMap = makeSceneMap({
+      items: [
+        {
+          id: 'item_key',
+          name: 'กุญแจห้อง',
+          nodeId: 'shack',
+          status: 'carried',
+        },
+        {
+          id: 'item_fuse',
+          name: 'ฟิวส์สำรอง',
+          nodeId: 'rubber_shed',
+          status: 'spotted',
+        },
+      ],
+      playerPositions: {
+        นัท: 'entrance',
+        Alice: 'shack',
+        Bob: 'shack',
+      },
+    });
+
+    const { container } = render(
+      <MinimalMinimap sceneMap={splitMap} defaultExpanded />
+    );
+
+    const badge = screen.getByTestId('minimap-quest-items-badge');
+    expect(badge).toHaveTextContent('ไอเทมเควส 1/2');
+
+    const svg = container.querySelector('svg[data-testid="minimap-svg"]')!;
+    expect(svg.textContent).toContain('น');
+    expect(svg.textContent).toContain('A');
+    expect(svg.textContent).toContain('B');
+  });
 });

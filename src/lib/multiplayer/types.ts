@@ -1,6 +1,7 @@
 import type {
   DirectorTurnResponse,
   GameState,
+  PartySkill,
   SecretWhisper,
   StoryBlueprint,
 } from '@/stories/types';
@@ -90,6 +91,10 @@ export interface MultiplayerRoom {
   enableSecretRoles?: boolean;
   /** Secret role per player.id (server-side only; never leaked to other players while playing). */
   secretRoles?: Record<string, PlayerSecretRole>;
+  /** Assigned party skill per player.name (server-side + public self/player view). */
+  partySkills?: Record<string, PartySkill>;
+  /** Concise AI showrunner note generated asynchronously after each resolved turn. */
+  showrunnerNote?: string | null;
   /** Suspect votes keyed by voter player.id -> accused player.publicId. */
   suspectVotes?: Record<string, string>;
   /** History of what each player secretly submitted per turn (revealed only when ended). */
@@ -109,6 +114,7 @@ export interface RoomPublicPlayer {
   hasSubmitted: boolean;
   isSelf: boolean;
   suspectVotes?: number;
+  partySkill?: PartySkill | null;
 }
 
 export interface RoomPublicView {
@@ -132,6 +138,7 @@ export interface RoomPublicView {
   peakTension: number;
   selfSecretWhisper: string | null;
   selfSecretRole?: PlayerSecretRole | null;
+  selfPartySkill?: PartySkill | null;
   selfSuspectTargetId?: string | null;
   revealedRoles?: RevealedPlayerRole[] | null;
   voteVerdict?: VoteVerdict | null;

@@ -30,11 +30,11 @@ export interface MinimalMinimapProps {
 }
 
 const STEP_X = 212;
-const STEP_Y = 98;
+const STEP_Y = 104;
 const PAD_X = 98;
-const PAD_Y = 48;
+const PAD_Y = 52;
 const TILE_W = 168;
-const TILE_H = 62;
+const TILE_H = 72;
 
 const KIND_LABELS: Record<MapNodeKind, string> = {
   room: 'ห้อง',
@@ -121,6 +121,22 @@ export function MinimalMinimap({
       .filter((item) => item.status === 'spotted')
       .map((item) => item.nodeId)
   );
+  const totalItemCount = sceneMap.items.length;
+  const collectedItemCount = sceneMap.items.filter(
+    (item) => item.status === 'carried' || item.status === 'used'
+  ).length;
+  const playersByNodeId = new Map<string, string[]>();
+  if (sceneMap.playerPositions) {
+    for (const [playerName, nodeId] of Object.entries(
+      sceneMap.playerPositions
+    )) {
+      const trimmed = playerName.trim();
+      if (!trimmed || !nodeId) continue;
+      const list = playersByNodeId.get(nodeId) ?? [];
+      list.push(trimmed);
+      playersByNodeId.set(nodeId, list);
+    }
+  }
 
   const nodeById = new Map(sceneMap.nodes.map((node) => [node.id, node]));
   const nodeNumberById = new Map(
@@ -170,8 +186,19 @@ export function MinimalMinimap({
               {currentNode?.label ?? sceneMap.currentNodeId}
             </span>
           </span>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-            สำรวจแล้ว {visitedCount}/{sceneMap.nodes.length}
+          <span className="flex shrink-0 items-center gap-2">
+            {totalItemCount > 0 && (
+              <Badge
+                variant="muted"
+                data-testid="minimap-quest-items-badge"
+                className="font-mono text-[11px] tabular-nums"
+              >
+                ไอเทมเควส {collectedItemCount}/{totalItemCount}
+              </Badge>
+            )}
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              สำรวจแล้ว {visitedCount}/{sceneMap.nodes.length}
+            </span>
           </span>
         </div>
       ) : (
@@ -194,6 +221,15 @@ export function MinimalMinimap({
             </span>
           </span>
           <span className="flex shrink-0 items-center gap-2">
+            {totalItemCount > 0 && (
+              <Badge
+                variant="muted"
+                data-testid="minimap-quest-items-badge"
+                className="font-mono text-[11px] tabular-nums"
+              >
+                ไอเทมเควส {collectedItemCount}/{totalItemCount}
+              </Badge>
+            )}
             <Badge variant="muted" className="font-mono tabular-nums">
               {visitedCount}/{sceneMap.nodes.length}
             </Badge>
@@ -302,6 +338,7 @@ export function MinimalMinimap({
                 const isThreat = node.id === sceneMap.threatNodeId;
                 const isScout = node.id === sceneMap.scoutNodeId;
                 const hasSpottedItem = spottedNodeIds.has(node.id);
+                const playersHere = playersByNodeId.get(node.id) ?? [];
                 const isAdjacentReachable =
                   !disabled && adjacentNodeIds.has(node.id);
 
@@ -398,7 +435,7 @@ export function MinimalMinimap({
                     {/* Location name */}
                     <text
                       x={cx}
-                      y={y + 47}
+                      y={y + 44}
                       textAnchor="middle"
                       fontSize={13.5}
                       fontWeight={isCurrent ? 600 : 500}
@@ -406,6 +443,40 @@ export function MinimalMinimap({
                     >
                       {truncateLabel(node.label, 20)}
                     </text>
+                    {/* Per-player initial pins (no nested <g> to preserve node group indexing) */}
+                    {playersHere.slice(0, 6).map((playerName, pIdx) => {
+                      const pinX = x + 16 + pIdx * 18;
+                      const pinY = y + 59;
+                      return (
+                        <circle
+                          key={`pin-bg-${playerName}-${pIdx}`}
+                          cx={pinX}
+                          cy={pinY}
+                          r={7}
+                          fill="#121216"
+                          stroke="#f97316"
+                          strokeWidth={1.25}
+                        />
+                      );
+                    })}
+                    {playersHere.slice(0, 6).map((playerName, pIdx) => {
+                      const pinX = x + 16 + pIdx * 18;
+                      const pinY = y + 62.5;
+                      const initial = playerName.slice(0, 1).toUpperCase();
+                      return (
+                        <text
+                          key={`pin-txt-${playerName}-${pIdx}`}
+                          x={pinX}
+                          y={pinY}
+                          textAnchor="middle"
+                          fontSize={9.5}
+                          fontWeight={700}
+                          fill="#f97316"
+                        >
+                          {initial}
+                        </text>
+                      );
+                    })}
                   </g>
                 );
               })}

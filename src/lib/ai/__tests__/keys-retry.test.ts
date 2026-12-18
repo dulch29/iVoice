@@ -16,12 +16,15 @@ import {
   getGeminiKeyCount,
   getGeminiPoolHealth,
   getOrderedGeminiKeys,
+  getOrderedGeminiLlmModels,
+  isModelUnavailableError,
   markGeminiKeyRateLimited,
   resetGeminiKeysForTests,
   runWithByokGeminiKey,
   runWithGeminiKeyFailover,
+  runWithGeminiModelFailover,
 } from '../gemini-keys';
-import { runWithGeminiRetry } from '../retry';
+import { isNonRetryableGeminiError, runWithGeminiRetry } from '../retry';
 
 describe('retry.ts', () => {
   it('does not retry ZodError', async () => {
@@ -53,6 +56,22 @@ describe('retry.ts', () => {
       expect(fn).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('does not retry timeout or AbortError errors', async () => {
+    const timedOutErr = new Error('Gemini Episode Generator timed out after 22000ms');
+    const etimedoutErr = new Error('connect ETIMEDOUT 1.2.3.4:443');
+    const abortErr = Object.assign(new Error('The operation was aborted'), {
+      name: 'AbortError',
+    });
+
+    expect(isNonRetryableGeminiError(timedOutErr)).toBe(true);
+    expect(isNonRetryableGeminiError(etimedoutErr)).toBe(true);
+    expect(isNonRetryableGeminiError(abortErr)).toBe(true);
+
+    const fn = vi.fn().mockRejectedValue(timedOutErr);
+    await expect(runWithGeminiRetry(fn)).rejects.toThrow('timed out');
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
 
   it('retries transient 503 errors and succeeds on subsequent attempt', async () => {
     vi.useFakeTimers();
@@ -195,6 +214,44 @@ describe('gemini-keys.ts', () => {
       headers: { [BYOK_GEMINI_HEADER]: '   ' },
     });
     expect(extractByokGeminiKey(emptyReq)).toBeUndefined();
+  });
+
+  it('orders gemini-3.1-flash-lite as #1 fallback without gemini-3-flash-preview and fails over immediately on timeout', async () => {
+    delete process.env.IVOICE_LLM_MODEL;
+    delete process.env.IVOICE_LLM_FALLBACK_MODELS;
+
+    const models = getOrderedGeminiLlmModels();
+    expect(models).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-3.5-flash',
+    ]);
+    expect(models).not.toContain('gemini-3-flash-preview');
+
+    expect(
+      isModelUnavailableError(new Error('Request timed out after 22000ms'))
+    ).toBe(true);
+    expect(isModelUnavailableError(new Error('read ETIMEDOUT'))).toBe(true);
+    expect(
+      isModelUnavailableError(
+        Object.assign(new Error('Aborted'), { name: 'AbortError' })
+      )
+    ).toBe(true);
+
+    const calls: string[] = [];
+    const { result, model } = await runWithGeminiModelFailover(
+      async (_apiKey, m) => {
+        calls.push(m);
+        if (m === 'gemini-3.5-flash-lite') {
+          throw new Error('Gemini Episode Generator timed out after 22000ms');
+        }
+        return `ok:${m}`;
+      }
+    );
+
+    expect(result).toBe('ok:gemini-3.1-flash-lite');
+    expect(model).toBe('gemini-3.1-flash-lite');
+    expect(calls).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   });
 });
 

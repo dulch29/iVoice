@@ -873,7 +873,7 @@ export function MultiplayerLobby({
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-foreground">
                       {isCasualTheme(selectedBlueprint.theme)
-                        ? 'บทบาทลับ (ตัวป่วนลับ 1 คน)'
+                        ? 'เปิดโหมดตัวป่วนลับ (Chaos Agent)'
                         : 'บทบาทลับ (หนอนบ่อนไส้ 1 คน)'}
                     </p>
                     <p className="text-xs text-muted-foreground">

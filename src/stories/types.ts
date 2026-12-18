@@ -126,11 +126,31 @@ export interface SceneMapItem {
   hint?: string;
 }
 
+export type ActionOutcomeTier = 'critical' | 'success' | 'mixed' | 'chaos_fail';
+
+export interface PartySkill {
+  id: string;
+  title: string;
+  bonusHint: string;
+  keywords: string[];
+}
+
+export interface PlayerActionOutcome {
+  playerName: string;
+  roll: number;
+  bonus?: number;
+  tier: ActionOutcomeTier;
+  tag: string;
+  brokeRule?: boolean;
+  comboWith?: string;
+}
+
 export interface SceneMapState {
   currentNodeId: string;
   nodes: SceneMapNode[];
   edges: SceneMapEdge[];
   items: SceneMapItem[];
+  playerPositions?: Record<string, string>;
   threatNodeId?: string;
   scoutNodeId?: string;
   scoutNote?: string;
@@ -138,6 +158,7 @@ export interface SceneMapState {
 
 export interface SceneMapDelta {
   moveToNodeId?: string;
+  playerMoves?: Record<string, string>;
   discoverNodes?: Array<{
     id: string;
     label: string;
@@ -221,6 +242,7 @@ export interface GameState {
   inkStateJson?: string;
   crisisCount?: number;
   whisperCount?: number;
+  actionOutcomes?: PlayerActionOutcome[];
   ended: boolean;
   endingId?: string;
   endingTitle?: string;
@@ -256,6 +278,7 @@ export interface DirectorTurnResponse {
   inkStateJson?: string;
   crisisCount?: number;
   whisperCount?: number;
+  actionOutcomes?: PlayerActionOutcome[];
   ended: boolean;
   endingId?: string;
   endingTitle?: string;

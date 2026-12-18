@@ -7,9 +7,8 @@ const MODEL_UNAVAILABLE_COOLDOWN_MS = 2 * 60_000;
 const MAX_BYOK_KEY_LENGTH = 256;
 const DEFAULT_PRIMARY_LLM_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_FALLBACK_LLM_MODELS = [
-  'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview',
+  'gemini-3.5-flash',
 ];
 
 export const BYOK_GEMINI_HEADER = 'x-ivoice-gemini-key';
@@ -108,11 +107,15 @@ export function isModelUnavailableError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const status = (error as { status?: unknown }).status;
   if (status === 503 || status === 504 || status === 404) return true;
+  const name = (error as { name?: unknown }).name;
+  if (name === 'AbortError') return true;
   const message =
     error instanceof Error
       ? error.message
       : String((error as { message?: unknown }).message ?? '');
-  return /503|UNAVAILABLE|high demand|overloaded|model.*not found/i.test(message);
+  return /503|UNAVAILABLE|high demand|overloaded|model.*not found|timed?\s*out|ETIMEDOUT|AbortError/i.test(
+    message
+  );
 }
 
 export function getOrderedGeminiLlmModels(): string[] {

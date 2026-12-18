@@ -1197,6 +1197,35 @@ export function MultiplayerStage({
       </div>
     ) : null;
 
+  const selfPartySkillBadge =
+    room.selfPartySkill && !gameState.ended ? (
+      <div
+        role="status"
+        aria-label={`สกิลของคุณ: ${room.selfPartySkill.title}`}
+        className="flex items-center gap-2 truncate rounded-[2px] border border-[#F97316]/35 bg-[#121216] px-3 py-1.5 text-xs text-zinc-200"
+      >
+        <span
+          aria-hidden="true"
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#F97316]"
+        />
+        <span className="truncate">
+          <span className="font-medium text-[#F97316]">
+            สกิลของคุณ: {room.selfPartySkill.title}
+          </span>{' '}
+          <span className="text-muted-foreground">
+            — {room.selfPartySkill.bonusHint}
+          </span>
+        </span>
+      </div>
+    ) : null;
+
+  const outcomesByPlayer = new Map(
+    (currentTurn.actionOutcomes ?? []).map((o) => [
+      o.playerName.trim().toLowerCase(),
+      o,
+    ])
+  );
+
   const partyActionRevealCard =
     room.players.length >= 2 &&
     room.lastTurnActions.length > 0 &&
@@ -1210,18 +1239,50 @@ export function MultiplayerStage({
         <p className="mb-1.5 font-mono text-[11px] text-muted-foreground">
           คำสั่งทั้งทีมในเทิร์นนี้
         </p>
-        <ul className="flex flex-wrap gap-x-4 gap-y-1">
-          {room.lastTurnActions.map((act, idx) => (
-            <li
-              key={`${act.playerName}-${idx}`}
-              className="text-zinc-200"
-            >
-              <span className="font-medium text-orange-400">
-                {act.playerName}:
-              </span>{' '}
-              <span>{act.text}</span>
-            </li>
-          ))}
+        <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
+          {room.lastTurnActions.map((act, idx) => {
+            const outcome = outcomesByPlayer.get(
+              act.playerName.trim().toLowerCase()
+            );
+            const pillClass = outcome
+              ? outcome.brokeRule || outcome.tier === 'chaos_fail'
+                ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                : outcome.tier === 'critical'
+                  ? 'border-[#F97316]/40 bg-[#F97316]/15 text-[#F97316]'
+                  : outcome.tier === 'success'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              : '';
+            const pillText = outcome
+              ? outcome.tier === 'critical'
+                ? `★ ${outcome.roll} ${outcome.tag}`
+                : `${outcome.roll} ${outcome.tag}`
+              : '';
+
+            return (
+              <li
+                key={`${act.playerName}-${idx}`}
+                className="flex flex-wrap items-center gap-1.5 text-zinc-200"
+              >
+                <span className="font-medium text-orange-400">
+                  {act.playerName}:
+                </span>
+                {outcome && (
+                  <span
+                    className={`inline-flex items-center rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums ${pillClass}`}
+                  >
+                    {pillText}
+                  </span>
+                )}
+                {outcome?.comboWith && (
+                  <span className="inline-flex items-center rounded-[2px] border border-[#F97316]/30 bg-[#F97316]/10 px-1.5 py-0.5 font-mono text-[11px] leading-none text-[#F97316]">
+                    +คอมโบ {outcome.comboWith}
+                  </span>
+                )}
+                <span>{act.text}</span>
+              </li>
+            );
+          })}
         </ul>
       </div>
     ) : null;
@@ -1719,8 +1780,9 @@ export function MultiplayerStage({
 
                 {feedbackOverlays}
 
-                {(secretRoleCard || suspectVoteCard) && (
+                {(selfPartySkillBadge || secretRoleCard || suspectVoteCard) && (
                   <div className="flex flex-col gap-2">
+                    {selfPartySkillBadge}
                     {secretRoleCard}
                     {suspectVoteCard}
                   </div>

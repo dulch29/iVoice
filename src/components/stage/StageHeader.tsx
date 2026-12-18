@@ -9,6 +9,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CornerBrackets } from '@/components/ui/game-frame';
 import type { RoomPublicPlayer } from '@/lib/multiplayer/types';
 
 export function formatCompactLocation(
@@ -201,7 +202,7 @@ export function StageHeader({
               aria-expanded={showMap}
               aria-label="เปิดหรือปิดแผนที่"
               className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
-                showMap ? 'text-red-400' : 'text-muted-foreground hover:text-foreground'
+                showMap ? 'text-accent' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               <MapIcon className="h-4 w-4" aria-hidden="true" />
@@ -216,7 +217,11 @@ export function StageHeader({
             aria-expanded={showNotes}
             aria-label="เปิดหรือปิดบันทึกและเบาะแส"
             className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
-              clueFlash || showNotes ? 'text-red-400' : 'text-muted-foreground hover:text-foreground'
+              clueFlash
+                ? 'text-red-400'
+                : showNotes
+                  ? 'text-accent'
+                  : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <ScrollText className="h-4 w-4" aria-hidden="true" />
@@ -265,6 +270,7 @@ export function StageHeader({
                   aria-label="ปรับระดับเสียงหลัก"
                   className="ivoice-popover-enter absolute right-0 top-12 z-40 flex w-56 flex-col gap-3 rounded-[2px] border border-border bg-card p-3 shadow-md"
                 >
+                  <CornerBrackets size="sm" />
                   <div>
                     <div className="mb-2 flex items-center justify-between text-xs">
                       <span className="text-zinc-200">ระดับเสียง</span>

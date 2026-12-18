@@ -2,6 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import {
+  CornerBrackets,
+  KeycapBar,
+  KeycapHint,
+} from '@/components/ui/game-frame';
 import { Input } from '@/components/ui/input';
 import { trapTabKey } from '@/lib/a11y/focus-trap';
 import { setStoredPasscode } from '@/lib/security/client-auth';
@@ -60,13 +65,14 @@ export function PasscodePrompt({
           onCancel?.();
         }
       }}
-      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#060607]/85 px-6"
+      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/90 px-6"
     >
       <form
         ref={formRef}
         onSubmit={handleSubmit}
-        className="ivoice-popover-enter w-full max-w-sm rounded-[2px] border border-border bg-[#0E0E10] p-6 shadow-md"
+        className="ivoice-popover-enter relative w-full max-w-sm rounded-[2px] border border-border bg-card p-6 shadow-md"
       >
+        <CornerBrackets />
         <h2
           id="passcode-prompt-title"
           className="font-serif text-xl font-semibold tracking-wide text-foreground"
@@ -114,6 +120,11 @@ export function PasscodePrompt({
               ยืนยัน
             </Button>
           </div>
+
+          <KeycapBar className="hidden border-t border-border/50 pt-2.5 sm:flex">
+            <KeycapHint keys="ESC" label="ยกเลิก" />
+            <KeycapHint keys="Enter" label="ยืนยัน" />
+          </KeycapBar>
         </div>
       </form>
     </div>

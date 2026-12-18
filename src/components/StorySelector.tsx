@@ -5,6 +5,7 @@ import { Trash2 } from 'lucide-react';
 import { EndingsProgress } from '@/components/EndingsProgress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CornerBrackets } from '@/components/ui/game-frame';
 import {
   DEFAULT_MENU_BACKGROUND,
   STORY_THEME_LABELS,
@@ -53,7 +54,7 @@ export function StorySelector({
       aria-label="เลือกเรื่องราว"
       className={
         isStrip
-          ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 lg:grid lg:grid-cols-5 lg:overflow-visible'
+          ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 py-1.5 lg:grid lg:grid-cols-5 lg:overflow-visible'
           : 'flex flex-col gap-2'
       }
     >
@@ -114,12 +115,13 @@ export function StorySelector({
                 onMouseEnter={() => onHover?.(story.id)}
                 onFocus={() => onHover?.(story.id)}
                 onClick={() => onSelect(story.id)}
-                className={`group relative block aspect-[16/9] min-h-[44px] w-full cursor-pointer overflow-hidden rounded-[2px] bg-[#0E0E10] text-left transition-[opacity,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+                className={`group relative block aspect-[16/9] min-h-[44px] w-full cursor-pointer overflow-hidden rounded-[2px] bg-[#0E0E10] text-left transition-[transform,opacity,border-color] duration-150 [transition-timing-function:var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                   selected
-                    ? 'border-2 border-accent opacity-100'
-                    : 'border border-border/80 opacity-75 hover:border-foreground/45 hover:opacity-100'
+                    ? 'z-10 scale-[1.03] border-2 border-accent opacity-100'
+                    : 'border border-border/80 opacity-75 hover:scale-[1.02] hover:border-foreground/50 hover:opacity-100'
                 }`}
               >
+                {selected && <CornerBrackets size="sm" />}
                 <span
                   aria-hidden="true"
                   className="absolute inset-0 bg-cover bg-center"
@@ -131,7 +133,7 @@ export function StorySelector({
                 />
                 {hasSave && (
                   <Badge
-                    variant="crimson"
+                    variant="spotlight"
                     className="absolute left-2 top-2"
                   >
                     เล่นต่อ
@@ -182,7 +184,7 @@ export function StorySelector({
                     {story.title}
                   </span>
                   <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-                    {hasSave && <Badge variant="crimson">เล่นต่อ</Badge>}
+                    {hasSave && <Badge variant="spotlight">เล่นต่อ</Badge>}
                     <EndingsProgress
                       compact
                       storyId={story.id}
@@ -197,7 +199,7 @@ export function StorySelector({
                       {story.title}
                     </span>
                     {hasSave && (
-                      <Badge variant="crimson" className="shrink-0">
+                      <Badge variant="spotlight" className="shrink-0">
                         เล่นต่อ
                       </Badge>
                     )}

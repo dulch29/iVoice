@@ -154,6 +154,11 @@ body {
   .ivoice-popover-enter {
     animation: none;
   }
+
+  .ivoice-ember {
+    animation: none;
+    display: none;
+  }
 }
 
 @keyframes ivoice-fade-in {
@@ -390,4 +395,82 @@ body {
     -1px 0 rgba(185, 28, 28, 0.65),
     1px 0 rgba(244, 244, 245, 0.16),
     0 0 24px rgba(185, 28, 28, 0.4);
+}
+
+/* Plan B Minimal Cinematic Thriller — 60 FPS GPU-composited utilities */
+@keyframes ivoice-ember-drift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    opacity: 0.55;
+  }
+  80% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(12px, -64px, 0);
+  }
+}
+
+.ivoice-ember {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  animation: ivoice-ember-drift var(--ember-duration, 9s) linear infinite;
+  animation-delay: var(--ember-delay, 0s);
+}
+
+.ivoice-menu-sweep {
+  background: linear-gradient(
+    90deg,
+    rgba(249, 115, 22, 0.16) 0%,
+    rgba(249, 115, 22, 0.04) 55%,
+    transparent 100%
+  );
+}
+
+.ivoice-title-bronze {
+  text-shadow:
+    0 1px 0 rgba(249, 115, 22, 0.35),
+    0 8px 28px rgba(0, 0, 0, 0.9);
+}
+
+.ivoice-meter-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  margin: 0;
+  outline: none;
+}
+
+.ivoice-meter-range::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.ivoice-meter-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 22px;
+  border: 1px solid #f97316;
+  background: #f5f4f0;
+  cursor: pointer;
+}
+
+.ivoice-meter-range::-moz-range-track {
+  height: 100%;
+  background: transparent;
+}
+
+.ivoice-meter-range::-moz-range-thumb {
+  width: 10px;
+  height: 22px;
+  border-radius: 0;
+  border: 1px solid #f97316;
+  background: #f5f4f0;
+  cursor: pointer;
 }

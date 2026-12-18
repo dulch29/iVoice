@@ -14,6 +14,11 @@ import { EndingsProgress } from '@/components/EndingsProgress';
 import { resolveInventoryIcon } from '@/components/stage/InventoryPanel';
 import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
 import { Button } from '@/components/ui/button';
+import {
+  CornerBrackets,
+  KeycapBar,
+  KeycapHint,
+} from '@/components/ui/game-frame';
 import { trapTabKey } from '@/lib/a11y/focus-trap';
 import type {
   SceneMapItem,
@@ -109,6 +114,28 @@ export function StageNotesDrawer({
         onClose();
         return;
       }
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        Boolean(target) &&
+        (target?.tagName === 'INPUT' ||
+          target?.tagName === 'TEXTAREA' ||
+          target?.isContentEditable);
+
+      if (!isTyping && (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E')) {
+        e.preventDefault();
+        const tabs: OverlayTab[] = hasMap
+          ? ['bag', 'transcript', 'map']
+          : ['bag', 'transcript'];
+        const delta = e.key === 'q' || e.key === 'Q' ? -1 : 1;
+        setActiveTab((prev) => {
+          const idx = tabs.indexOf(prev);
+          const next = tabs[(idx + delta + tabs.length) % tabs.length];
+          return next ?? prev;
+        });
+        return;
+      }
+
       trapTabKey(e, drawerRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -119,7 +146,7 @@ export function StageNotesDrawer({
         previousFocus.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open, onClose, hasMap]);
 
   useEffect(() => {
     if (!open || activeTab !== 'transcript') return;
@@ -159,7 +186,7 @@ export function StageNotesDrawer({
 
   return (
     <div
-      className="ivoice-backdrop-enter fixed inset-0 z-40 flex flex-col bg-[#060607]"
+      className="ivoice-backdrop-enter fixed inset-0 z-40 flex flex-col bg-[#09090b]/94"
       role="dialog"
       aria-modal="true"
       aria-label="บันทึก เบาะแส และสถานการณ์"
@@ -171,7 +198,8 @@ export function StageNotesDrawer({
       >
         {/* Top Overlay Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 pb-3">
-          <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="relative flex min-w-0 flex-col gap-0.5 border border-border/60 bg-card/70 px-3 py-1.5">
+            <CornerBrackets size="sm" />
             <h2 className="truncate font-serif text-xl font-semibold tracking-wide text-foreground sm:text-2xl">
               {blueprint.title}
             </h2>
@@ -196,12 +224,16 @@ export function StageNotesDrawer({
           </Button>
         </div>
 
-        {/* Clean Underline Tab Switcher (Desktop & Mobile) */}
-        <div
-          role="tablist"
-          aria-label="หมวดหมู่แฟ้มสถานการณ์"
-          className="flex shrink-0 items-center gap-5 overflow-x-auto border-b border-border/60 pt-1 sm:gap-7"
-        >
+        {/* Clean Underline Tab Switcher with [Q]/[E] hints */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 pt-1">
+          <div
+            role="tablist"
+            aria-label="หมวดหมู่แฟ้มสถานการณ์"
+            className="flex items-center gap-5 overflow-x-auto sm:gap-7"
+          >
+            <kbd className="hidden rounded-[2px] border border-border bg-[#09090b] px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-block">
+              Q
+            </kbd>
           <button
             type="button"
             role="tab"
@@ -263,6 +295,10 @@ export function StageNotesDrawer({
               </span>
             </button>
           )}
+            <kbd className="hidden rounded-[2px] border border-border bg-[#09090b] px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-block">
+              E
+            </kbd>
+          </div>
         </div>
 
         {/* Tab Content */}
@@ -472,6 +508,11 @@ export function StageNotesDrawer({
             </div>
           )}
         </div>
+
+        <KeycapBar className="hidden shrink-0 border-t border-border/60 pt-2.5 sm:flex">
+          <KeycapHint keys="Q / E" label="สลับแท็บ" />
+          <KeycapHint keys="ESC" label="กลับเข้าเกม" />
+        </KeycapBar>
       </div>
     </div>
   );

@@ -139,6 +139,20 @@ describe('StartScreen', () => {
     // No fake language pill or decorative REC · IVOICE
     expect(screen.queryByText('ไทย (TH)')).not.toBeInTheDocument();
     expect(screen.queryByText('REC · IVOICE')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'iVoice' })).toBeInTheDocument();
+
+    // Open Options panel: #opt-volume is visible on default Audio tab, Q/E cycles tabs
+    fireEvent.click(screen.getByRole('button', { name: /Options/i }));
+    expect(screen.getByLabelText('ระดับเสียงหลัก')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(
+      screen.getByRole('tab', { name: 'การแสดงผล' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(
+      screen.getByRole('tab', { name: 'เสียง' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
 
     // Select second story in Episodes archive overlay and return
     fireEvent.click(screen.getByRole('button', { name: /Episodes/i }));
@@ -290,6 +304,37 @@ describe('Option 3 Stage UI Polish', () => {
     expect(screen.getByText('สถานะตัวละคร')).toBeInTheDocument();
     expect(screen.getByText('กำลังฟังเทปอย่างตั้งใจ')).toBeInTheDocument();
     expect(screen.getByText('เฝ้าดูที่ประตูทางออก')).toBeInTheDocument();
+  });
+
+  it('switches tabs via Q/E keys and closes on Escape in StageNotesDrawer', () => {
+    const blueprint = Object.values(STORIES)[0];
+    const state = createGameState(blueprint);
+    const onClose = vi.fn();
+
+    render(
+      <StageNotesDrawer
+        open={true}
+        onClose={onClose}
+        blueprint={blueprint}
+        worldState={state.worldState}
+        cluesFound={[]}
+        transcript={[]}
+      />
+    );
+
+    expect(
+      screen.getByRole('tab', { name: 'กระเป๋าและเป้าหมาย' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(
+      screen.getByRole('tab', { name: /บันทึกเสียง/ })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(
+      screen.getByRole('tab', { name: 'กระเป๋าและเป้าหมาย' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('renders suggested choices above the primary mic CTA and hides dev voice fallback hint in production', () => {

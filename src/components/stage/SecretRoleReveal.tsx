@@ -4,6 +4,11 @@ import { useEffect, useRef } from 'react';
 import { EyeOff, ShieldAlert, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  CornerBrackets,
+  KeycapBar,
+  KeycapHint,
+} from '@/components/ui/game-frame';
 import { trapTabKey } from '@/lib/a11y/focus-trap';
 import type { PlayerSecretRole } from '@/lib/multiplayer/types';
 
@@ -51,14 +56,21 @@ export function SecretRoleReveal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="secret-role-reveal-title"
-      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#060607]/95 p-4"
+      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/92 p-4"
     >
       <div
         ref={panelRef}
-        className={`ivoice-panel-enter flex w-full max-w-md flex-col gap-5 rounded-[2px] border bg-[#0E0E10] p-6 ${
-          isSaboteur ? 'border-red-700' : 'border-border'
+        className={`ivoice-panel-enter relative flex w-full max-w-md flex-col gap-5 rounded-[2px] border bg-card p-6 ${
+          isSaboteur ? 'border-red-700' : 'border-accent/60'
         }`}
       >
+        <CornerBrackets variant={isSaboteur ? 'danger' : 'accent'} />
+        <div
+          aria-hidden="true"
+          className={`h-px w-16 ${
+            isSaboteur ? 'bg-red-500/80' : 'bg-accent/80'
+          }`}
+        />
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
             บทบาทลับของคุณ (เห็นคนเดียว)
@@ -127,6 +139,10 @@ export function SecretRoleReveal({
           <EyeOff className="h-4 w-4" aria-hidden="true" />
           รับทราบและซ่อนบทบาท
         </Button>
+
+        <KeycapBar className="hidden border-t border-border/50 pt-2.5 sm:flex">
+          <KeycapHint keys="ESC" label="ปิด" />
+        </KeycapBar>
       </div>
     </div>
   );

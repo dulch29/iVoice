@@ -30,6 +30,7 @@ import { StorySelector } from '@/components/StorySelector';
 import { VisualModeToggle } from '@/components/stage/VisualModeToggle';
 import { isVoiceInputSupported } from '@/components/stage/useVoiceInput';
 import { Badge } from '@/components/ui/badge';
+import { BrandMark } from '@/components/ui/brand-logo';
 import { Button } from '@/components/ui/button';
 import {
   CornerBrackets,
@@ -596,8 +597,9 @@ export function StartScreen({
       {/* Minimal Top Studio Chrome */}
       <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-5 sm:px-10 sm:pt-7">
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span className="font-mono tracking-[0.12em] text-zinc-300 uppercase">
-            iVoice Studio
+          <span className="inline-flex items-center gap-2 font-mono tracking-[0.12em] text-zinc-300 uppercase">
+            <BrandMark className="h-4 w-4 text-foreground" />
+            <span>iVoice Studio</span>
           </span>
           <span className="hidden items-center gap-1.5 border-l border-border pl-3 sm:inline-flex">
             <Headphones className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
@@ -652,8 +654,9 @@ export function StartScreen({
               {/* Lower-Left: Clair Obscur Title + Alan Wake II Unboxed Command Stack */}
               <div className="flex flex-col gap-4 md:col-span-6">
                 <div className="flex flex-col gap-2">
-                  <h1 className="ivoice-title-bronze font-serif text-5xl font-bold leading-none tracking-[0.06em] text-foreground sm:text-6xl md:text-7xl">
-                    iVoice
+                  <h1 className="ivoice-title-bronze flex items-center gap-3 font-serif text-5xl font-bold leading-none tracking-[0.06em] text-foreground sm:gap-4 sm:text-6xl md:text-7xl">
+                    <BrandMark className="h-10 w-10 text-foreground sm:h-12 sm:w-12 md:h-14 md:w-14" />
+                    <span>iVoice</span>
                   </h1>
                   <div className="h-px w-16 bg-accent/80" aria-hidden="true" />
                   <p className="max-w-md text-xs leading-relaxed text-zinc-300 sm:text-sm">

@@ -34,6 +34,7 @@ export const metadata: Metadata = {
   ),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
+  manifest: '/site.webmanifest',
   openGraph: {
     type: 'website',
     siteName: 'iVoice',

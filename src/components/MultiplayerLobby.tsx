@@ -514,7 +514,7 @@ export function MultiplayerLobby({
                 aria-hidden="true"
                 className="h-1.5 w-1.5 rounded-full bg-accent"
               />
-              Co-op 2–6 คน
+              Co-op 2–12 คน
             </span>
           </div>
 

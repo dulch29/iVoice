@@ -660,7 +660,7 @@ export function StartScreen({
                   </h1>
                   <div className="h-px w-16 bg-accent/80" aria-hidden="true" />
                   <p className="max-w-md text-xs leading-relaxed text-zinc-300 sm:text-sm">
-                    สตูดิโอพากย์สดและเกมเล่าเรื่องโต้ตอบ 1–6 คน
+                    สตูดิโอพากย์สดและเกมเล่าเรื่องโต้ตอบ 1–12 คน
                   </p>
                 </div>
 
@@ -797,7 +797,7 @@ export function StartScreen({
                       <span>เล่นกับเพื่อน</span>
                     </span>
                     <Badge variant="spotlight" className="font-mono">
-                      2–6 คน
+                      2–12 คน
                     </Badge>
                   </button>
 

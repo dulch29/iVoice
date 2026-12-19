@@ -514,20 +514,20 @@ describe('multiplayer/room-store', () => {
     });
   });
 
-  describe('6-player cap & secret-role toggle', () => {
-    it('allows up to 6 players and rejects the 7th with 409 ROOM_FULL', async () => {
+  describe('12-player cap & secret-role toggle', () => {
+    it('allows up to 12 players and rejects the 13th with 409 ROOM_FULL', async () => {
       const created = await createRoom({
         hostName: 'P1',
         storyId: 'clubroom-404',
       });
-      expect(created.room.maxPlayers).toBe(6);
+      expect(created.room.maxPlayers).toBe(12);
 
-      for (let i = 2; i <= 6; i += 1) {
+      for (let i = 2; i <= 12; i += 1) {
         const joined = await joinRoom(created.code, `P${i}`);
         expect(joined.room.players).toHaveLength(i);
       }
 
-      await expect(joinRoom(created.code, 'P7')).rejects.toMatchObject({
+      await expect(joinRoom(created.code, 'P13')).rejects.toMatchObject({
         status: 409,
         code: 'ROOM_FULL',
       });

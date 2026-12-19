@@ -26,7 +26,7 @@ const ibmPlexMono = IBM_Plex_Mono({
 
 const SITE_TITLE = 'iVoice — สตูดิโอสร้างเรื่องราวและเกมเสียงพากย์สด AI';
 const SITE_DESCRIPTION =
-  'สร้างเรื่องราวของคุณได้ทุกแนว เล่นเดี่ยวหรือ Co-op 2–6 คนพร้อมกัน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทยสด';
+  'สร้างเรื่องราวของคุณได้ทุกแนว เล่นเดี่ยวหรือ Co-op 2–12 คนพร้อมกัน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทยสด';
 
 export const metadata: Metadata = {
   metadataBase: new URL(

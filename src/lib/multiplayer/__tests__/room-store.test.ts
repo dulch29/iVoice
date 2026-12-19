@@ -38,6 +38,7 @@ import {
   joinRoom,
   leaveRoom,
   normalizeRoomCode,
+  rematchRoom,
   resetRoomStoreForTests,
   resolveRoomTurn,
   RoomError,
@@ -638,6 +639,56 @@ describe('multiplayer/room-store', () => {
       expect(secondCallArgs[7]?.partyContext?.showrunnerNote).toBe(
         'นัดต่อไปให้เพื่อนซุ่มดูห้องเก็บของ'
       );
+    });
+  });
+
+  describe('hostless equal room controls', () => {
+    it('allows any room member to start, force-resolve while creator is active, and rematch', async () => {
+      const created = await createRoom({
+        hostName: 'ผู้สร้าง',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'เพื่อนร่วมทีม');
+
+      const started = await startRoom(created.code, p2.playerId);
+      expect(started.status).toBe('playing');
+
+      await submitRoomAction(created.code, p2.playerId, 'เปิดไฟฉายดูโต๊ะ');
+      const resolved = await resolveRoomTurn(created.code, p2.playerId, {
+        force: true,
+      });
+      expect(resolved.turnVersion).toBe(2);
+
+      const rematched = await rematchRoom(created.code, p2.playerId);
+      expect(rematched.turnVersion).toBe(3);
+      expect(rematched.status).toBe('playing');
+    });
+
+    it('rejects non-members with 403 NOT_IN_ROOM on start, force-resolve, and rematch', async () => {
+      const created = await createRoom({
+        hostName: 'ผู้สร้าง',
+        storyId: 'clubroom-404',
+      });
+      const outsiderId = 'outsider-player-id';
+
+      for (const action of [
+        () => startRoom(created.code, outsiderId),
+        () => resolveRoomTurn(created.code, outsiderId, { force: true }),
+        () => rematchRoom(created.code, outsiderId),
+      ]) {
+        await expect(action()).rejects.toMatchObject({
+          status: 403,
+          code: 'NOT_IN_ROOM',
+        });
+      }
+
+      // Ensure rematchRoom is imported and used cleanly
+      const p2 = await joinRoom(created.code, 'สมาชิก');
+      await startRoom(created.code, p2.playerId);
+      await expect(rematchRoom(created.code, outsiderId)).rejects.toMatchObject({
+        status: 403,
+        code: 'NOT_IN_ROOM',
+      });
     });
   });
 });

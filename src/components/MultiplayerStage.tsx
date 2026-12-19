@@ -610,7 +610,7 @@ export function MultiplayerStage({
 
   const handleForceResolve = useCallback(
     async (timeoutAction?: string) => {
-      if (!room.isHost || isForcingResolve || isResolvingRef.current) return;
+      if (isForcingResolve || isResolvingRef.current) return;
       bumpMutationSeq();
       setActionError('');
       setIsForcingResolve(true);
@@ -665,7 +665,6 @@ export function MultiplayerStage({
       }
     },
     [
-      room.isHost,
       room.code,
       isForcingResolve,
       playerId,
@@ -679,7 +678,7 @@ export function MultiplayerStage({
   }, [handleForceResolve]);
 
   const handleRematch = async () => {
-    if (!room.isHost || isRematching) return;
+    if (isRematching) return;
     bumpMutationSeq();
     setActionError('');
     setIsRematching(true);
@@ -903,9 +902,7 @@ export function MultiplayerStage({
       if (remaining <= 0) {
         clearInterval(interval);
         setCrisisSecondsLeft(null);
-        if (room.isHost) {
-          void handleForceResolveRef.current(crisisTimeoutAction);
-        }
+        void handleForceResolveRef.current(crisisTimeoutAction);
         return;
       }
       setCrisisSecondsLeft(remaining);
@@ -926,7 +923,6 @@ export function MultiplayerStage({
     isPlayingQueue,
     isResolving,
     gameState.ended,
-    room.isHost,
     engineRef,
   ]);
 
@@ -1580,7 +1576,6 @@ export function MultiplayerStage({
               ]}
               players={room.players.map((p) => ({
                 name: p.name,
-                isHost: p.isHost,
               }))}
               revealedRoles={room.revealedRoles}
               voteVerdict={room.voteVerdict}
@@ -1593,14 +1588,12 @@ export function MultiplayerStage({
               onCopyShare={() => void handleCopyShare()}
               onOpenNotes={() => setPauseOverlayTab('notes')}
               primaryActionLabel={
-                room.isHost
-                  ? isRematching
-                    ? 'กำลังเริ่มใหม่...'
-                    : 'เล่นใหม่อีกครั้งพร้อมกัน'
-                  : undefined
+                isRematching
+                  ? 'กำลังเริ่มใหม่...'
+                  : 'เล่นใหม่อีกครั้งพร้อมกัน'
               }
               primaryActionDisabled={isRematching}
-              onPrimaryAction={room.isHost ? () => void handleRematch() : undefined}
+              onPrimaryAction={() => void handleRematch()}
               secondaryActionLabel="ออกจากห้อง"
               onSecondaryAction={() => void handleLeaveRoom()}
             />
@@ -1810,7 +1803,7 @@ export function MultiplayerStage({
                     <p className="text-xs text-muted-foreground">
                       กำลังรอเพื่อนที่เหลือส่งการกระทำ...
                     </p>
-                    {room.isHost && room.readyCount >= 1 && (
+                    {room.readyCount >= 1 && (
                       <Button
                         type="button"
                         variant="default"
@@ -1864,7 +1857,7 @@ export function MultiplayerStage({
                       showFreeformTip={room.turnVersion <= 1}
                     />
 
-                    {room.isHost && room.readyCount >= 1 && (
+                    {room.readyCount >= 1 && (
                       <Button
                         type="button"
                         variant="secondary"

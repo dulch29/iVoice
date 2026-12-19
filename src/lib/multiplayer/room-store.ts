@@ -37,7 +37,7 @@ const ROOM_CODE_LENGTH = 4;
 const ROOM_CODE_REGEX = /^[A-Z0-9]{4}$/;
 export const MAX_PLAYERS_PER_ROOM = 6;
 const MAX_CONCURRENT_ROOMS = 200;
-const DEFAULT_ROOM_TTL_MINUTES = 10;
+const DEFAULT_ROOM_TTL_MINUTES = 45;
 const REDIS_KEY_PREFIX = 'ivoice:room:';
 const BLOB_KEY_PREFIX = 'ivoice-rooms/';
 const BLOB_DEGRADED_COOLDOWN_MS = 10 * 60_000;
@@ -1108,16 +1108,16 @@ export async function startRoom(
   playerId: string
 ): Promise<RoomPublicView> {
   return mutateRoom(rawCode, (room) => {
-    if (room.hostId !== playerId) {
-      throw new RoomError(403, 'HOST_ONLY', 'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มเกมได้');
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
     if (room.status !== 'lobby') {
       return { save: false, result: toPublicView(room, playerId) };
     }
 
     const now = Date.now();
-    const host = room.players.find((p) => p.id === playerId);
-    if (host) host.lastSeenAt = now;
+    player.lastSeenAt = now;
 
     room.status = 'playing';
     room.peakTension = room.gameState.tension;
@@ -1158,17 +1158,6 @@ export async function rematchRoom(
     const player = room.players.find((p) => p.id === playerId);
     if (!player) {
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
-    }
-    if (room.hostId !== playerId) {
-      if (isHostStale(room, now)) {
-        transferHost(room, playerId);
-      } else {
-        throw new RoomError(
-          403,
-          'HOST_ONLY',
-          'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มใหม่ได้'
-        );
-      }
     }
     if (room.status === 'resolving') {
       throw new RoomError(409, 'ROOM_RESOLVING', 'AI กำลังประมวลผลเทิร์นนี้อยู่');
@@ -1275,16 +1264,8 @@ export async function resolveRoomTurn(
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
 
-    if (options?.force && room.hostId !== requesterId) {
-      if (isHostStale(room, now)) {
-        transferHost(room, requesterId);
-      } else {
-        throw new RoomError(
-          403,
-          'HOST_ONLY',
-          'เฉพาะเจ้าของห้องเท่านั้นที่กดให้ AI ตัดสินก่อนได้'
-        );
-      }
+    if (options?.force && room.hostId !== requesterId && isHostStale(room, now)) {
+      transferHost(room, requesterId);
     }
 
     if (room.status === 'resolving') {

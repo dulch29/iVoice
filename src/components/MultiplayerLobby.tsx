@@ -622,35 +622,29 @@ export function MultiplayerLobby({
                 </p>
               )}
 
-              {room.isHost ? (
-                <div className="flex flex-col gap-2">
-                  <Button
-                    type="button"
-                    variant="default"
-                    className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[240px] sm:self-start"
-                    disabled={isStarting}
-                    onClick={() => void handleStartRoom()}
-                  >
-                    <Play className="h-4 w-4" aria-hidden="true" />
-                    {isStarting
-                      ? 'กำลังเริ่มเล่นพร้อมกัน...'
-                      : 'เริ่มเล่นพร้อมกัน'}
-                  </Button>
-                  {room.players.length < 2 && (
-                    <p className="text-xs text-muted-foreground">
-                      ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม (สูงสุด {room.maxPlayers} คน)
-                      {room.enableSecretRoles !== false
-                        ? ' — บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป'
-                        : ''}
-                      {' '}หรือกดเริ่มได้เลย
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <p className="border-l-2 border-accent pl-3 py-1 text-sm text-muted-foreground">
-                  กำลังรอเจ้าของห้องกดเริ่มเล่นพร้อมกัน...
-                </p>
-              )}
+              <div className="flex flex-col gap-2">
+                <Button
+                  type="button"
+                  variant="default"
+                  className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[240px] sm:self-start"
+                  disabled={isStarting}
+                  onClick={() => void handleStartRoom()}
+                >
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  {isStarting
+                    ? 'กำลังเริ่มเล่นพร้อมกัน...'
+                    : 'เริ่มเล่นพร้อมกัน'}
+                </Button>
+                {room.players.length < 2 && (
+                  <p className="text-xs text-muted-foreground">
+                    ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม (สูงสุด {room.maxPlayers} คน)
+                    {room.enableSecretRoles !== false
+                      ? ' — บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป'
+                      : ''}
+                    {' '}หรือกดเริ่มได้เลย
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col gap-3 md:col-span-5">
@@ -678,7 +672,6 @@ export function MultiplayerLobby({
                     </div>
                     <div className="flex items-center gap-2">
                       {p.isSelf && <Badge variant="muted">คุณ</Badge>}
-                      {p.isHost && <Badge variant="spotlight">เจ้าของห้อง</Badge>}
                     </div>
                   </li>
                 ))}

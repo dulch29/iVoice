@@ -32,7 +32,7 @@ const TurnRequestSchema = z.object({
   choiceIndex: z.number().int().min(0).max(10).optional(),
   customBlueprint: StoryBlueprintSchema.optional(),
   hostContext: HostContextSchema.optional(),
-  playerNames: z.array(z.string().trim().min(1).max(24)).max(4).optional(),
+  playerNames: z.array(z.string().trim().min(1).max(24)).max(12).optional(),
   state: z.object({
     storyId: z.string(),
     clockTime: z.string(),

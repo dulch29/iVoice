@@ -38,6 +38,27 @@ export type SdkGameEvent =
       value: boolean | string;
     }
   | {
+      type: 'LOCATION_CHANGED';
+      location: string;
+      locationLabel: string;
+      nodeId?: string;
+    }
+  | {
+      type: 'MAP_NODE_DISCOVERED';
+      nodeId: string;
+      label: string;
+      kind: string;
+    }
+  | {
+      type: 'FRAME_CHANGED';
+      frame: 'storyline' | 'diverged';
+    }
+  | {
+      type: 'CRISIS_TRIGGERED';
+      seconds: number;
+      prompt: string;
+    }
+  | {
       type: 'ENDED';
       endingId: string;
       endingTitle: string;
@@ -205,6 +226,54 @@ export function extractSdkGameEvents(
       type: 'WORLD_CHANGED',
       field: 'doorState',
       value: nextState.worldState.doorState,
+    });
+  }
+
+  // 4b. Location & realtime sceneMap changes
+  const prevNodeId = prevState.worldState.sceneMap?.currentNodeId;
+  const nextNodeId = nextState.worldState.sceneMap?.currentNodeId;
+  if (
+    prevState.worldState.location !== nextState.worldState.location ||
+    (nextNodeId !== undefined && prevNodeId !== nextNodeId)
+  ) {
+    events.push({
+      type: 'LOCATION_CHANGED',
+      location: nextState.worldState.location,
+      locationLabel: nextState.worldState.locationLabel,
+      ...(nextNodeId ? { nodeId: nextNodeId } : {}),
+    });
+  }
+
+  const prevNodeIds = new Set(
+    (prevState.worldState.sceneMap?.nodes ?? []).map((n) => n.id)
+  );
+  for (const node of nextState.worldState.sceneMap?.nodes ?? []) {
+    if (!prevNodeIds.has(node.id)) {
+      events.push({
+        type: 'MAP_NODE_DISCOVERED',
+        nodeId: node.id,
+        label: node.label,
+        kind: node.kind,
+      });
+    }
+  }
+
+  // 4c. Narrative frame shifts (storyline vs diverged)
+  const prevFrame = prevState.worldState.narrativeFrame ?? 'storyline';
+  const nextFrame = nextState.worldState.narrativeFrame ?? 'storyline';
+  if (prevFrame !== nextFrame) {
+    events.push({
+      type: 'FRAME_CHANGED',
+      frame: nextFrame,
+    });
+  }
+
+  // 4d. Timed crisis event
+  if (turn.crisis) {
+    events.push({
+      type: 'CRISIS_TRIGGERED',
+      seconds: turn.crisis.seconds,
+      prompt: turn.crisis.prompt,
     });
   }
 

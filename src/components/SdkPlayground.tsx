@@ -7,24 +7,40 @@ import {
   Check,
   Code2,
   Copy,
+  Download,
   KeyRound,
   Lock,
   LockOpen,
   Play,
   Plus,
   Send,
+  Sparkles,
+  Upload,
   Volume2,
+  X,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { HostContext, SdkGameEvent } from '@/lib/sdk/protocol';
+import {
+  type HostContext,
+  type SdkGameEvent,
+  parseCartridgeJson,
+  serializeCartridgeJson,
+} from '@/lib/sdk/protocol';
 import {
   getStoredPasscode,
   setStoredPasscode,
 } from '@/lib/security/client-auth';
 import { copyText } from '@/lib/share';
-import type { DirectorTurnResponse, GameState } from '@/stories/types';
+import type {
+  DirectorTurnResponse,
+  GameState,
+  MoodType,
+  SpeakerId,
+  StoryBlueprint,
+  StoryTheme,
+} from '@/stories/types';
 
 interface StoryCatalogItem {
   id: string;
@@ -51,6 +67,33 @@ const ENGINE_TABS: Array<{ id: EngineTab; label: string }> = [
   { id: 'bot', label: 'Discord / LINE Bot' },
 ];
 
+const SPEAKER_OPTIONS: Array<{ id: SpeakerId; label: string }> = [
+  { id: 'narrator', label: 'Narrator (ผู้เล่า)' },
+  { id: 'mint', label: 'Mint / Companion' },
+  { id: 'knight', label: 'Knight (ตัวละครชาย)' },
+  { id: 'tape', label: 'Tape (เทปหลอน)' },
+];
+
+const MOOD_OPTIONS: Array<{ id: MoodType; label: string }> = [
+  { id: 'tense', label: 'tense (ตึงเครียด)' },
+  { id: 'eerie', label: 'eerie (หลอน)' },
+  { id: 'panic', label: 'panic (ตื่นตระหนก)' },
+  { id: 'whisper', label: 'whisper (กระซิบ)' },
+  { id: 'revelation', label: 'revelation (เฉลยปม)' },
+  { id: 'calm', label: 'calm (สงบ)' },
+];
+
+const CUSTOM_THEME_OPTIONS: Array<{ id: StoryTheme; label: string }> = [
+  { id: 'sci-fi-cyberpunk', label: 'Sci-Fi / Cyberpunk' },
+  { id: 'fantasy-isekai', label: 'Fantasy / Isekai' },
+  { id: 'mystery', label: 'Mystery (สืบสวน)' },
+  { id: 'classic-horror', label: 'Classic Horror' },
+  { id: 'action-shonen', label: 'Action / Shonen' },
+  { id: 'panic-comedy', label: 'Panic Comedy' },
+  { id: 'social-thriller', label: 'Social Thriller' },
+  { id: 'romcom-drama', label: 'Romcom / Drama' },
+];
+
 function buildEngineSnippet(
   tab: EngineTab,
   origin: string,
@@ -59,8 +102,9 @@ function buildEngineSnippet(
   const base = origin || 'https://ivoice-pi.vercel.app';
   switch (tab) {
     case 'unity':
-      return `// Unity C# (UnityWebRequest) — Call iVoice Headless Story Engine
-IEnumerator StartIVoiceSession() {
+      return `// Unity C# (UnityWebRequest) — AI Storytelling + Thai Voice Generation
+IEnumerator StartAndSpeak() {
+    // 1. Start story session (or generate customBlueprint via POST /api/v1/stories/generate)
     var json = "{\\"storyId\\":\\"${storyId}\\",\\"hostContext\\":{\\"playerName\\":\\"Alex\\",\\"items\\":[\\"คีย์การ์ดลับ\\"]}}";
     using var req = new UnityWebRequest("${base}/api/v1/sessions/start", "POST");
     req.uploadHandler = new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(json));
@@ -68,30 +112,60 @@ IEnumerator StartIVoiceSession() {
     req.SetRequestHeader("Content-Type", "application/json");
     req.SetRequestHeader("x-ivoice-code", "404TEST");
     yield return req.SendWebRequest();
-    Debug.Log(req.downloadHandler.text); // state, turn.segments, events[]
+    Debug.Log(req.downloadHandler.text); // state, turn.segments, events[] (LOCATION_CHANGED, MAP_NODE_DISCOVERED, ENDED)
+
+    // 2. Generate Thai voice audio from dialogue
+    var ttsJson = "{\\"storyId\\":\\"${storyId}\\",\\"speaker\\":\\"mint\\",\\"mood\\":\\"tense\\",\\"text\\":\\"ข้างหน้ามีรอยลากเข้าไปในบ้าน!\\"}";
+    using var tts = new UnityWebRequest("${base}/api/v1/tts", "POST");
+    tts.uploadHandler = new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(ttsJson));
+    tts.downloadHandler = new DownloadHandlerBuffer();
+    tts.SetRequestHeader("Content-Type", "application/json");
+    tts.SetRequestHeader("x-ivoice-code", "404TEST");
+    yield return tts.SendWebRequest();
+    // Play audioBase64 via AudioClip
 }`;
     case 'roblox':
-      return `-- Roblox Server Script (HttpService) — Call iVoice Headless Story Engine
+      return `-- Roblox Server Script (HttpService) — AI Storytelling + Voice Generation
 local HttpService = game:GetService("HttpService")
+local headers = { ["Content-Type"] = "application/json", ["x-ivoice-code"] = "404TEST" }
 
+-- 1. Start story session (or pass customBlueprint from POST /api/v1/stories/generate)
 local res = HttpService:RequestAsync({
     Url = "${base}/api/v1/sessions/start",
     Method = "POST",
-    Headers = {
-        ["Content-Type"] = "application/json",
-        ["x-ivoice-code"] = "404TEST",
-    },
+    Headers = headers,
     Body = HttpService:JSONEncode({
         storyId = "${storyId}",
         hostContext = { playerName = "Alex", items = { "คีย์การ์ดลับ" } }
     })
 })
 local data = HttpService:JSONDecode(res.Body)
--- Show data.turn.segments on NPC Dialogue, hook data.events (CLUE_FOUND, ENDED)`;
+-- Hook events: CLUE_FOUND, LOCATION_CHANGED, MAP_NODE_DISCOVERED, FRAME_CHANGED, CRISIS_TRIGGERED, ENDED
+
+-- 2. Generate Thai TTS voice line
+local ttsRes = HttpService:RequestAsync({
+    Url = "${base}/api/v1/tts",
+    Method = "POST",
+    Headers = headers,
+    Body = HttpService:JSONEncode({
+        storyId = "${storyId}",
+        speaker = "mint",
+        mood = "tense",
+        text = "ข้างหน้ามีรอยลากเข้าไปในบ้าน!"
+    })
+})
+-- ttsRes.Body -> { audioBase64, mimeType, provider }`;
     case 'web':
-      return `// Web / Phaser / Three.js / React — Headless Story & Voice API
+      return `// Web / Phaser / Three.js / React — AI Storytelling + Voice Generation API
 const headers = { "Content-Type": "application/json", "x-ivoice-code": "404TEST" };
 
+// 1. Optional: Generate Custom Story on the fly (any theme/world)
+// const { blueprint } = await fetch("${base}/api/v1/stories/generate", {
+//   method: "POST", headers,
+//   body: JSON.stringify({ prompt: "ยานร้างอวกาศที่ AI โกหกเรื่องออกซิเจน", theme: "sci-fi-cyberpunk" }),
+// }).then((r) => r.json());
+
+// 2. Start session & send player action (pass customBlueprint instead of storyId if custom)
 const startRes = await fetch("${base}/api/v1/sessions/start", {
   method: "POST",
   headers,
@@ -101,44 +175,69 @@ const startRes = await fetch("${base}/api/v1/sessions/start", {
   }),
 }).then((r) => r.json());
 
-// Send player action & react to structured game events
 const turnRes = await fetch("${base}/api/v1/sessions/turn", {
   method: "POST",
   headers,
   body: JSON.stringify({
     storyId: "${storyId}",
     state: startRes.state,
-    playerInput: "ตรวจสอบประตูนิรภัย",
+    playerInput: "อ้อมไปดูหลังบ้านแทน",
   }),
 }).then((r) => r.json());
 
 for (const ev of turnRes.events) {
+  if (ev.type === "LOCATION_CHANGED") movePlayerTo(ev.nodeId ?? ev.location);
+  if (ev.type === "MAP_NODE_DISCOVERED") revealMapNode(ev.nodeId, ev.label);
   if (ev.type === "CLUE_FOUND") unlockDoorInMyGame();
   if (ev.type === "ENDED") giveEndingReward(ev.endingId, ev.endingTier);
-}`;
+}
+
+// 2. Generate Thai voice audio
+const voice = await fetch("${base}/api/v1/tts", {
+  method: "POST",
+  headers,
+  body: JSON.stringify({
+    storyId: "${storyId}",
+    speaker: turnRes.turn.segments[0].speaker,
+    mood: turnRes.turn.segments[0].mood,
+    text: turnRes.turn.segments[0].text,
+  }),
+}).then((r) => r.json());`;
     case 'bot':
-      return `// Discord / LINE Bot (Node.js) — Stateless Turn Engine
+      return `// Discord / LINE Bot (Node.js) — Stateless Story Turn + Custom Story + Voice Reply
 async function handleUserMessage(sessionState, userText) {
-  const res = await fetch("${base}/api/v1/sessions/turn", {
+  const headers = { "Content-Type": "application/json", "x-ivoice-code": "404TEST" };
+  const turnRes = await fetch("${base}/api/v1/sessions/turn", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-ivoice-code": "404TEST" },
+    headers,
     body: JSON.stringify({
       storyId: "${storyId}",
       state: sessionState,
       playerInput: userText,
+      playerNames: ["Alex", "Mint"], // supports up to 12 players
     }),
   });
-  const data = await res.json();
-  // Reply with data.turn.segments[].text + data.turn.choices
-  // Optional: POST /api/v1/tts to send Thai voice message!
-  return data;
+  const data = await turnRes.json();
+
+  // Optional: Generate Thai voice clip for voice channel / LINE audio message
+  const tts = await fetch("${base}/api/v1/tts", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      storyId: "${storyId}",
+      speaker: data.turn.segments[0]?.speaker ?? "narrator",
+      mood: data.turn.segments[0]?.mood ?? "tense",
+      text: data.turn.segments[0]?.text ?? "",
+    }),
+  }).then((r) => r.json());
+  return { ...data, audioBase64: tts.audioBase64, provider: tts.provider };
 }`;
   }
 }
 
 export function SdkPlayground() {
   const [stories, setStories] = useState<StoryCatalogItem[]>([]);
-  const [selectedStoryId, setSelectedStoryId] = useState('vault-b2');
+  const [selectedStoryId, setSelectedStoryId] = useState('rubber-plantation');
   const [playerName, setPlayerName] = useState('Alex');
   const [passcode, setPasscode] = useState(() => getStoredPasscode());
   const [origin, setOrigin] = useState('https://ivoice-pi.vercel.app');
@@ -151,7 +250,32 @@ export function SdkPlayground() {
   const [customAction, setCustomAction] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [autoPlayVoice, setAutoPlayVoice] = useState(false);
+  const [lastTtsProvider, setLastTtsProvider] = useState<string | null>(null);
   const [apiError, setApiError] = useState('');
+
+  // Custom Story Cartridge Generator / Import
+  const [customBlueprint, setCustomBlueprint] = useState<StoryBlueprint | null>(
+    null
+  );
+  const [showCustomBuilder, setShowCustomBuilder] = useState(false);
+  const [customPrompt, setCustomPrompt] = useState(
+    'เกม RPG อวกาศ หลุดเข้ามาในยานร้างที่ AI ควบคุมกำลังโกหกเรื่องออกซิเจน'
+  );
+  const [customTheme, setCustomTheme] =
+    useState<StoryTheme>('sci-fi-cyberpunk');
+  const [isGeneratingStory, setIsGeneratingStory] = useState(false);
+  const [customStoryNotice, setCustomStoryNotice] = useState('');
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Standalone Voice Generation Tester (/api/v1/tts)
+  const [ttsSampleText, setTtsSampleText] = useState(
+    'หยุดก่อน... ข้างในบ้านหลังนั้นมีไฟสีแดงติดอยู่ทั้งที่ไม่มีคนอยู่เลย'
+  );
+  const [ttsSpeaker, setTtsSpeaker] = useState<SpeakerId>('mint');
+  const [ttsMood, setTtsMood] = useState<MoodType>('tense');
+  const [ttsStatus, setTtsStatus] = useState<string>('');
+  const [isTestingTts, setIsTestingTts] = useState(false);
 
   // Simulated external host game state (driven purely by /api/v1 events[])
   const [hostDoorUnlocked, setHostDoorUnlocked] = useState(false);
@@ -181,8 +305,12 @@ export function SdkPlayground() {
         setOrigin(window.location.origin);
         if (Array.isArray(data.stories) && data.stories.length > 0) {
           setStories(data.stories);
-          const hasVault = data.stories.some((s) => s.id === 'vault-b2');
-          setSelectedStoryId(hasVault ? 'vault-b2' : data.stories[0].id);
+          const hasFlagship = data.stories.some(
+            (s) => s.id === 'rubber-plantation'
+          );
+          setSelectedStoryId(
+            hasFlagship ? 'rubber-plantation' : data.stories[0].id
+          );
         }
       })
       .catch(() => {
@@ -259,10 +387,18 @@ export function SdkPlayground() {
       const res = await fetch('/api/v1/sessions/start', {
         method: 'POST',
         headers: buildHeaders(),
-        body: JSON.stringify({
-          storyId: selectedStoryId,
-          hostContext,
-        }),
+        body: JSON.stringify(
+          customBlueprint
+            ? {
+                storyId: customBlueprint.id,
+                customBlueprint,
+                hostContext,
+              }
+            : {
+                storyId: selectedStoryId,
+                hostContext,
+              }
+        ),
       });
       const data = (await res.json()) as {
         state?: GameState;
@@ -289,6 +425,9 @@ export function SdkPlayground() {
       setCurrentTurn(data.turn);
       setPendingHostItems([]);
       appendEvents(data.events ?? []);
+      if (autoPlayVoice && data.turn.segments[0]) {
+        void handlePlaySegmentVoice(data.turn.segments[0], data.state.storyId);
+      }
     } catch {
       setApiError('เชื่อมต่อ /api/v1/sessions/start ไม่สำเร็จ');
     } finally {
@@ -320,6 +459,9 @@ export function SdkPlayground() {
           storyId: sessionState.storyId,
           state: sessionState,
           playerInput: trimmed,
+          ...(customBlueprint && sessionState.storyId === customBlueprint.id
+            ? { customBlueprint }
+            : {}),
           ...(choiceIndex !== undefined ? { choiceIndex } : {}),
           ...(hostContext ? { hostContext } : {}),
         }),
@@ -347,6 +489,9 @@ export function SdkPlayground() {
       setSessionState(data.state);
       setCurrentTurn(data.turn);
       appendEvents(data.events ?? []);
+      if (autoPlayVoice && data.turn.segments[0]) {
+        void handlePlaySegmentVoice(data.turn.segments[0], data.state.storyId);
+      }
     } catch {
       setApiError('เชื่อมต่อ /api/v1/sessions/turn ไม่สำเร็จ');
     } finally {
@@ -355,7 +500,8 @@ export function SdkPlayground() {
   };
 
   const handlePlaySegmentVoice = async (
-    seg: DirectorTurnResponse['segments'][number]
+    seg: DirectorTurnResponse['segments'][number],
+    storyIdOverride?: string
   ) => {
     if (isSpeaking) return;
     setIsSpeaking(true);
@@ -365,7 +511,7 @@ export function SdkPlayground() {
         method: 'POST',
         headers: buildHeaders(),
         body: JSON.stringify({
-          storyId: sessionState?.storyId ?? selectedStoryId,
+          storyId: storyIdOverride ?? sessionState?.storyId ?? selectedStoryId,
           text: seg.text,
           spokenText: seg.spokenText,
           speaker: seg.speaker,
@@ -376,6 +522,7 @@ export function SdkPlayground() {
       const data = (await res.json()) as {
         audioBase64?: string;
         mimeType?: string;
+        provider?: string;
         fallback?: boolean;
         error?: { message?: string } | string;
       };
@@ -387,6 +534,10 @@ export function SdkPlayground() {
         );
         setIsSpeaking(false);
         return;
+      }
+
+      if (data.provider) {
+        setLastTtsProvider(data.provider);
       }
 
       const audio = new Audio(
@@ -402,6 +553,59 @@ export function SdkPlayground() {
     }
   };
 
+  const handleTestStandaloneTts = async () => {
+    const trimmed = ttsSampleText.trim();
+    if (!trimmed || isTestingTts) return;
+    setIsTestingTts(true);
+    setTtsStatus('');
+    setApiError('');
+    try {
+      const res = await fetch('/api/v1/tts', {
+        method: 'POST',
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          storyId: selectedStoryId,
+          text: trimmed,
+          speaker: ttsSpeaker,
+          mood: ttsMood,
+          deliveryNote: '',
+        }),
+      });
+      const data = (await res.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+        provider?: string;
+        fallback?: boolean;
+        error?: { message?: string } | string;
+      };
+      if (!res.ok || !data.audioBase64) {
+        setTtsStatus(
+          res.status === 401
+            ? 'ต้องใส่ Passcode ด้านบนก่อนเรียก /api/v1/tts'
+            : 'ไม่สามารถสร้างเสียงได้ (ลองเช็ก provider หรือโหมด fallback)'
+        );
+        setIsTestingTts(false);
+        return;
+      }
+
+      setTtsStatus(
+        `สร้างเสียงสำเร็จ · provider: ${data.provider ?? 'unknown'} · ${data.mimeType ?? 'audio/mpeg'}`
+      );
+      setLastTtsProvider(data.provider ?? null);
+      const audio = new Audio(
+        `data:${data.mimeType || 'audio/mpeg'};base64,${data.audioBase64}`
+      );
+      audioRef.current?.pause();
+      audioRef.current = audio;
+      audio.onended = () => setIsTestingTts(false);
+      audio.onerror = () => setIsTestingTts(false);
+      await audio.play();
+    } catch {
+      setTtsStatus('เชื่อมต่อ /api/v1/tts ไม่สำเร็จ');
+      setIsTestingTts(false);
+    }
+  };
+
   const handleCopySnippet = async () => {
     const ok = await copyText(
       buildEngineSnippet(activeTab, origin, selectedStoryId)
@@ -412,6 +616,85 @@ export function SdkPlayground() {
     copyTimerRef.current = setTimeout(() => setCopiedCode(false), 2000);
   };
 
+  const handleGenerateCustomStory = async () => {
+    const prompt = customPrompt.trim();
+    if (prompt.length < 2 || isGeneratingStory) return;
+    setIsGeneratingStory(true);
+    setCustomStoryNotice('');
+    setApiError('');
+    try {
+      const res = await fetch('/api/v1/stories/generate', {
+        method: 'POST',
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          prompt,
+          theme: customTheme,
+          durationMinutes: 10,
+        }),
+      });
+      const data = (await res.json()) as {
+        blueprint?: StoryBlueprint;
+        mode?: string;
+        error?: { message?: string } | string;
+      };
+      setLastPayload(JSON.stringify(data, null, 2));
+      if (!res.ok || !data.blueprint) {
+        const msg =
+          typeof data.error === 'string'
+            ? data.error
+            : data.error?.message ||
+              (res.status === 401
+                ? 'ต้องใส่ Passcode ด้านบนก่อนสร้าง Custom Story'
+                : 'สร้าง Custom Story ไม่สำเร็จ');
+        setCustomStoryNotice(msg);
+        return;
+      }
+      setCustomBlueprint(data.blueprint);
+      setCustomStoryNotice(
+        `สร้างตลับ "${data.blueprint.title}" สำเร็จ (${data.mode ?? 'demo'}) — กด "เริ่มเซสชัน" เพื่อเล่นได้ทันที`
+      );
+    } catch {
+      setCustomStoryNotice('เชื่อมต่อ /api/v1/stories/generate ไม่สำเร็จ');
+    } finally {
+      setIsGeneratingStory(false);
+    }
+  };
+
+  const handleImportCartridge = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const raw = await file.text();
+      const parsed = parseCartridgeJson(raw);
+      if (!parsed.ok) {
+        setCustomStoryNotice(parsed.error);
+        return;
+      }
+      setCustomBlueprint(parsed.blueprint);
+      setCustomStoryNotice(
+        `นำเข้าตลับ "${parsed.blueprint.title}" เรียบร้อย — กด "เริ่มเซสชัน" เพื่อทดสอบ`
+      );
+    } catch {
+      setCustomStoryNotice('อ่านไฟล์ .json ไม่สำเร็จ');
+    }
+  };
+
+  const handleExportCartridge = () => {
+    if (!customBlueprint) return;
+    const blob = new Blob([serializeCartridgeJson(customBlueprint)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${customBlueprint.id}.ivoice.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <main className="ivoice-page-enter mx-auto flex min-h-dvh max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
       {/* Header */}
@@ -419,17 +702,18 @@ export function SdkPlayground() {
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="crimson" className="shrink-0 whitespace-nowrap">
-              Headless API v1
+              AI Storytelling + Voice SDK v1
             </Badge>
             <span className="font-mono text-xs text-muted-foreground">
-              Zero iframe · Unity / Roblox / Web / Bot
+              Zero iframe · Realtime Map + Thai TTS · Unity / Roblox / Web / Bot
             </span>
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
             iVoice Plug-in Engine Playground
           </h1>
           <p className="text-xs text-muted-foreground">
-            ตัวอย่างเกมภายนอกที่เรียกใช้สมอง AI เล่าเรื่องและเสียงพากย์ของ iVoice ผ่าน{' '}
+            เสียบสมอง <strong className="text-zinc-200">AI Storytelling</strong> (แผนที่สด + อีเวนต์มาตรฐาน) และ{' '}
+            <strong className="text-zinc-200">Thai Voice Generation</strong> ผ่าน{' '}
             <code className="font-mono text-zinc-300">/api/v1/*</code> โดยใช้ UI ของเกมตัวเอง 100%
           </p>
         </div>
@@ -465,7 +749,11 @@ export function SdkPlayground() {
               <select
                 id="sdk-story"
                 value={selectedStoryId}
-                onChange={(e) => setSelectedStoryId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedStoryId(e.target.value);
+                  setCustomBlueprint(null);
+                  setCustomStoryNotice('');
+                }}
                 className="min-h-[44px] w-full rounded-md border border-border bg-zinc-950 px-3 py-2.5 text-xs leading-5 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {stories.length > 0 ? (
@@ -475,7 +763,7 @@ export function SdkPlayground() {
                     </option>
                   ))
                 ) : (
-                  <option value="vault-b2">ห้องนิรภัยชั้น B2 · หนอนในสายวิทยุ</option>
+                  <option value="rubber-plantation">บ้านร้างในป่ายาง · คู่หูไพม่อน</option>
                 )}
               </select>
             </div>
@@ -537,7 +825,148 @@ export function SdkPlayground() {
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               ฉีดไอเทม “คีย์การ์ดลับ” จากเกมหลัก
             </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setAutoPlayVoice((prev) => !prev)}
+              aria-pressed={autoPlayVoice}
+              className={`min-h-[44px] text-xs ${
+                autoPlayVoice ? 'border-accent bg-accent/15 text-foreground' : 'text-muted-foreground'
+              }`}
+            >
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Auto-Play เสียงพากย์: {autoPlayVoice ? 'เปิด' : 'ปิด'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowCustomBuilder((prev) => !prev)}
+              aria-expanded={showCustomBuilder}
+              className={`min-h-[44px] text-xs ${
+                showCustomBuilder || customBlueprint
+                  ? 'border-accent bg-accent/15 text-foreground'
+                  : 'text-muted-foreground'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              + สร้าง / นำเข้า Custom Story
+            </Button>
           </div>
+
+          {customBlueprint && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-xs">
+              <span className="min-w-0 truncate text-foreground">
+                กำลังใช้ตลับ Custom: <strong>{customBlueprint.title}</strong>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleExportCartridge}
+                  className="min-h-[36px] px-2 text-xs text-zinc-200"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  ส่งออก .json
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    setCustomBlueprint(null);
+                    setCustomStoryNotice('');
+                  }}
+                  aria-label="ยกเลิกตลับ Custom"
+                  className="min-h-[36px] min-w-[36px] text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {showCustomBuilder && (
+            <div className="flex flex-col gap-2.5 rounded-md border border-border bg-zinc-950/70 p-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="sdk-custom-theme"
+                    className="text-xs text-muted-foreground"
+                  >
+                    ธีมเรื่อง (Theme)
+                  </label>
+                  <select
+                    id="sdk-custom-theme"
+                    value={customTheme}
+                    onChange={(e) =>
+                      setCustomTheme(e.target.value as StoryTheme)
+                    }
+                    className="min-h-[44px] w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {CUSTOM_THEME_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-col gap-1 sm:col-span-2">
+                  <label
+                    htmlFor="sdk-custom-prompt"
+                    className="text-xs text-muted-foreground"
+                  >
+                    พรอมต์สร้าง Custom Story
+                  </label>
+                  <Input
+                    id="sdk-custom-prompt"
+                    value={customPrompt}
+                    onChange={(e) => setCustomPrompt(e.target.value)}
+                    placeholder="เช่น RPG อวกาศ หลุดเข้าไปในยานร้าง..."
+                    aria-label="พรอมต์สร้าง Custom Story"
+                    className="h-11 text-xs text-foreground"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={isGeneratingStory || customPrompt.trim().length < 2}
+                  onClick={() => void handleGenerateCustomStory()}
+                  className="min-h-[44px] text-xs"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  {isGeneratingStory
+                    ? 'กำลังสร้างตลับเรื่อง...'
+                    : 'สร้าง Custom Story (POST /api/v1/stories/generate)'}
+                </Button>
+                <input
+                  ref={importFileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void handleImportCartridge(e)}
+                  className="hidden"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => importFileRef.current?.click()}
+                  className="min-h-[44px] text-xs"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  นำเข้าไฟล์ .ivoice.json
+                </Button>
+              </div>
+              {customStoryNotice && (
+                <p className="text-xs text-zinc-300">{customStoryNotice}</p>
+              )}
+            </div>
+          )}
 
           {pendingHostItems.length > 0 && (
             <p className="border-l-2 border-accent pl-3 text-xs text-zinc-300">
@@ -579,6 +1008,26 @@ export function SdkPlayground() {
               <span className="text-muted-foreground">ของในกระเป๋า</span>
               <span className="font-mono font-medium text-foreground tabular-nums">
                 {sessionState?.worldState.inventory.length ?? 0} ชิ้น
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1 border-t border-zinc-800/80 pt-2 sm:col-span-2">
+              <span className="text-muted-foreground">ตำแหน่ง / แผนที่สด (sceneMap)</span>
+              <span className="truncate font-medium text-foreground">
+                {sessionState
+                  ? `${sessionState.worldState.locationLabel}${
+                      sessionState.worldState.sceneMap
+                        ? ` · ${sessionState.worldState.sceneMap.nodes.length} โหนด`
+                        : ''
+                    }`
+                  : 'รอเริ่มเซสชัน'}
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1 border-t border-zinc-800/80 pt-2">
+              <span className="text-muted-foreground">เส้นเรื่อง</span>
+              <span className="font-medium text-foreground">
+                {sessionState?.worldState.narrativeFrame === 'diverged'
+                  ? 'หลุดสคริปต์ (AI งอกสด)'
+                  : 'ตามเส้นเรื่อง'}
               </span>
             </div>
           </div>
@@ -715,13 +1164,21 @@ export function SdkPlayground() {
                           ? entry.event.item
                           : 'endingTitle' in entry.event
                             ? `${entry.event.endingTier}: ${entry.event.endingTitle}`
-                            : 'title' in entry.event
-                              ? entry.event.title
-                              : 'name' in entry.event
-                                ? `${entry.event.name} (${entry.event.delta > 0 ? '+' : ''}${entry.event.delta})`
-                                : 'field' in entry.event
-                                  ? `${entry.event.field}=${String(entry.event.value)}`
-                                  : ''}
+                            : 'locationLabel' in entry.event
+                              ? `${entry.event.locationLabel}${entry.event.nodeId ? ` (${entry.event.nodeId})` : ''}`
+                              : 'nodeId' in entry.event
+                                ? `${entry.event.label} [${entry.event.kind}]`
+                                : 'frame' in entry.event
+                                  ? entry.event.frame
+                                  : 'seconds' in entry.event
+                                    ? `${entry.event.seconds}s: ${entry.event.prompt}`
+                                    : 'title' in entry.event
+                                      ? entry.event.title
+                                      : 'name' in entry.event
+                                        ? `${entry.event.name} (${entry.event.delta > 0 ? '+' : ''}${entry.event.delta})`
+                                        : 'field' in entry.event
+                                          ? `${entry.event.field}=${String(entry.event.value)}`
+                                          : ''}
                     </span>
                     <span className="shrink-0 text-muted-foreground">
                       {entry.time}
@@ -741,12 +1198,89 @@ export function SdkPlayground() {
             </details>
           </div>
 
+          {/* Standalone Voice Generation Tester (/api/v1/tts) */}
+          <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+              <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
+                <Volume2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                3. ทดสอบ Voice Generation
+              </h2>
+              <span className="font-mono text-xs text-muted-foreground">
+                {lastTtsProvider ? `provider: ${lastTtsProvider}` : '/api/v1/tts'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="tts-speaker" className="text-xs text-muted-foreground">
+                  ตัวละคร (speaker)
+                </label>
+                <select
+                  id="tts-speaker"
+                  value={ttsSpeaker}
+                  onChange={(e) => setTtsSpeaker(e.target.value as SpeakerId)}
+                  className="min-h-[44px] w-full rounded-md border border-border bg-zinc-950 px-3 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {SPEAKER_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="tts-mood" className="text-xs text-muted-foreground">
+                  อารมณ์ (mood)
+                </label>
+                <select
+                  id="tts-mood"
+                  value={ttsMood}
+                  onChange={(e) => setTtsMood(e.target.value as MoodType)}
+                  className="min-h-[44px] w-full rounded-md border border-border bg-zinc-950 px-3 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {MOOD_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <Input
+              value={ttsSampleText}
+              onChange={(e) => setTtsSampleText(e.target.value)}
+              placeholder="พิมพ์บทพูดภาษาไทยเพื่อทดสอบเจนเสียง..."
+              aria-label="บทพูดสำหรับทดสอบ Voice Generation"
+              className="h-11 text-xs text-foreground"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={isTestingTts || !ttsSampleText.trim()}
+                onClick={() => void handleTestStandaloneTts()}
+                className="min-h-[44px] text-xs"
+              >
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                {isTestingTts ? 'กำลังสร้างและเล่นเสียง...' : 'สร้างและเล่นเสียง (POST /api/v1/tts)'}
+              </Button>
+              {ttsStatus && (
+                <span className="font-mono text-xs text-zinc-300">
+                  {ttsStatus}
+                </span>
+              )}
+            </div>
+          </div>
+
           {/* Copy-Paste Multi-Engine Snippets */}
           <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-2">
               <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
                 <Code2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                3. โค้ดเสียบเข้าเกมอื่น
+                4. โค้ดเสียบเข้าเกมอื่น
               </h2>
               <Button
                 type="button"

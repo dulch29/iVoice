@@ -14,12 +14,21 @@ vi.mock('@/lib/ai/recap-generator', async () => {
   };
 });
 
+vi.mock('@/lib/ai/episode-generator', () => ({
+  generateCustomEpisode: vi.fn(),
+}));
+
 import { generateNextTurn } from '@/lib/ai/director';
+import { generateCustomEpisode } from '@/lib/ai/episode-generator';
 import { generateStoryRecap } from '@/lib/ai/recap-generator';
 import {
   GET as storiesGet,
   OPTIONS as storiesOptions,
 } from '@/app/api/v1/stories/route';
+import {
+  OPTIONS as generateOptions,
+  POST as generatePost,
+} from '@/app/api/v1/stories/generate/route';
 import { POST as startPost } from '@/app/api/v1/sessions/start/route';
 import { POST as turnPost } from '@/app/api/v1/sessions/turn/route';
 import {
@@ -31,6 +40,7 @@ import { VAULT_B2_BLUEPRINT } from '@/stories/vault-b2';
 
 const mockedGenerateNextTurn = vi.mocked(generateNextTurn);
 const mockedGenerateStoryRecap = vi.mocked(generateStoryRecap);
+const mockedGenerateCustomEpisode = vi.mocked(generateCustomEpisode);
 
 describe('Headless Plug-in Engine API (/api/v1/*)', () => {
   const origAccessCode = process.env.IVOICE_ACCESS_CODE;
@@ -40,6 +50,7 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
     resetRateLimitStoreForTests();
     mockedGenerateNextTurn.mockReset();
     mockedGenerateStoryRecap.mockReset();
+    mockedGenerateCustomEpisode.mockReset();
     delete process.env.IVOICE_ACCESS_CODE;
     delete process.env.IVOICE_PLUGIN_API_KEYS;
   });
@@ -284,5 +295,202 @@ describe('Headless Plug-in Engine API (/api/v1/*)', () => {
     expect(okData.version).toBe('1');
     expect(okData.recap.headline).toBe('รอดพ้นจากห้องนิรภัย B2');
     expect(okData.recap.mode).toBe('demo');
+  });
+
+  it('defaults /api/v1/sessions/start to rubber-plantation with realtime map metadata', async () => {
+    const startRes = await startPost(
+      new Request('http://localhost/api/v1/sessions/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(startRes.status).toBe(200);
+    const data = (await startRes.json()) as {
+      story: { id: string; hasRealtimeMap: boolean; companionName?: string };
+      state: { storyId: string; worldState: { sceneMap?: { nodes: Array<{ id: string }> } } };
+    };
+    expect(data.story.id).toBe('rubber-plantation');
+    expect(data.story.hasRealtimeMap).toBe(true);
+    expect(data.story.companionName).toBeTruthy();
+    expect(data.state.storyId).toBe('rubber-plantation');
+    expect(data.state.worldState.sceneMap?.nodes.length).toBeGreaterThan(0);
+  });
+
+  it('emits LOCATION_CHANGED, MAP_NODE_DISCOVERED, FRAME_CHANGED, CRISIS_TRIGGERED and accepts up to 12 playerNames', async () => {
+    const startRes = await startPost(
+      new Request('http://localhost/api/v1/sessions/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storyId: 'rubber-plantation' }),
+      })
+    );
+    const started = (await startRes.json()) as {
+      state: {
+        storyId: string;
+        worldState: {
+          location: string;
+          locationLabel: string;
+          narrativeFrame?: string;
+          sceneMap?: {
+            currentNodeId: string;
+            nodes: Array<Record<string, unknown>>;
+            edges: Array<Record<string, unknown>>;
+            items: Array<Record<string, unknown>>;
+          };
+        };
+      };
+    };
+
+    const baseMap = started.state.worldState.sceneMap!;
+    mockedGenerateNextTurn.mockResolvedValueOnce({
+      clockTime: '00:15',
+      currentBeat: 2,
+      tensionDelta: 15,
+      trustDelta: { mint: 5, knight: 0 },
+      newClues: [],
+      worldState: {
+        ...started.state.worldState,
+        location: 'secret_shed',
+        locationLabel: 'เพิงเก็บยางหลังบ้าน',
+        narrativeFrame: 'diverged',
+        sceneMap: {
+          ...baseMap,
+          currentNodeId: 'secret_shed',
+          nodes: [
+            ...baseMap.nodes,
+            {
+              id: 'secret_shed',
+              label: 'เพิงเก็บยางหลังบ้าน',
+              kind: 'room',
+              status: 'discovered',
+              gridX: 4,
+              gridY: 2,
+            },
+          ],
+        },
+      } as never,
+      crisis: {
+        seconds: 15,
+        prompt: 'เสียงฝีเท้าวิ่งมาที่เพิงเก็บยาง!',
+        timeoutAction: 'ยืนนิ่งจนโดนจับได้',
+      },
+      segments: [
+        {
+          speaker: 'mint',
+          mood: 'panic',
+          deliveryNote: 'เร่ง',
+          text: 'รีบซ่อนเร็ว!',
+          spokenText: 'รีบซ่อนเร็ว!',
+          pauseMs: 300,
+          sfx: 'footsteps',
+        },
+      ],
+      choices: [{ id: 'c1', label: 'หลบหลังถังน้ำยาง' }],
+      ended: false,
+      mode: 'demo',
+    });
+
+    const players = Array.from({ length: 12 }, (_, i) => `Player${i + 1}`);
+    const turnRes = await turnPost(
+      new Request('http://localhost/api/v1/sessions/turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storyId: 'rubber-plantation',
+          state: started.state,
+          playerNames: players,
+          playerInput: 'อ้อมไปเปิดเพิงเก็บยางหลังบ้าน',
+        }),
+      })
+    );
+
+    expect(turnRes.status).toBe(200);
+    expect(mockedGenerateNextTurn).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.any(String),
+      undefined,
+      players
+    );
+    const turnData = (await turnRes.json()) as {
+      events: Array<{ type: string }>;
+    };
+    const types = turnData.events.map((e) => e.type);
+    expect(types).toContain('LOCATION_CHANGED');
+    expect(types).toContain('MAP_NODE_DISCOVERED');
+    expect(types).toContain('FRAME_CHANGED');
+    expect(types).toContain('CRISIS_TRIGGERED');
+  });
+
+  it('serves /api/v1/stories/generate with CORS, license gate, validation, and metering headers', async () => {
+    const preflight = await generateOptions(
+      new Request('http://localhost/api/v1/stories/generate', {
+        method: 'OPTIONS',
+      })
+    );
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
+
+    process.env.IVOICE_PLUGIN_API_KEYS = 'studio-y:sk_studio_y';
+
+    const denied = await generatePost(
+      new Request('http://localhost/api/v1/stories/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'ยานร้างอวกาศ' }),
+      })
+    );
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get('access-control-allow-origin')).toBe('*');
+    const deniedBody = (await denied.json()) as { error: { code: string } };
+    expect(deniedBody.error.code).toBe('PLUGIN_LICENSE_REQUIRED');
+
+    const invalid = await generatePost(
+      new Request('http://localhost/api/v1/stories/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-ivoice-api-key': 'sk_studio_y',
+        },
+        body: JSON.stringify({ prompt: '' }),
+      })
+    );
+    expect(invalid.status).toBe(400);
+    const invalidBody = (await invalid.json()) as { error: { code: string } };
+    expect(invalidBody.error.code).toBe('VALIDATION_ERROR');
+
+    mockedGenerateCustomEpisode.mockResolvedValueOnce({
+      blueprint: { ...VAULT_B2_BLUEPRINT, id: 'custom-space-1', title: 'ยานร้าง B9' },
+      mode: 'demo',
+    });
+
+    const okRes = await generatePost(
+      new Request('http://localhost/api/v1/stories/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-ivoice-api-key': 'sk_studio_y',
+        },
+        body: JSON.stringify({
+          prompt: 'เกม RPG อวกาศ หลุดเข้าไปในยานร้างที่ AI โกหกเรื่องออกซิเจน',
+          theme: 'sci-fi-cyberpunk',
+          durationMinutes: 10,
+        }),
+      })
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get('access-control-allow-origin')).toBe('*');
+    expect(okRes.headers.get('x-ivoice-tenant')).toBe('studio-y');
+    expect(okRes.headers.get('x-ivoice-metered-units')).toBe('1');
+    const okData = (await okRes.json()) as {
+      version: string;
+      mode: string;
+      blueprint: { id: string; title: string };
+    };
+    expect(okData.version).toBe('1');
+    expect(okData.mode).toBe('demo');
+    expect(okData.blueprint.id).toBe('custom-space-1');
+    expect(okData.blueprint.title).toBe('ยานร้าง B9');
   });
 });

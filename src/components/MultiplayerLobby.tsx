@@ -98,6 +98,10 @@ export function MultiplayerLobby({
   const [playerId, setPlayerId] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
+  const [isTogglingReady, setIsTogglingReady] = useState(false);
+  const [confirmForceStartCode, setConfirmForceStartCode] = useState<
+    string | null
+  >(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [needsPasscode, setNeedsPasscode] = useState(false);
@@ -115,6 +119,7 @@ export function MultiplayerLobby({
   const roomRef = useRef<RoomPublicView | null>(room);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const linkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const forceStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     roomRef.current = room;
@@ -124,6 +129,7 @@ export function MultiplayerLobby({
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (linkTimerRef.current) clearTimeout(linkTimerRef.current);
+      if (forceStartTimerRef.current) clearTimeout(forceStartTimerRef.current);
     };
   }, []);
 
@@ -387,6 +393,77 @@ export function MultiplayerLobby({
     }
   };
 
+  const handleToggleReady = async () => {
+    if (!room || !playerId || isTogglingReady || isStarting) return;
+    setError('');
+    setNotice('');
+    setIsTogglingReady(true);
+    await handleUnlockAudio();
+
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(room.code)}`, {
+        method: 'POST',
+        headers: {
+          ...getApiHeaders(),
+          'x-ivoice-player': playerId,
+        },
+        body: JSON.stringify({ action: 'ready' }),
+      });
+
+      if (res.status === 401) {
+        clearStoredPasscode();
+        setNeedsPasscode(true);
+        setIsTogglingReady(false);
+        return;
+      }
+
+      const data = (await res.json()) as {
+        room?: RoomPublicView;
+        error?: string;
+      };
+
+      if (!res.ok || !data.room) {
+        setError(data.error || 'ไม่สามารถอัปเดตสถานะพร้อมได้');
+        setIsTogglingReady(false);
+        return;
+      }
+
+      setRoom(data.room);
+      setIsTogglingReady(false);
+      if (data.room.status !== 'lobby' && !enteredStageRef.current) {
+        enteredStageRef.current = true;
+        onEnterStage(data.room, playerId);
+      }
+    } catch {
+      setError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
+      setIsTogglingReady(false);
+    }
+  };
+
+  const confirmForceStart = Boolean(
+    room?.code && confirmForceStartCode === room.code
+  );
+
+  const handleForceStartClick = () => {
+    if (!room || !playerId || isStarting) return;
+    if (confirmForceStartCode !== room.code) {
+      const armedCode = room.code;
+      setConfirmForceStartCode(armedCode);
+      if (forceStartTimerRef.current) clearTimeout(forceStartTimerRef.current);
+      forceStartTimerRef.current = setTimeout(() => {
+        setConfirmForceStartCode((prev) => (prev === armedCode ? null : prev));
+        forceStartTimerRef.current = null;
+      }, 5000);
+      return;
+    }
+    if (forceStartTimerRef.current) {
+      clearTimeout(forceStartTimerRef.current);
+      forceStartTimerRef.current = null;
+    }
+    setConfirmForceStartCode(null);
+    void handleStartRoom();
+  };
+
   const handleLeaveLobby = async () => {
     const leavingCode = room?.code;
     const leavingPlayerId = playerId;
@@ -456,7 +533,7 @@ export function MultiplayerLobby({
     secretRolesOverride ?? !isCasualTheme(selectedBlueprint.theme);
 
   return (
-    <main className="relative flex min-h-dvh w-full flex-col overflow-hidden bg-background">
+    <main className="relative flex min-h-dvh w-full flex-col overflow-x-hidden bg-background">
       {lobbyBackdrop && (
         <div
           aria-hidden="true"
@@ -622,29 +699,81 @@ export function MultiplayerLobby({
                 </p>
               )}
 
-              <div className="flex flex-col gap-2">
-                <Button
-                  type="button"
-                  variant="default"
-                  className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[240px] sm:self-start"
-                  disabled={isStarting}
-                  onClick={() => void handleStartRoom()}
-                >
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                  {isStarting
-                    ? 'กำลังเริ่มเล่นพร้อมกัน...'
-                    : 'เริ่มเล่นพร้อมกัน'}
-                </Button>
-                {room.players.length < 2 && (
-                  <p className="text-xs text-muted-foreground">
-                    ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม (สูงสุด {room.maxPlayers} คน)
-                    {room.enableSecretRoles !== false
-                      ? ' — บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป'
-                      : ''}
-                    {' '}หรือกดเริ่มได้เลย
-                  </p>
-                )}
-              </div>
+              {(() => {
+                const lobbyReadyCount = room.lobbyReadyCount ?? 0;
+                const selfLobbyReady = Boolean(room.selfLobbyReady);
+                const readyLabel = isTogglingReady
+                  ? 'กำลังอัปเดตสถานะ...'
+                  : selfLobbyReady
+                    ? room.players.length >= 2
+                      ? `พร้อมแล้ว (${lobbyReadyCount}/${room.players.length}) · กดเพื่อยกเลิก`
+                      : 'พร้อมแล้ว · รอเพื่อนเข้าห้อง'
+                    : room.players.length >= 2
+                      ? `พร้อมแล้ว (${lobbyReadyCount}/${room.players.length})`
+                      : 'พร้อมแล้ว';
+                return (
+                  <div className="flex flex-col gap-2">
+                    <Button
+                      type="button"
+                      variant={selfLobbyReady ? 'secondary' : 'default'}
+                      className="h-12 min-h-[48px] w-full sm:w-auto sm:min-w-[240px] sm:self-start"
+                      disabled={isTogglingReady || isStarting}
+                      onClick={() => void handleToggleReady()}
+                    >
+                      <Play className="h-4 w-4" aria-hidden="true" />
+                      {readyLabel}
+                    </Button>
+                    {room.players.length >= 2 ? (
+                      <>
+                        <p className="text-xs text-muted-foreground">
+                          เมื่อทุกคนในห้องกดพร้อมแล้ว เกมจะเริ่มอัตโนมัติ
+                        </p>
+                        {lobbyReadyCount >= 1 &&
+                          lobbyReadyCount < room.players.length && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={isStarting}
+                              onClick={handleForceStartClick}
+                              className={`min-h-[44px] self-start rounded-[2px] border text-xs ${
+                                confirmForceStart
+                                  ? 'border-amber-500/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15'
+                                  : 'border-border/70 text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              {isStarting
+                                ? 'กำลังเริ่มเล่นพร้อมกัน...'
+                                : confirmForceStart
+                                  ? 'กดอีกครั้งเพื่อเริ่มทั้งห้องทันที'
+                                  : `เริ่มเลยโดยไม่รอคนอื่น (${lobbyReadyCount}/${room.players.length})`}
+                            </Button>
+                          )}
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-xs text-muted-foreground">
+                          ส่งรหัส {room.code} ให้เพื่อนเข้าร่วม (สูงสุด {room.maxPlayers} คน)
+                          {room.enableSecretRoles !== false
+                            ? ' — บทบาทลับจะสุ่มแจกเมื่อมีผู้เล่นตั้งแต่ 2 คนขึ้นไป'
+                            : ''}
+                          {' '}หรือกดเริ่มเล่นคนเดียวได้เลย
+                        </p>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isStarting}
+                          onClick={() => void handleStartRoom()}
+                          className="min-h-[44px] self-start rounded-[2px] border border-border/70 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          {isStarting ? 'กำลังเริ่ม...' : 'เริ่มเล่นคนเดียว'}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex flex-col gap-3 md:col-span-5">
@@ -665,13 +794,16 @@ export function MultiplayerLobby({
                   >
                     <div className="flex items-center gap-2.5">
                       <span
-                        className="h-2 w-2 rounded-full bg-accent"
+                        className={`h-2 w-2 rounded-full ${
+                          p.isLobbyReady ? 'bg-accent' : 'bg-zinc-600'
+                        }`}
                         aria-hidden="true"
                       />
                       <span className="text-foreground">{p.name}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       {p.isSelf && <Badge variant="muted">คุณ</Badge>}
+                      {p.isLobbyReady && <Badge variant="spotlight">พร้อม</Badge>}
                     </div>
                   </li>
                 ))}

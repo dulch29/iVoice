@@ -886,6 +886,7 @@ function toPublicView(
       name: p.name,
       isHost: p.isHost,
       hasSubmitted: Boolean(room.pendingActions[p.id]),
+      isLobbyReady: Boolean(room.lobbyReadyIds?.[p.id]),
       isSelf: Boolean(self && p.id === self.id),
       suspectVotes: countsByPublicId[p.publicId] ?? 0,
       partySkill: room.partySkills?.[p.name] ?? null,
@@ -898,6 +899,10 @@ function toPublicView(
     selfHasSubmitted: Boolean(selfPending),
     selfSubmittedText: selfPending?.text ?? null,
     readyCount: Object.keys(room.pendingActions).length,
+    lobbyReadyCount: room.players.filter((p) =>
+      Boolean(room.lobbyReadyIds?.[p.id])
+    ).length,
+    selfLobbyReady: Boolean(self && room.lobbyReadyIds?.[self.id]),
     totalPlayers: room.players.length,
     turnVersion: room.turnVersion,
     gameState: room.gameState,
@@ -962,6 +967,7 @@ export async function createRoom(params: {
       peakTension: initialState.tension,
       currentTurn: blueprint.openingTurn,
       secretWhisper: null,
+      lobbyReadyIds: {},
       enableSecretRoles:
         params.enableSecretRoles ?? !isCasualTheme(blueprint.theme),
       secretRoles: {},
@@ -1103,7 +1109,36 @@ function initSceneMapPlayerPositions(room: MultiplayerRoom): void {
   sceneMap.playerPositions = positions;
 }
 
-export async function startRoom(
+function applyStartRoom(room: MultiplayerRoom, now: number): void {
+  room.status = 'playing';
+  room.lobbyReadyIds = {};
+  room.peakTension = room.gameState.tension;
+  room.secretWhisper = null;
+  room.secretRoles = assignSecretRoles(
+    room.players,
+    room.blueprint,
+    room.enableSecretRoles
+  );
+  room.partySkills = assignPartySkills(
+    room.players.map((p) => p.name),
+    room.blueprint.theme
+  );
+  room.showrunnerNote = null;
+  initSceneMapPlayerPositions(room);
+  room.suspectVotes = {};
+  room.actionTimeline = [];
+  room.turnVersion = 1;
+  room.pendingActions = {};
+  room.lastTurnActions = [];
+  room.transcript = segmentsToTranscript(
+    room.blueprint,
+    room.currentTurn,
+    1
+  ).slice(-MAX_TRANSCRIPT_ENTRIES);
+  room.updatedAt = now;
+}
+
+export async function toggleRoomReady(
   rawCode: string,
   playerId: string
 ): Promise<RoomPublicView> {
@@ -1119,31 +1154,42 @@ export async function startRoom(
     const now = Date.now();
     player.lastSeenAt = now;
 
-    room.status = 'playing';
-    room.peakTension = room.gameState.tension;
-    room.secretWhisper = null;
-    room.secretRoles = assignSecretRoles(
-      room.players,
-      room.blueprint,
-      room.enableSecretRoles
-    );
-    room.partySkills = assignPartySkills(
-      room.players.map((p) => p.name),
-      room.blueprint.theme
-    );
-    room.showrunnerNote = null;
-    initSceneMapPlayerPositions(room);
-    room.suspectVotes = {};
-    room.actionTimeline = [];
-    room.turnVersion = 1;
-    room.pendingActions = {};
-    room.lastTurnActions = [];
-    room.transcript = segmentsToTranscript(
-      room.blueprint,
-      room.currentTurn,
-      1
-    ).slice(-MAX_TRANSCRIPT_ENTRIES);
+    const nextReady: Record<string, boolean> = { ...(room.lobbyReadyIds ?? {}) };
+    if (nextReady[playerId]) {
+      delete nextReady[playerId];
+    } else {
+      nextReady[playerId] = true;
+    }
+    room.lobbyReadyIds = nextReady;
     room.updatedAt = now;
+
+    if (
+      room.players.length >= 2 &&
+      room.players.every((p) => Boolean(nextReady[p.id]))
+    ) {
+      applyStartRoom(room, now);
+    }
+
+    return { save: true, result: toPublicView(room, playerId) };
+  });
+}
+
+export async function startRoom(
+  rawCode: string,
+  playerId: string
+): Promise<RoomPublicView> {
+  return mutateRoom(rawCode, (room) => {
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
+    }
+    if (room.status !== 'lobby') {
+      return { save: false, result: toPublicView(room, playerId) };
+    }
+
+    const now = Date.now();
+    player.lastSeenAt = now;
+    applyStartRoom(room, now);
 
     return { save: true, result: toPublicView(room, playerId) };
   });
@@ -1622,6 +1668,9 @@ export async function leaveRoom(
         }
       }
 
+      if (room.lobbyReadyIds) {
+        delete room.lobbyReadyIds[playerId];
+      }
       if (room.players.length === 0) {
         return {
           save: false,

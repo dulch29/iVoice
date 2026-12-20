@@ -404,7 +404,7 @@ describe('Phase C Stage Regression Tests', () => {
     });
 
     expect(screen.queryByText(/ให้ AI ตัดสิน/)).not.toBeInTheDocument();
-    expect(screen.getByText(/ดำเนินเหตุการณ์ต่อ/)).toBeInTheDocument();
+    expect(screen.getByText(/ข้ามคนที่ยังไม่ส่ง/)).toBeInTheDocument();
   });
 
   it('caches decoded TTS audio immediately on playback start so skip + replay makes 0 extra TTS calls', async () => {

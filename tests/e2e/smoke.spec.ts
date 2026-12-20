@@ -376,6 +376,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
         } as DirectorTurnResponse,
         lastTurnActions: [] as { playerName: string; text: string }[],
         whisperTargetId: null as string | null,
+        readyIds: new Set<string>(),
       };
 
       const buildView = (viewerId: string): RoomPublicView => {
@@ -389,13 +390,14 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
           blueprint: CLUBROOM_404_BLUEPRINT,
           status: state.status,
           turnVersion: state.turnVersion,
-          maxPlayers: 6,
+          maxPlayers: 12,
           players: state.players.map((p) => ({
             publicId: p.publicId,
             name: p.name,
             isHost: p.isHost,
             isSelf: p.id === viewerId,
             hasSubmitted: p.action !== null,
+            isLobbyReady: state.readyIds.has(p.id),
           })),
           isHost: Boolean(viewer?.isHost),
           selfPublicId: viewer?.publicId ?? null,
@@ -406,6 +408,8 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
               ? SECRET_WHISPER
               : null,
           readyCount,
+          lobbyReadyCount: state.readyIds.size,
+          selfLobbyReady: state.readyIds.has(viewerId),
           totalPlayers: state.players.length,
           pendingActionSummaries:
             state.status === 'resolving'
@@ -543,11 +547,25 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
             return;
           }
 
-          // POST /api/rooms/:code -> start / leave
+          // POST /api/rooms/:code -> start / ready / leave
           if (url.pathname === `/api/rooms/${ROOM_CODE}` && method === 'POST') {
             const body = req.postDataJSON() as { action: string };
             if (body.action === 'start') {
               state.status = 'playing';
+              state.readyIds.clear();
+            } else if (body.action === 'ready' && state.status === 'lobby') {
+              if (state.readyIds.has(playerId)) {
+                state.readyIds.delete(playerId);
+              } else {
+                state.readyIds.add(playerId);
+              }
+              if (
+                state.players.length >= 2 &&
+                state.players.every((p) => state.readyIds.has(p.id))
+              ) {
+                state.status = 'playing';
+                state.readyIds.clear();
+              }
             }
             await route.fulfill({
               status: 200,
@@ -591,8 +609,9 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
       await expect(hostPage.getByText('พิม')).toBeVisible();
       await expect(guestPage.getByText('นัท')).toBeVisible();
 
-      // Host starts the room; both transition to MultiplayerStage
-      await hostPage.getByRole('button', { name: 'เริ่มเล่นพร้อมกัน' }).click();
+      // Both players press Ready; room auto-starts and transitions to MultiplayerStage
+      await hostPage.getByRole('button', { name: /พร้อมแล้ว/ }).click();
+      await guestPage.getByRole('button', { name: /พร้อมแล้ว/ }).click();
       await expect(
         hostPage.getByLabel('พิมพ์การกระทำของคุณในเทิร์นนี้')
       ).toBeVisible();

@@ -107,7 +107,13 @@ export function MultiplayerStage({
   const [room, setRoom] = useState<RoomPublicView>(initialRoom);
   const [isSubmittingAction, setIsSubmittingAction] = useState(false);
   const [isForcingResolve, setIsForcingResolve] = useState(false);
+  const [confirmForceResolveTurn, setConfirmForceResolveTurn] = useState<
+    number | null
+  >(null);
   const [isRematching, setIsRematching] = useState(false);
+  const [confirmRematchTurn, setConfirmRematchTurn] = useState<number | null>(
+    null
+  );
   const [isMuted, setIsMuted] = useState(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -154,6 +160,8 @@ export function MultiplayerStage({
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
+  const forceResolveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rematchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const missCountRef = useRef(0);
   const pollDelayRef = useRef(BASE_POLL_INTERVAL_MS);
   const mutationSeqRef = useRef(0);
@@ -676,6 +684,56 @@ export function MultiplayerStage({
   useEffect(() => {
     handleForceResolveRef.current = handleForceResolve;
   }, [handleForceResolve]);
+
+  const confirmForceResolve = confirmForceResolveTurn === room.turnVersion;
+  const confirmRematch = confirmRematchTurn === room.turnVersion;
+
+  useEffect(() => {
+    return () => {
+      if (forceResolveTimerRef.current) clearTimeout(forceResolveTimerRef.current);
+      if (rematchTimerRef.current) clearTimeout(rematchTimerRef.current);
+    };
+  }, []);
+
+  const handleForceResolveClick = () => {
+    if (isForcingResolve || isResolvingRef.current) return;
+    const turn = room.turnVersion;
+    if (confirmForceResolveTurn !== turn) {
+      setConfirmForceResolveTurn(turn);
+      if (forceResolveTimerRef.current) clearTimeout(forceResolveTimerRef.current);
+      forceResolveTimerRef.current = setTimeout(() => {
+        setConfirmForceResolveTurn((prev) => (prev === turn ? null : prev));
+        forceResolveTimerRef.current = null;
+      }, 5000);
+      return;
+    }
+    if (forceResolveTimerRef.current) {
+      clearTimeout(forceResolveTimerRef.current);
+      forceResolveTimerRef.current = null;
+    }
+    setConfirmForceResolveTurn(null);
+    void handleForceResolve();
+  };
+
+  const handleRematchClick = () => {
+    if (isRematching) return;
+    const turn = room.turnVersion;
+    if (confirmRematchTurn !== turn) {
+      setConfirmRematchTurn(turn);
+      if (rematchTimerRef.current) clearTimeout(rematchTimerRef.current);
+      rematchTimerRef.current = setTimeout(() => {
+        setConfirmRematchTurn((prev) => (prev === turn ? null : prev));
+        rematchTimerRef.current = null;
+      }, 5000);
+      return;
+    }
+    if (rematchTimerRef.current) {
+      clearTimeout(rematchTimerRef.current);
+      rematchTimerRef.current = null;
+    }
+    setConfirmRematchTurn(null);
+    void handleRematch();
+  };
 
   const handleRematch = async () => {
     if (isRematching) return;
@@ -1590,10 +1648,12 @@ export function MultiplayerStage({
               primaryActionLabel={
                 isRematching
                   ? 'กำลังเริ่มใหม่...'
-                  : 'เล่นใหม่อีกครั้งพร้อมกัน'
+                  : confirmRematch
+                    ? 'กดอีกครั้งเพื่อเริ่มรอบใหม่ทั้งห้อง'
+                    : 'เล่นใหม่อีกครั้งพร้อมกัน'
               }
               primaryActionDisabled={isRematching}
-              onPrimaryAction={() => void handleRematch()}
+              onPrimaryAction={handleRematchClick}
               secondaryActionLabel="ออกจากห้อง"
               onSecondaryAction={() => void handleLeaveRoom()}
             />
@@ -1806,15 +1866,21 @@ export function MultiplayerStage({
                     {room.readyCount >= 1 && (
                       <Button
                         type="button"
-                        variant="default"
+                        variant="ghost"
                         size="sm"
                         disabled={isForcingResolve}
-                        onClick={() => void handleForceResolve()}
-                        className="min-h-[44px] self-start rounded-[2px]"
+                        onClick={handleForceResolveClick}
+                        className={`min-h-[44px] self-start rounded-[2px] border text-xs ${
+                          confirmForceResolve
+                            ? 'border-amber-500/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15'
+                            : 'border-border/70 text-muted-foreground hover:text-foreground'
+                        }`}
                       >
                         {isForcingResolve
                           ? 'กำลังดำเนินเหตุการณ์...'
-                          : 'ดำเนินเหตุการณ์ต่อ'}
+                          : confirmForceResolve
+                            ? `กดอีกครั้งเพื่อข้ามเพื่อนที่เหลือ (${room.readyCount}/${room.totalPlayers})`
+                            : `ข้ามคนที่ยังไม่ส่ง (${room.readyCount}/${room.totalPlayers} พร้อมแล้ว)`}
                       </Button>
                     )}
                   </div>
@@ -1860,15 +1926,21 @@ export function MultiplayerStage({
                     {room.readyCount >= 1 && (
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         disabled={isForcingResolve}
-                        onClick={() => void handleForceResolve()}
-                        className="min-h-[44px] self-start rounded-[2px] text-xs"
+                        onClick={handleForceResolveClick}
+                        className={`min-h-[44px] self-start rounded-[2px] border text-xs ${
+                          confirmForceResolve
+                            ? 'border-amber-500/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15'
+                            : 'border-border/70 text-muted-foreground hover:text-foreground'
+                        }`}
                       >
                         {isForcingResolve
                           ? 'กำลังดำเนินเหตุการณ์...'
-                          : `ดำเนินเหตุการณ์ต่อ (${room.readyCount}/${room.totalPlayers} พร้อมแล้ว)`}
+                          : confirmForceResolve
+                            ? `กดอีกครั้งเพื่อข้ามเพื่อนที่เหลือ (${room.readyCount}/${room.totalPlayers})`
+                            : `ข้ามคนที่ยังไม่ส่ง (${room.readyCount}/${room.totalPlayers} พร้อมแล้ว)`}
                       </Button>
                     )}
                   </>

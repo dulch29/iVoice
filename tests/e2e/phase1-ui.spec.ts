@@ -341,7 +341,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     await page.getByRole('button', { name: 'สร้างห้อง' }).click();
 
     await expect(page.getByTestId('room-code')).toHaveText(ROOM_CODE);
-    await page.getByRole('button', { name: 'เริ่มเล่นพร้อมกัน' }).click();
+    await page.getByRole('button', { name: /พร้อมแล้ว/ }).click();
 
     // SecretRoleReveal modal appears immediately on entry
     const roleDialog = page.getByRole('dialog');

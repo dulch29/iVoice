@@ -91,6 +91,8 @@ export interface MultiplayerRoom {
   enableSecretRoles?: boolean;
   /** Secret role per player.id (server-side only; never leaked to other players while playing). */
   secretRoles?: Record<string, PlayerSecretRole>;
+  /** Lobby ready check keyed by player.id -> true. */
+  lobbyReadyIds?: Record<string, boolean>;
   /** Assigned party skill per player.name (server-side + public self/player view). */
   partySkills?: Record<string, PartySkill>;
   /** Concise AI showrunner note generated asynchronously after each resolved turn. */
@@ -112,6 +114,7 @@ export interface RoomPublicPlayer {
   name: string;
   isHost: boolean;
   hasSubmitted: boolean;
+  isLobbyReady?: boolean;
   isSelf: boolean;
   suspectVotes?: number;
   partySkill?: PartySkill | null;
@@ -132,6 +135,8 @@ export interface RoomPublicView {
   selfHasSubmitted: boolean;
   selfSubmittedText: string | null;
   readyCount: number;
+  lobbyReadyCount?: number;
+  selfLobbyReady?: boolean;
   totalPlayers: number;
   turnVersion: number;
   gameState: GameState;

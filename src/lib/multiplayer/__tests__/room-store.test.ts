@@ -47,6 +47,7 @@ import {
   setRoomStorageAdapterForTests,
   startRoom,
   submitRoomAction,
+  toggleRoomReady,
 } from '../room-store';
 import type { MultiplayerRoom } from '../types';
 
@@ -689,6 +690,44 @@ describe('multiplayer/room-store', () => {
         status: 403,
         code: 'NOT_IN_ROOM',
       });
+    });
+  });
+
+  describe('lobby ready check', () => {
+    it('toggles ready state without auto-starting in a 1-player room', async () => {
+      const created = await createRoom({
+        hostName: 'ผู้สร้าง',
+        storyId: 'clubroom-404',
+      });
+
+      const ready1 = await toggleRoomReady(created.code, created.playerId);
+      expect(ready1.status).toBe('lobby');
+      expect(ready1.lobbyReadyCount).toBe(1);
+      expect(ready1.selfLobbyReady).toBe(true);
+      expect(ready1.players[0]?.isLobbyReady).toBe(true);
+
+      const unready1 = await toggleRoomReady(created.code, created.playerId);
+      expect(unready1.status).toBe('lobby');
+      expect(unready1.lobbyReadyCount).toBe(0);
+      expect(unready1.selfLobbyReady).toBe(false);
+      expect(unready1.players[0]?.isLobbyReady).toBe(false);
+    });
+
+    it('auto-starts the room once all players in a 2+ player room are ready', async () => {
+      const created = await createRoom({
+        hostName: 'นัท',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'พิม');
+
+      const afterP1 = await toggleRoomReady(created.code, created.playerId);
+      expect(afterP1.status).toBe('lobby');
+      expect(afterP1.lobbyReadyCount).toBe(1);
+
+      const afterP2 = await toggleRoomReady(created.code, p2.playerId);
+      expect(afterP2.status).toBe('playing');
+      expect(afterP2.turnVersion).toBe(1);
+      expect(afterP2.lobbyReadyCount).toBe(0);
     });
   });
 });

@@ -15,6 +15,7 @@ import {
   SDK_VERSION,
 } from '@/lib/sdk/protocol';
 import {
+  checkPluginLicenseGate,
   getEnvLimit,
   guardApiRequest,
   readJsonBodyWithLimit,
@@ -31,7 +32,7 @@ const TurnRequestSchema = z.object({
   choiceIndex: z.number().int().min(0).max(10).optional(),
   customBlueprint: StoryBlueprintSchema.optional(),
   hostContext: HostContextSchema.optional(),
-  playerNames: z.array(z.string().trim().min(1).max(24)).max(4).optional(),
+  playerNames: z.array(z.string().trim().min(1).max(24)).max(12).optional(),
   state: z.object({
     storyId: z.string(),
     clockTime: z.string(),
@@ -72,6 +73,11 @@ export async function POST(request: Request) {
     limit: getEnvLimit('IVOICE_RATE_LIMIT_V1_TURN', 30),
   });
   if (blocked) return withCors(request, blocked);
+
+  const license = checkPluginLicenseGate(request);
+  if (!license.authorized && license.response) {
+    return withCors(request, license.response);
+  }
 
   try {
     const bodyResult = await readJsonBodyWithLimit(request, 64 * 1024);
@@ -127,12 +133,15 @@ export async function POST(request: Request) {
     const nextState = applyTurnToGameState(prevState, turn, playerInput);
     const events = extractSdkGameEvents(prevState, nextState, turn, blueprint);
 
-    return sdkJson(request, {
+    const response = sdkJson(request, {
       version: SDK_VERSION,
       state: nextState,
       turn,
       events,
     });
+    response.headers.set('X-iVoice-Tenant', license.tenantId ?? 'dev-open');
+    response.headers.set('X-iVoice-Metered-Units', '1');
+    return response;
   } catch (error) {
     console.error('[API /v1/sessions/turn] Error:', error);
     return sdkError(

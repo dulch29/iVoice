@@ -30,6 +30,14 @@ function hasEdge(edges: SceneMapEdge[], a: string, b: string): boolean {
   );
 }
 
+function isEdgeBlocked(edges: SceneMapEdge[], a: string, b: string): boolean {
+  return edges.some(
+    (edge) =>
+      edge.blocked === true &&
+      ((edge.from === a && edge.to === b) || (edge.from === b && edge.to === a))
+  );
+}
+
 function ensureEdge(edges: SceneMapEdge[], a: string, b: string): void {
   if (!a || !b || a === b) return;
   if (!hasEdge(edges, a, b)) {
@@ -43,6 +51,9 @@ export function cloneSceneMap(map: SceneMapState): SceneMapState {
     nodes: map.nodes.map((node) => ({ ...node })),
     edges: map.edges.map((edge) => ({ ...edge })),
     items: map.items.map((item) => ({ ...item })),
+    ...(map.playerPositions !== undefined
+      ? { playerPositions: { ...map.playerPositions } }
+      : {}),
     ...(map.threatNodeId !== undefined ? { threatNodeId: map.threatNodeId } : {}),
     ...(map.scoutNodeId !== undefined ? { scoutNodeId: map.scoutNodeId } : {}),
     ...(map.scoutNote !== undefined ? { scoutNote: map.scoutNote } : {}),
@@ -163,22 +174,9 @@ export function applyMapDelta(
   }
 
   const nodeIds = new Set(next.nodes.map((n) => n.id));
+  const prevCurrentNodeId = prev.currentNodeId;
 
-  // 2. Move currentNodeId
-  if (delta?.moveToNodeId) {
-    const targetId = delta.moveToNodeId.trim();
-    const targetNode = next.nodes.find((n) => n.id === targetId);
-    if (targetNode) {
-      const prevNodeId = next.currentNodeId;
-      targetNode.status = 'visited';
-      next.currentNodeId = targetNode.id;
-      if (prevNodeId !== targetNode.id && nodeIds.has(prevNodeId)) {
-        ensureEdge(next.edges, prevNodeId, targetNode.id);
-      }
-    }
-  }
-
-  // 3. Block / unblock edge
+  // 2. Block / unblock edge BEFORE moving so unblocking + moving in the same turn works
   if (delta?.blockEdge) {
     const from = delta.blockEdge.from.trim();
     const to = delta.blockEdge.to.trim();
@@ -190,6 +188,54 @@ export function applyMapDelta(
       );
       if (edge) {
         edge.blocked = blocked;
+      }
+    }
+  }
+
+  // 3. Move currentNodeId (reject if edge between currentNodeId and targetId is blocked)
+  if (delta?.moveToNodeId) {
+    const targetId = delta.moveToNodeId.trim();
+    const targetNode = next.nodes.find((n) => n.id === targetId);
+    if (targetNode) {
+      const prevNodeId = next.currentNodeId;
+      if (
+        prevNodeId === targetNode.id ||
+        !isEdgeBlocked(next.edges, prevNodeId, targetNode.id)
+      ) {
+        targetNode.status = 'visited';
+        next.currentNodeId = targetNode.id;
+        if (prevNodeId !== targetNode.id && nodeIds.has(prevNodeId)) {
+          ensureEdge(next.edges, prevNodeId, targetNode.id);
+        }
+      }
+    }
+  }
+
+  // 3b. Individual player moves
+  if (delta?.playerMoves) {
+    for (const [rawPlayer, rawTargetId] of Object.entries(delta.playerMoves)) {
+      const player = rawPlayer.trim();
+      const targetId = rawTargetId?.trim();
+      if (!player || !targetId) continue;
+
+      const targetNode = next.nodes.find((n) => n.id === targetId);
+      if (!targetNode) continue;
+
+      const fromNodeId = next.playerPositions?.[player] ?? prevCurrentNodeId;
+      if (
+        fromNodeId !== targetNode.id &&
+        isEdgeBlocked(next.edges, fromNodeId, targetNode.id)
+      ) {
+        continue;
+      }
+
+      next.playerPositions = {
+        ...(next.playerPositions ?? {}),
+        [player]: targetNode.id,
+      };
+      targetNode.status = 'visited';
+      if (fromNodeId !== targetNode.id && nodeIds.has(fromNodeId)) {
+        ensureEdge(next.edges, fromNodeId, targetNode.id);
       }
     }
   }

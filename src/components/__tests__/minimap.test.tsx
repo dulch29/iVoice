@@ -7,6 +7,10 @@ import { StageHeader } from '@/components/stage/StageHeader';
 import { VisualModeToggle } from '@/components/stage/VisualModeToggle';
 import { resolveEndingSfx } from '@/components/stage/useVoicePlayback';
 import { getGameOptions, updateGameOptions } from '@/lib/storage/options';
+import {
+  DEFAULT_CUSTOM_BACKGROUND,
+  getStoryBackgroundImage,
+} from '@/stories/registry';
 import type { SceneMapState } from '@/stories/types';
 
 function makeSceneMap(overrides?: Partial<SceneMapState>): SceneMapState {
@@ -352,5 +356,81 @@ describe('MinimalMinimap, StageHeader visualMode toggle, and options persistence
   it('resolveEndingSfx returns ending_sting_relief for banish_widow_true even at high tension', () => {
     expect(resolveEndingSfx('banish_widow_true', 95)).toBe('ending_sting_relief');
     expect(resolveEndingSfx('widow_trapped_bad', 95)).toBe('ending_sting_dark');
+  });
+
+  it('renders numbered dynamic zone tiles (1, 2...), kind labels, and quest strip', () => {
+    const { container } = render(
+      <MinimalMinimap
+        sceneMap={makeSceneMap()}
+        theme="fantasy-isekai"
+        questText="กู้ระเบิดเวลาในห้องแล็บภายใน 5 นาที"
+        minutesLeft={5}
+        defaultExpanded
+      />
+    );
+
+    expect(screen.getByText('QUEST')).toBeInTheDocument();
+    expect(
+      screen.getByText('กู้ระเบิดเวลาในห้องแล็บภายใน 5 นาที')
+    ).toBeInTheDocument();
+    expect(screen.getByText('เหลือ 5 นาที')).toBeInTheDocument();
+
+    expect(screen.getByTestId('minimap-zone-canvas')).toBeInTheDocument();
+    expect(screen.queryByTestId('minimap-pixel-bg')).not.toBeInTheDocument();
+
+    const svg = container.querySelector('svg[data-testid="minimap-svg"]')!;
+    expect(svg.querySelectorAll('rect').length).toBeGreaterThanOrEqual(4);
+    expect(svg.textContent).toContain('1');
+    expect(svg.textContent).toContain('2');
+    expect(svg.textContent).toContain('กลางแจ้ง');
+    expect(svg.textContent).toContain('ห้อง');
+    expect(svg.textContent).toContain('ปากทางสวนยาง');
+    expect(svg.textContent).toContain('กระท่อมรีดยาง');
+  });
+
+  it('uses DEFAULT_CUSTOM_BACKGROUND for any custom-* story regardless of theme or ambience', () => {
+    expect(
+      getStoryBackgroundImage({
+        id: 'custom-horror-1',
+        theme: 'classic-horror',
+        ambience: 'room',
+      })
+    ).toBe(DEFAULT_CUSTOM_BACKGROUND);
+  });
+
+  it('renders per-player initial pins on map tiles and quest item counter badge in header', () => {
+    const splitMap = makeSceneMap({
+      items: [
+        {
+          id: 'item_key',
+          name: 'กุญแจห้อง',
+          nodeId: 'shack',
+          status: 'carried',
+        },
+        {
+          id: 'item_fuse',
+          name: 'ฟิวส์สำรอง',
+          nodeId: 'rubber_shed',
+          status: 'spotted',
+        },
+      ],
+      playerPositions: {
+        นัท: 'entrance',
+        Alice: 'shack',
+        Bob: 'shack',
+      },
+    });
+
+    const { container } = render(
+      <MinimalMinimap sceneMap={splitMap} defaultExpanded />
+    );
+
+    const badge = screen.getByTestId('minimap-quest-items-badge');
+    expect(badge).toHaveTextContent('ไอเทมเควส 1/2');
+
+    const svg = container.querySelector('svg[data-testid="minimap-svg"]')!;
+    expect(svg.textContent).toContain('น');
+    expect(svg.textContent).toContain('A');
+    expect(svg.textContent).toContain('B');
   });
 });

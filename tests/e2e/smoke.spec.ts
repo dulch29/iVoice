@@ -82,7 +82,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
     await page.goto('/');
 
     await expect(page.getByRole('heading', { name: 'iVoice' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'เริ่มฟังเทป' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'เริ่มเล่น' })).toBeVisible();
 
     await maybeScreenshot(page, 'desktop-start.png');
 
@@ -105,19 +105,19 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
       focusInfo?.boxShadow !== 'none' || focusInfo?.outlineStyle !== 'none'
     ).toBe(true);
 
-    // Open Mode panel and verify clean mode options (no redundant episode dropdown)
-    await page.getByRole('button', { name: /Mode/i }).click();
-    const modeRegion = page.getByRole('region', { name: /Mode/i });
-    await expect(modeRegion).toBeVisible();
-    await expect(modeRegion.locator('#mode-episode-switcher')).toHaveCount(0);
+    // Direct Co-op and Driving Mode controls on Title Screen + Episodes overlay open/close
     await expect(
-      modeRegion.getByRole('button', { name: /Solo/i })
+      page.getByRole('button', { name: /Co-op/i })
     ).toBeVisible();
     await expect(
-      modeRegion.getByRole('button', { name: /Co-op/i })
+      page.getByRole('button', { name: /Driving Mode/i })
     ).toBeVisible();
-    await modeRegion.getByRole('button', { name: 'กลับ' }).click();
-    await expect(modeRegion).toBeHidden();
+
+    await page.getByRole('button', { name: /Episodes/i }).click();
+    const episodesRegion = page.getByRole('region', { name: /Episodes/i });
+    await expect(episodesRegion).toBeVisible();
+    await episodesRegion.getByRole('button', { name: 'กลับ' }).click();
+    await expect(episodesRegion).toBeHidden();
 
     // Open Options panel and close cleanly via Escape
     await page.getByRole('button', { name: /Options/i }).click();
@@ -126,7 +126,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
     await expect(optionsRegion.locator('#opt-volume')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(optionsRegion).toBeHidden();
-    await expect(page.getByRole('button', { name: 'เริ่มฟังเทป' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'เริ่มเล่น' })).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
   });
@@ -143,7 +143,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
     );
     expect(startOverflow).toBeLessThanOrEqual(390);
 
-    const startBtn = page.getByRole('button', { name: 'เริ่มฟังเทป' });
+    const startBtn = page.getByRole('button', { name: 'เริ่มเล่น' });
     await expect(startBtn).toBeVisible();
     const startBox = await startBtn.boundingBox();
     expect(startBox).not.toBeNull();
@@ -266,7 +266,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
     });
 
     await page.goto('/');
-    await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
+    await page.getByRole('button', { name: 'เริ่มเล่น' }).click();
 
     const firstChoiceLabel = RUBBER_PLANTATION_BLUEPRINT.openingTurn.choices[0].label;
     await expect(
@@ -376,6 +376,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
         } as DirectorTurnResponse,
         lastTurnActions: [] as { playerName: string; text: string }[],
         whisperTargetId: null as string | null,
+        readyIds: new Set<string>(),
       };
 
       const buildView = (viewerId: string): RoomPublicView => {
@@ -389,13 +390,14 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
           blueprint: CLUBROOM_404_BLUEPRINT,
           status: state.status,
           turnVersion: state.turnVersion,
-          maxPlayers: 4,
+          maxPlayers: 12,
           players: state.players.map((p) => ({
             publicId: p.publicId,
             name: p.name,
             isHost: p.isHost,
             isSelf: p.id === viewerId,
             hasSubmitted: p.action !== null,
+            isLobbyReady: state.readyIds.has(p.id),
           })),
           isHost: Boolean(viewer?.isHost),
           selfPublicId: viewer?.publicId ?? null,
@@ -406,6 +408,8 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
               ? SECRET_WHISPER
               : null,
           readyCount,
+          lobbyReadyCount: state.readyIds.size,
+          selfLobbyReady: state.readyIds.has(viewerId),
           totalPlayers: state.players.length,
           pendingActionSummaries:
             state.status === 'resolving'
@@ -543,11 +547,25 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
             return;
           }
 
-          // POST /api/rooms/:code -> start / leave
+          // POST /api/rooms/:code -> start / ready / leave
           if (url.pathname === `/api/rooms/${ROOM_CODE}` && method === 'POST') {
             const body = req.postDataJSON() as { action: string };
             if (body.action === 'start') {
               state.status = 'playing';
+              state.readyIds.clear();
+            } else if (body.action === 'ready' && state.status === 'lobby') {
+              if (state.readyIds.has(playerId)) {
+                state.readyIds.delete(playerId);
+              } else {
+                state.readyIds.add(playerId);
+              }
+              if (
+                state.players.length >= 2 &&
+                state.players.every((p) => state.readyIds.has(p.id))
+              ) {
+                state.status = 'playing';
+                state.readyIds.clear();
+              }
             }
             await route.fulfill({
               status: 200,
@@ -574,9 +592,8 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
       await attachRoomRoutes(hostPage);
       await attachRoomRoutes(guestPage);
 
-      // Host opens Mode -> Co-op -> creates room
+      // Host opens Co-op -> creates room
       await hostPage.goto('/');
-      await hostPage.getByRole('button', { name: /Mode/i }).click();
       await hostPage.getByRole('button', { name: /Co-op/i }).click();
       await hostPage.locator('#mp-host-name').fill('นัท');
       await hostPage.getByRole('button', { name: 'สร้างห้อง' }).click();
@@ -588,12 +605,13 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
       await guestPage.locator('#mp-join-name').fill('พิม');
       await guestPage.getByRole('button', { name: 'เข้าร่วมห้อง' }).click();
 
-      // Both see 2/4 players in waiting room
+      // Both see 2/6 players in waiting room
       await expect(hostPage.getByText('พิม')).toBeVisible();
       await expect(guestPage.getByText('นัท')).toBeVisible();
 
-      // Host starts the room; both transition to MultiplayerStage
-      await hostPage.getByRole('button', { name: 'เริ่มฟังเทปพร้อมกัน' }).click();
+      // Both players press Ready; room auto-starts and transitions to MultiplayerStage
+      await hostPage.getByRole('button', { name: /พร้อมแล้ว/ }).click();
+      await guestPage.getByRole('button', { name: /พร้อมแล้ว/ }).click();
       await expect(
         hostPage.getByLabel('พิมพ์การกระทำของคุณในเทิร์นนี้')
       ).toBeVisible();
@@ -616,7 +634,7 @@ test.describe('iVoice E2E Smoke Suite (Zero Paid API Spend)', () => {
 
       // Verify TurnProcessingBeat renders during resolution
       await expect(
-        guestPage.getByText('กำลังดำเนินเหตุการณ์', { exact: true })
+        guestPage.getByRole('status').filter({ hasText: 'รับคำสั่งแล้ว' })
       ).toBeVisible();
 
       // Verify turn resolves to turnVersion 2 on both players

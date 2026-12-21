@@ -20,16 +20,38 @@ export interface StorySummary {
   title: string;
   subtitle: string;
   theme?: StoryTheme;
+  backgroundImage?: string;
   endingIds: string[];
 }
 
 export const STORY_THEME_LABELS: Record<StoryTheme, string> = {
-  'classic-horror': 'Classic Horror',
-  'psychological-horror': 'Psychological Horror',
+  'fantasy-isekai': 'ต่างโลก / แฟนตาซี',
+  'action-shonen': 'แอ็กชัน / โชเน็น',
+  'sci-fi-cyberpunk': 'ไซไฟ / โลกอนาคต',
+  'romcom-drama': 'รักวุ่น / ดราม่า',
+  'slice-of-life': 'ชีวิตประจำวัน / โรงเรียน',
+  'chaos-meme': 'แนวกาว / ปั่นสุดขีด',
+  'panic-comedy': 'Panic Chaos',
   mystery: 'Mystery',
   'social-thriller': 'Social Thriller',
-  'panic-comedy': 'Panic Chaos',
+  'classic-horror': 'Classic Horror',
+  'psychological-horror': 'Psychological Horror',
+  custom: 'อื่นๆ (ระบุเอง)',
 };
+
+export const CASUAL_THEMES: ReadonlySet<StoryTheme> = new Set<StoryTheme>([
+  'fantasy-isekai',
+  'action-shonen',
+  'sci-fi-cyberpunk',
+  'romcom-drama',
+  'slice-of-life',
+  'chaos-meme',
+  'custom',
+]);
+
+export function isCasualTheme(theme?: StoryTheme | null): boolean {
+  return Boolean(theme && CASUAL_THEMES.has(theme));
+}
 
 export function getStoryById(id: string): StoryBlueprint | undefined {
   return Object.hasOwn(STORIES, id) ? STORIES[id] : undefined;
@@ -44,11 +66,23 @@ export function getStoryOrDefault(id?: string): StoryBlueprint {
 }
 
 export const DEFAULT_MENU_BACKGROUND = '/images/menu-bg.jpg';
+export const DEFAULT_CUSTOM_BACKGROUND = '/images/bg-custom-story.jpg';
 
 export function getStoryBackgroundImage(
-  story?: Pick<StoryBlueprint, 'backgroundImage' | 'ambience'> | null
+  story?:
+    | (Pick<StoryBlueprint, 'backgroundImage' | 'ambience' | 'theme'> & {
+        id?: string;
+      })
+    | null
 ): string {
   if (story?.backgroundImage) return story.backgroundImage;
+  if (
+    story?.id?.startsWith('custom-') ||
+    isCasualTheme(story?.theme) ||
+    story?.ambience === 'silent'
+  ) {
+    return DEFAULT_CUSTOM_BACKGROUND;
+  }
   if (story?.ambience === 'car') return '/images/bg-highway-2am.jpg';
   if (story?.ambience === 'condo') return '/images/bg-apartment-904.jpg';
   if (story?.ambience === 'forest') return '/images/rubber-house/canal-boat.jpg';
@@ -56,7 +90,12 @@ export function getStoryBackgroundImage(
 }
 
 export function getSceneBackgroundImage(
-  story?: Pick<StoryBlueprint, 'backgroundImage' | 'ambience' | 'locationImages'> | null,
+  story?:
+    | (Pick<
+        StoryBlueprint,
+        'backgroundImage' | 'ambience' | 'locationImages' | 'theme'
+      > & { id?: string })
+    | null,
   sceneMap?: SceneMapState | null
 ): string {
   if (sceneMap && story?.locationImages) {
@@ -75,6 +114,7 @@ export function listStorySummaries(): StorySummary[] {
     title: story.title,
     subtitle: story.subtitle,
     theme: story.theme,
+    backgroundImage: getStoryBackgroundImage(story),
     endingIds: story.endings.map((ending) => ending.id),
   }));
 }

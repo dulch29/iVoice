@@ -336,6 +336,11 @@ export class HorrorAudioEngine {
     if (this.ambientProfile === profile) return;
     this.ambientProfile = profile;
     this.applyAtmosphereLevels();
+    if (profile === 'silent') {
+      this.stopRainBed();
+      this.stopHeartbeat();
+      return;
+    }
     if (this.ambienceReady) void this.startRainBed();
   }
 
@@ -816,6 +821,16 @@ export class HorrorAudioEngine {
     const now = this.ctx.currentTime;
     const ratio = this.tension / 100;
 
+    // Silent profile (casual/comedy/fantasy stories) mutes horror drone & ambient bed
+    if (this.ambientProfile === 'silent') {
+      this.smoothParam(this.droneGain.gain, 0, 0.25, now);
+      this.smoothParam(this.ambientGain.gain, 0, 0.25, now);
+      if (this.ambientFilter) {
+        this.smoothParam(this.ambientFilter.frequency, 18000, 0.25, now);
+      }
+      return;
+    }
+
     // Condo uses subtle room tone; forest uses gentle nocturnal drone; room/car build eerie sub-bass contrast
     const droneTarget =
       this.ambientProfile === 'condo'
@@ -882,7 +897,13 @@ export class HorrorAudioEngine {
   }
 
   private syncHeartbeatSchedule(): void {
-    if (this.tension < 65 || typeof window === 'undefined' || this.speaking || this.listening) {
+    if (
+      this.ambientProfile === 'silent' ||
+      this.tension < 65 ||
+      typeof window === 'undefined' ||
+      this.speaking ||
+      this.listening
+    ) {
       this.stopHeartbeat();
       return;
     }

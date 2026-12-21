@@ -132,7 +132,7 @@ function makeRoom(overrides?: Partial<RoomPublicView>): RoomPublicView {
         isSelf: false,
       },
     ],
-    maxPlayers: 4,
+    maxPlayers: 6,
     isHost: true,
     selfPublicId: 'p1',
     selfHasSubmitted: false,
@@ -347,17 +347,15 @@ describe('Phase 1 QA Regression & Component Suite', () => {
       render(<GameStage />);
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'เริ่มฟังเทป' }));
+        fireEvent.click(screen.getByRole('button', { name: 'เริ่มเล่น' }));
         await vi.advanceTimersByTimeAsync(50);
       });
 
-      // Audio is playing -> StageActionBar must be hidden
+      // Audio is playing -> StageActionBar must be hidden, Cinema Beat 1 status visible
       expect(
         screen.queryByLabelText('พิมพ์สิ่งที่คุณจะพูดหรือทำ')
       ).not.toBeInTheDocument();
-      expect(
-        screen.getByText(/กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบนเพื่อตอบโต้ทันที/)
-      ).toBeInTheDocument();
+      expect(screen.getByText('กำลังเล่าเรื่อง')).toBeInTheDocument();
 
       // Clicking "ข้ามเสียง" reveals StageActionBar immediately
       await act(async () => {
@@ -629,15 +627,16 @@ describe('Phase 1 QA Regression & Component Suite', () => {
       render(<GameStage />);
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'เริ่มฟังเทป' }));
+        fireEvent.click(screen.getByRole('button', { name: 'เริ่มเล่น' }));
         await vi.advanceTimersByTimeAsync(50);
       });
 
-      // StageActionBar is hidden during playback, but Minimap item button is clickable
+      // StageActionBar is hidden during playback, open Diegetic Pause Overlay Map to pick an item
       expect(
         screen.queryByLabelText('พิมพ์สิ่งที่คุณจะพูดหรือทำ')
       ).not.toBeInTheDocument();
 
+      fireEvent.click(screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' }));
       fireEvent.click(screen.getByTestId('minimap-item-item_flashlight'));
 
       // Skip audio -> StageActionBar mounts and focuses input with pre-filled text
@@ -650,10 +649,11 @@ describe('Phase 1 QA Regression & Component Suite', () => {
       expect(input.value).toBe('เก็บไฟฉายกันน้ำ');
       expect(input).toHaveFocus();
 
-      // Blur and click adjacent minimap node while StageActionBar is mounted -> updates & refocuses
+      // Blur and open Map overlay again while StageActionBar is mounted -> updates & refocuses on node click
       input.blur();
       expect(input).not.toHaveFocus();
 
+      fireEvent.click(screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' }));
       fireEvent.click(screen.getByTestId('minimap-move-riverbank'));
       expect(input.value).toBe('เดินไปที่ริมตลิ่งป่ายาง');
       expect(input).toHaveFocus();
@@ -782,6 +782,38 @@ describe('Phase 1 QA Regression & Component Suite', () => {
 
       fireEvent.click(saboteurBtn);
       expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('8. StageHeader Popover Layer & Volume Slider Focus Ring', () => {
+    it('elevates StageHeader above z-20 stage cards and adds focus-visible ring to the volume slider', () => {
+      render(
+        <StageHeader
+          clockTime="23:45"
+          episodeTitle="บ้านร้างในป่ายาง"
+          locationLabel="ห้องโถง"
+          backLabel="กลับ"
+          backAriaLabel="กลับหน้าเมนูหลัก"
+          tension={35}
+          isLiveIndicatorActive={true}
+          cluesCount={0}
+          clueFlash={false}
+          showNotes={false}
+          isMuted={false}
+          masterVolume={0.8}
+          onBack={vi.fn()}
+          onToggleNotes={vi.fn()}
+          onToggleMute={vi.fn()}
+          onVolumeChange={vi.fn()}
+        />
+      );
+
+      const header = screen.getByRole('banner');
+      expect(header.className).toContain('z-30');
+
+      fireEvent.click(screen.getByRole('button', { name: 'ปรับระดับเสียง' }));
+      const slider = screen.getByRole('slider', { name: 'ระดับเสียงหลัก' });
+      expect(slider.className).toContain('focus-visible:ring-2');
     });
   });
 });

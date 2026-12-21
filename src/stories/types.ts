@@ -61,14 +61,21 @@ export type VoiceProviderType =
   | 'gtts'
   | 'browser';
 
-export type AmbientProfile = 'room' | 'car' | 'condo' | 'forest';
+export type AmbientProfile = 'room' | 'car' | 'condo' | 'forest' | 'silent';
 
 export type StoryTheme =
   | 'classic-horror'
   | 'psychological-horror'
   | 'mystery'
   | 'social-thriller'
-  | 'panic-comedy';
+  | 'panic-comedy'
+  | 'fantasy-isekai'
+  | 'action-shonen'
+  | 'sci-fi-cyberpunk'
+  | 'romcom-drama'
+  | 'slice-of-life'
+  | 'chaos-meme'
+  | 'custom';
 
 export type NarrativeFrame = 'storyline' | 'diverged';
 
@@ -119,11 +126,31 @@ export interface SceneMapItem {
   hint?: string;
 }
 
+export type ActionOutcomeTier = 'critical' | 'success' | 'mixed' | 'chaos_fail';
+
+export interface PartySkill {
+  id: string;
+  title: string;
+  bonusHint: string;
+  keywords: string[];
+}
+
+export interface PlayerActionOutcome {
+  playerName: string;
+  roll: number;
+  bonus?: number;
+  tier: ActionOutcomeTier;
+  tag: string;
+  brokeRule?: boolean;
+  comboWith?: string;
+}
+
 export interface SceneMapState {
   currentNodeId: string;
   nodes: SceneMapNode[];
   edges: SceneMapEdge[];
   items: SceneMapItem[];
+  playerPositions?: Record<string, string>;
   threatNodeId?: string;
   scoutNodeId?: string;
   scoutNote?: string;
@@ -131,6 +158,7 @@ export interface SceneMapState {
 
 export interface SceneMapDelta {
   moveToNodeId?: string;
+  playerMoves?: Record<string, string>;
   discoverNodes?: Array<{
     id: string;
     label: string;
@@ -214,6 +242,7 @@ export interface GameState {
   inkStateJson?: string;
   crisisCount?: number;
   whisperCount?: number;
+  actionOutcomes?: PlayerActionOutcome[];
   ended: boolean;
   endingId?: string;
   endingTitle?: string;
@@ -249,6 +278,7 @@ export interface DirectorTurnResponse {
   inkStateJson?: string;
   crisisCount?: number;
   whisperCount?: number;
+  actionOutcomes?: PlayerActionOutcome[];
   ended: boolean;
   endingId?: string;
   endingTitle?: string;
@@ -286,6 +316,7 @@ export interface StoryBlueprint {
   title: string;
   subtitle: string;
   theme?: StoryTheme;
+  customTheme?: string;
   goal?: string;
   deadline?: string;
   containment?: string;

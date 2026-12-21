@@ -121,7 +121,7 @@ export function TurnProcessingBeat({
 
   return (
     <div
-      className="w-full space-y-3 rounded-md border border-border bg-[#111114] p-4 text-left"
+      className="w-full space-y-3 rounded-md border border-border bg-card p-4 text-left"
       role="status"
       aria-live="polite"
     >
@@ -155,7 +155,7 @@ export function TurnProcessingBeat({
       </div>
 
       {actions && actions.length > 0 && (
-        <div className="border-l-2 border-red-700 bg-[#09090B] px-3 py-2">
+        <div className="border-l-2 border-red-700 bg-background px-3 py-2">
           <ul className="space-y-1 text-xs">
             {actions.map((action, idx) => (
               <li

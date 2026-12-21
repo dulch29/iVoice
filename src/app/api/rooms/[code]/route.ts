@@ -8,6 +8,7 @@ import {
   resolveRoomTurn,
   RoomError,
   startRoom,
+  toggleRoomReady,
 } from '@/lib/multiplayer/room-store';
 import {
   getEnvLimit,
@@ -23,7 +24,7 @@ const ROOM_POLL_HEADERS = {
 };
 
 const RoomControlSchema = z.object({
-  action: z.enum(['start', 'resolve', 'rematch', 'leave', 'vote']),
+  action: z.enum(['start', 'ready', 'resolve', 'rematch', 'leave', 'vote']),
   playerId: z.string().trim().min(8).max(64).optional(),
   timeoutAction: z.string().trim().max(300).optional(),
   targetPublicId: z.string().trim().max(32).nullable().optional(),
@@ -106,6 +107,10 @@ export async function POST(
     switch (parsed.data.action) {
       case 'start': {
         const room = await startRoom(code, playerId);
+        return NextResponse.json({ room });
+      }
+      case 'ready': {
+        const room = await toggleRoomReady(code, playerId);
         return NextResponse.json({ room });
       }
       case 'resolve': {

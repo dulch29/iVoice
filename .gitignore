@@ -53,3 +53,4 @@ graphify-out/cache/
 graphify-out/.graphify_*
 graphify-out/.needs_update
 !graphify-out/.graphify_labels.json
+graphify-out/20??-??-??/

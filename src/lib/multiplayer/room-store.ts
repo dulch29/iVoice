@@ -8,7 +8,9 @@ import {
   put as blobPut,
 } from '@vercel/blob';
 import { generateNextTurn } from '@/lib/ai/director';
-import { getStoryById } from '@/stories/registry';
+import { generateShowrunnerNote } from '@/lib/ai/showrunner';
+import { assignPartySkills } from '@/lib/story/game-mechanics';
+import { getStoryById, isCasualTheme } from '@/stories/registry';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
   DirectorTurnResponse,
@@ -33,15 +35,16 @@ import type {
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 4;
 const ROOM_CODE_REGEX = /^[A-Z0-9]{4}$/;
-export const MAX_PLAYERS_PER_ROOM = 4;
+export const MAX_PLAYERS_PER_ROOM = 12;
 const MAX_CONCURRENT_ROOMS = 200;
-const DEFAULT_ROOM_TTL_MINUTES = 10;
+const DEFAULT_ROOM_TTL_MINUTES = 45;
 const REDIS_KEY_PREFIX = 'ivoice:room:';
 const BLOB_KEY_PREFIX = 'ivoice-rooms/';
+const BLOB_DEGRADED_COOLDOWN_MS = 10 * 60_000;
 const RESOLVING_STALE_MS = 45_000;
 const HOST_STALE_MS = 45_000;
 const HEARTBEAT_THROTTLE_MS = 10_000;
-const MAX_CAS_RETRIES = 4;
+const MAX_CAS_RETRIES = 8;
 const MAX_HISTORY_ENTRIES = 50;
 const MAX_TRANSCRIPT_ENTRIES = 80;
 
@@ -98,7 +101,31 @@ function getRedisConfig(): { url: string; token: string } | null {
   return { url: url.replace(/\/+$/, ''), token };
 }
 
+function isBlobDegraded(now = Date.now()): boolean {
+  return (globalForRooms.__ivoiceBlobDegradedUntil ?? 0) > now;
+}
+
+function isBlobUnavailableError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /suspended|quota|limit|forbidden|unauthorized|access denied/i.test(
+    error.message
+  );
+}
+
+function markBlobDegraded(error: unknown): void {
+  const now = Date.now();
+  const alreadyDegraded = isBlobDegraded(now);
+  globalForRooms.__ivoiceBlobDegradedUntil = now + BLOB_DEGRADED_COOLDOWN_MS;
+  if (!alreadyDegraded) {
+    console.warn(
+      '[iVoice Multiplayer] Vercel Blob unavailable — falling back to in-memory room store for 10m:',
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+}
+
 function hasBlobStorage(): boolean {
+  if (isBlobDegraded()) return false;
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
 }
 
@@ -145,6 +172,7 @@ const globalForRooms = globalThis as typeof globalThis & {
   __ivoiceRooms?: Map<string, MultiplayerRoom>;
   __ivoiceWarnedNoStore?: boolean;
   __ivoiceTestRoomAdapter?: RoomStorageAdapter | null;
+  __ivoiceBlobDegradedUntil?: number;
 };
 
 const roomStore: Map<string, MultiplayerRoom> =
@@ -160,6 +188,7 @@ export function setRoomStorageAdapterForTests(
 export function resetRoomStoreForTests(): void {
   roomStore.clear();
   globalForRooms.__ivoiceTestRoomAdapter = null;
+  globalForRooms.__ivoiceBlobDegradedUntil = 0;
 }
 
 function warnIfVercelWithoutSharedStore(): void {
@@ -301,6 +330,7 @@ function createRedisAdapter(config: {
 }
 
 function createBlobAdapter(): RoomStorageAdapter {
+  const fallback = createMemoryAdapter();
   return {
     mode: 'blob',
     async get(code: string): Promise<RoomStorageRecord | null> {
@@ -328,6 +358,10 @@ function createBlobAdapter(): RoomStorageAdapter {
         if (error instanceof BlobNotFoundError) {
           return null;
         }
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.get(code);
+        }
         throw error;
       }
     },
@@ -343,10 +377,14 @@ function createBlobAdapter(): RoomStorageAdapter {
         if (error instanceof BlobNotFoundError) {
           return false;
         }
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.has ? fallback.has(code) : false;
+        }
         throw error;
       }
     },
-    async create(room: MultiplayerRoom): Promise<boolean> {
+    async create(room: MultiplayerRoom, ttlMs: number): Promise<boolean> {
       try {
         await blobPut(blobPathForRoom(room.code), JSON.stringify(room), {
           access: 'private',
@@ -363,13 +401,17 @@ function createBlobAdapter(): RoomStorageAdapter {
         ) {
           return false;
         }
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.create(room, ttlMs);
+        }
         throw error;
       }
     },
     async updateCas(
       room: MultiplayerRoom,
       expectedVersion: number,
-      _ttlMs: number,
+      ttlMs: number,
       expectedEtag?: string
     ): Promise<boolean> {
       const path = blobPathForRoom(room.code);
@@ -384,6 +426,10 @@ function createBlobAdapter(): RoomStorageAdapter {
         });
         return true;
       } catch (error) {
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          return fallback.updateCas(room, expectedVersion, ttlMs, expectedEtag);
+        }
         if (!(error instanceof BlobPreconditionFailedError)) {
           throw error;
         }
@@ -405,7 +451,11 @@ function createBlobAdapter(): RoomStorageAdapter {
     async delete(code: string): Promise<void> {
       try {
         await blobDel(blobPathForRoom(code));
-      } catch {
+      } catch (error) {
+        if (isBlobUnavailableError(error)) {
+          markBlobDegraded(error);
+          await fallback.delete(code);
+        }
         // ignore if already deleted
       }
     },
@@ -595,32 +645,43 @@ function isHostStale(room: MultiplayerRoom, now: number): boolean {
 
 export function assignSecretRoles(
   players: RoomPlayer[],
-  blueprint: StoryBlueprint
+  blueprint: StoryBlueprint,
+  enableSecretRoles?: boolean
 ): Record<string, PlayerSecretRole> {
-  if (players.length < 2) {
+  if (enableSecretRoles === false || players.length < 2) {
     return {};
   }
 
+  const isCasual = isCasualTheme(blueprint.theme);
   const isSocialThriller = blueprint.theme === 'social-thriller';
   const firstClueHint = blueprint.keyClues?.[0]?.trim();
 
-  const saboteurRole: PlayerSecretRole = isSocialThriller
+  const saboteurRole: PlayerSecretRole = isCasual
     ? {
         id: 'saboteur',
-        title: 'หนอนบ่อนไส้ (ผู้ทรยศ)',
+        title: 'ตัวป่วนลับ (Chaos Agent)',
         objective:
-          'แอบปั่นความระแวง กีดกันเบาะแส หรือชิงของสำคัญหนีคนเดียวโดยอย่าให้เพื่อนจับได้',
+          'แอบปั่นเรื่องให้วุ่นวาย พลิกแพลงสถานการณ์ให้ฮาหรือปั่นประสาทเพื่อนแบบเนียนๆ โดยอย่าให้ทีมโหวตจับได้',
         intel:
-          'แผนลับ: เบี่ยงประเด็นจากเบาะแสหลักและป้ายสีเพื่อน — ถ้าจบเกมโดยทีมโหวตผิดคน คุณชนะฝั่งหนอน!',
+          'แผนลับ: แกล้งช่วยเพื่อนแต่แอบโยนระเบิดความกาวหรือเบี่ยงทางเลือก — ถ้าจบเรื่องโดยเพื่อนโหวตไม่โดน คุณชนะฝั่งตัวป่วน!',
       }
-    : {
-        id: 'saboteur',
-        title: 'ผู้ถูกครอบงำ (คนทรยศลับ)',
-        objective:
-          'แอบชักนำเพื่อนเข้าสู่ความเสี่ยง ซ่อนความจริง หรือเอาตัวรอดคนเดียวโดยไม่ให้เพื่อนรู้ตัว',
-        intel:
-          'แผนลับ: ทำตัวเนียนเหมือนเพื่อนปกติ แต่แอบพาทีมออกนอกเส้นทาง — ถ้าจบเกมโดยเพื่อนจับไม่ได้ คุณชนะ!',
-      };
+    : isSocialThriller
+      ? {
+          id: 'saboteur',
+          title: 'หนอนบ่อนไส้ (ผู้ทรยศ)',
+          objective:
+            'แอบปั่นความระแวง กีดกันเบาะแส หรือชิงของสำคัญหนีคนเดียวโดยอย่าให้เพื่อนจับได้',
+          intel:
+            'แผนลับ: เบี่ยงประเด็นจากเบาะแสหลักและป้ายสีเพื่อน — ถ้าจบเกมโดยทีมโหวตผิดคน คุณชนะฝั่งหนอน!',
+        }
+      : {
+          id: 'saboteur',
+          title: 'ผู้ถูกครอบงำ (คนทรยศลับ)',
+          objective:
+            'แอบชักนำเพื่อนเข้าสู่ความเสี่ยง ซ่อนความจริง หรือเอาตัวรอดคนเดียวโดยไม่ให้เพื่อนรู้ตัว',
+          intel:
+            'แผนลับ: ทำตัวเนียนเหมือนเพื่อนปกติ แต่แอบพาทีมออกนอกเส้นทาง — ถ้าจบเกมโดยเพื่อนจับไม่ได้ คุณชนะ!',
+        };
 
   const saboteurIdx = randomInt(players.length);
   const survivorIndices = players
@@ -641,23 +702,33 @@ export function assignSecretRoles(
     const intel =
       idx === seerIdx && firstClueHint
         ? `เบาะแสวงใน (เห็นคนเดียว): จับตาดูเรื่องนี้ไว้ — ${firstClueHint}`
-        : 'ข้อมูลลับ: มีหนอนบ่อนไส้ 1 คนแฝงตัวในห้องนี้ คอยจับผิดคนที่ชวนเลือกทางเสี่ยงหรือเบี่ยงประเด็น';
+        : isCasual
+          ? 'ข้อมูลลับ: มีตัวป่วนลับ 1 คนแฝงตัวอยู่ในแก๊งนี้ คอยจับตาคนที่ชอบพาออกทะเลหรือชงมุกแปลกๆ'
+          : 'ข้อมูลลับ: มีหนอนบ่อนไส้ 1 คนแฝงตัวในห้องนี้ คอยจับผิดคนที่ชวนเลือกทางเสี่ยงหรือเบี่ยงประเด็น';
 
-    assigned[p.id] = isSocialThriller
+    assigned[p.id] = isCasual
       ? {
           id: 'survivor',
-          title: 'สมาชิกทีม (ผู้เอาตัวรอด)',
+          title: 'สมาชิกแก๊ง (ทีมหลัก)',
           objective:
-            'ช่วยกันเก็บเบาะแส จับพิรุธหนอนบ่อนไส้ในกลุ่ม และหาทางรอดไปด้วยกันก่อนหมดเวลา',
+            'ช่วยกันดำเนินเรื่องให้ไปถึงฉากจบที่ต้องการ พร้อมคอยจับพิรุธตัวป่วนลับในกลุ่ม',
           intel,
         }
-      : {
-          id: 'survivor',
-          title: 'ผู้รอดชีวิต (ทีมหลัก)',
-          objective:
-            'ช่วยกันสืบหาเบาะแส ระวังคนในกลุ่มที่ทำตัวมีพิรุธ และเอาชีวิตรอดก่อนหมดเวลา',
-          intel,
-        };
+      : isSocialThriller
+        ? {
+            id: 'survivor',
+            title: 'สมาชิกทีม (ผู้เอาตัวรอด)',
+            objective:
+              'ช่วยกันเก็บเบาะแส จับพิรุธหนอนบ่อนไส้ในกลุ่ม และหาทางรอดไปด้วยกันก่อนหมดเวลา',
+            intel,
+          }
+        : {
+            id: 'survivor',
+            title: 'ผู้รอดชีวิต (ทีมหลัก)',
+            objective:
+              'ช่วยกันสืบหาเบาะแส ระวังคนในกลุ่มที่ทำตัวมีพิรุธ และเอาชีวิตรอดก่อนหมดเวลา',
+            intel,
+          };
   });
   return assigned;
 }
@@ -706,13 +777,15 @@ function buildVoteVerdict(room: MultiplayerRoom): VoteVerdict | null {
     topAccused && topAccused.publicId === saboteurPlayer.publicId
   );
 
+  const isCasual = isCasualTheme(room.blueprint.theme);
+  const roleNoun = isCasual ? 'ตัวป่วน' : 'หนอน';
   let summary: string;
   if (caughtSaboteur && topAccused) {
-    summary = `จับหนอนสำเร็จ! ทีมโหวตสงสัย “${topAccused.name}” (${topAccused.count} เสียง) ตรงตัวพอดี`;
+    summary = `จับ${roleNoun}สำเร็จ! ทีมโหวตสงสัย “${topAccused.name}” (${topAccused.count} เสียง) ตรงตัวพอดี`;
   } else if (topAccused) {
-    summary = `หนอนลอยนวล! ทีมโหวตพลาดไปที่ “${topAccused.name}” — หนอนตัวจริงคือ “${saboteurPlayer.name}”`;
+    summary = `${roleNoun}ลอยนวล! ทีมโหวตพลาดไปที่ “${topAccused.name}” — ${roleNoun}ตัวจริงคือ “${saboteurPlayer.name}”`;
   } else {
-    summary = `ไม่มีใครโหวตชี้ตัวได้ชัดเจน — หนอนตัวจริงคือ “${saboteurPlayer.name}” รอดตัวไปได้!`;
+    summary = `ไม่มีใครโหวตชี้ตัวได้ชัดเจน — ${roleNoun}ตัวจริงคือ “${saboteurPlayer.name}” รอดตัวไปได้!`;
   }
 
   return {
@@ -813,21 +886,33 @@ function toPublicView(
       name: p.name,
       isHost: p.isHost,
       hasSubmitted: Boolean(room.pendingActions[p.id]),
+      isLobbyReady: Boolean(room.lobbyReadyIds?.[p.id]),
       isSelf: Boolean(self && p.id === self.id),
       suspectVotes: countsByPublicId[p.publicId] ?? 0,
+      partySkill: room.partySkills?.[p.name] ?? null,
     })),
     maxPlayers: MAX_PLAYERS_PER_ROOM,
+    enableSecretRoles:
+      room.enableSecretRoles ?? !isCasualTheme(room.blueprint.theme),
     isHost: Boolean(self && self.id === room.hostId),
     selfPublicId: self?.publicId ?? null,
     selfHasSubmitted: Boolean(selfPending),
     selfSubmittedText: selfPending?.text ?? null,
     readyCount: Object.keys(room.pendingActions).length,
+    lobbyReadyCount: room.players.filter((p) =>
+      Boolean(room.lobbyReadyIds?.[p.id])
+    ).length,
+    selfLobbyReady: Boolean(self && room.lobbyReadyIds?.[self.id]),
     totalPlayers: room.players.length,
     turnVersion: room.turnVersion,
     gameState: room.gameState,
     peakTension: room.peakTension ?? room.gameState.tension,
     selfSecretWhisper,
     selfSecretRole,
+    selfPartySkill:
+      self && room.partySkills?.[self.name]
+        ? room.partySkills[self.name]
+        : null,
     selfSuspectTargetId,
     revealedRoles,
     voteVerdict,
@@ -844,6 +929,7 @@ export async function createRoom(params: {
   hostName: string;
   storyId: string;
   customBlueprint?: StoryBlueprint;
+  enableSecretRoles?: boolean;
 }): Promise<{ room: RoomPublicView; playerId: string; code: string }> {
   const now = Date.now();
 
@@ -881,6 +967,9 @@ export async function createRoom(params: {
       peakTension: initialState.tension,
       currentTurn: blueprint.openingTurn,
       secretWhisper: null,
+      lobbyReadyIds: {},
+      enableSecretRoles:
+        params.enableSecretRoles ?? !isCasualTheme(blueprint.theme),
       secretRoles: {},
       suspectVotes: {},
       actionTimeline: [],
@@ -1010,37 +1099,97 @@ export async function joinRoom(
   });
 }
 
-export async function startRoom(
+function initSceneMapPlayerPositions(room: MultiplayerRoom): void {
+  const sceneMap = room.gameState.worldState.sceneMap;
+  if (!sceneMap) return;
+  const positions: Record<string, string> = {};
+  for (const p of room.players) {
+    positions[p.name] = sceneMap.currentNodeId;
+  }
+  sceneMap.playerPositions = positions;
+}
+
+function applyStartRoom(room: MultiplayerRoom, now: number): void {
+  room.status = 'playing';
+  room.lobbyReadyIds = {};
+  room.peakTension = room.gameState.tension;
+  room.secretWhisper = null;
+  room.secretRoles = assignSecretRoles(
+    room.players,
+    room.blueprint,
+    room.enableSecretRoles
+  );
+  room.partySkills = assignPartySkills(
+    room.players.map((p) => p.name),
+    room.blueprint.theme
+  );
+  room.showrunnerNote = null;
+  initSceneMapPlayerPositions(room);
+  room.suspectVotes = {};
+  room.actionTimeline = [];
+  room.turnVersion = 1;
+  room.pendingActions = {};
+  room.lastTurnActions = [];
+  room.transcript = segmentsToTranscript(
+    room.blueprint,
+    room.currentTurn,
+    1
+  ).slice(-MAX_TRANSCRIPT_ENTRIES);
+  room.updatedAt = now;
+}
+
+export async function toggleRoomReady(
   rawCode: string,
   playerId: string
 ): Promise<RoomPublicView> {
   return mutateRoom(rawCode, (room) => {
-    if (room.hostId !== playerId) {
-      throw new RoomError(403, 'HOST_ONLY', 'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มเกมได้');
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
     if (room.status !== 'lobby') {
       return { save: false, result: toPublicView(room, playerId) };
     }
 
     const now = Date.now();
-    const host = room.players.find((p) => p.id === playerId);
-    if (host) host.lastSeenAt = now;
+    player.lastSeenAt = now;
 
-    room.status = 'playing';
-    room.peakTension = room.gameState.tension;
-    room.secretWhisper = null;
-    room.secretRoles = assignSecretRoles(room.players, room.blueprint);
-    room.suspectVotes = {};
-    room.actionTimeline = [];
-    room.turnVersion = 1;
-    room.pendingActions = {};
-    room.lastTurnActions = [];
-    room.transcript = segmentsToTranscript(
-      room.blueprint,
-      room.currentTurn,
-      1
-    ).slice(-MAX_TRANSCRIPT_ENTRIES);
+    const nextReady: Record<string, boolean> = { ...(room.lobbyReadyIds ?? {}) };
+    if (nextReady[playerId]) {
+      delete nextReady[playerId];
+    } else {
+      nextReady[playerId] = true;
+    }
+    room.lobbyReadyIds = nextReady;
     room.updatedAt = now;
+
+    if (
+      room.players.length >= 2 &&
+      room.players.every((p) => Boolean(nextReady[p.id]))
+    ) {
+      applyStartRoom(room, now);
+    }
+
+    return { save: true, result: toPublicView(room, playerId) };
+  });
+}
+
+export async function startRoom(
+  rawCode: string,
+  playerId: string
+): Promise<RoomPublicView> {
+  return mutateRoom(rawCode, (room) => {
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
+    }
+    if (room.status !== 'lobby') {
+      return { save: false, result: toPublicView(room, playerId) };
+    }
+
+    const now = Date.now();
+    player.lastSeenAt = now;
+    applyStartRoom(room, now);
 
     return { save: true, result: toPublicView(room, playerId) };
   });
@@ -1056,17 +1205,6 @@ export async function rematchRoom(
     if (!player) {
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
-    if (room.hostId !== playerId) {
-      if (isHostStale(room, now)) {
-        transferHost(room, playerId);
-      } else {
-        throw new RoomError(
-          403,
-          'HOST_ONLY',
-          'เฉพาะเจ้าของห้องเท่านั้นที่เริ่มใหม่ได้'
-        );
-      }
-    }
     if (room.status === 'resolving') {
       throw new RoomError(409, 'ROOM_RESOLVING', 'AI กำลังประมวลผลเทิร์นนี้อยู่');
     }
@@ -1076,7 +1214,17 @@ export async function rematchRoom(
     room.peakTension = room.gameState.tension;
     room.currentTurn = room.blueprint.openingTurn;
     room.secretWhisper = null;
-    room.secretRoles = assignSecretRoles(room.players, room.blueprint);
+    room.secretRoles = assignSecretRoles(
+      room.players,
+      room.blueprint,
+      room.enableSecretRoles
+    );
+    room.partySkills = assignPartySkills(
+      room.players.map((p) => p.name),
+      room.blueprint.theme
+    );
+    room.showrunnerNote = null;
+    initSceneMapPlayerPositions(room);
     room.suspectVotes = {};
     room.actionTimeline = [];
     room.status = 'playing';
@@ -1148,6 +1296,8 @@ export async function resolveRoomTurn(
           roleTitle: string;
         }>;
         accusedPlayer?: { playerName: string; voteCount: number } | null;
+        partySkills?: MultiplayerRoom['partySkills'];
+        showrunnerNote?: string | null;
         submittedActions: PendingAction[];
         timeoutText?: string;
       };
@@ -1160,16 +1310,8 @@ export async function resolveRoomTurn(
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
 
-    if (options?.force && room.hostId !== requesterId) {
-      if (isHostStale(room, now)) {
-        transferHost(room, requesterId);
-      } else {
-        throw new RoomError(
-          403,
-          'HOST_ONLY',
-          'เฉพาะเจ้าของห้องเท่านั้นที่กดให้ AI ตัดสินก่อนได้'
-        );
-      }
+    if (options?.force && room.hostId !== requesterId && isHostStale(room, now)) {
+      transferHost(room, requesterId);
     }
 
     if (room.status === 'resolving') {
@@ -1239,6 +1381,8 @@ export async function resolveRoomTurn(
             ? { playerName: topAccused.name, voteCount: topAccused.count }
             : null;
         })(),
+        partySkills: room.partySkills,
+        showrunnerNote: room.showrunnerNote,
         submittedActions,
         timeoutText,
       },
@@ -1270,11 +1414,18 @@ export async function resolveRoomTurn(
       undefined,
       claimed.playerNames,
       claimed.secretRoleRoster,
-      claimed.accusedPlayer
+      claimed.accusedPlayer,
+      {
+        partyContext: {
+          actions: actionSummaries,
+          playerSkills: claimed.partySkills,
+          showrunnerNote: claimed.showrunnerNote,
+        },
+      }
     );
 
     // Phase 2: Persist resolved turn via CAS (preserves any player who late-joined during LLM generation)
-    return await mutateRoom(claimed.code, (room) => {
+    const saved = await mutateRoom(claimed.code, (room) => {
       const updatedState = applyTurnToGameState(
         room.gameState,
         turn,
@@ -1354,8 +1505,41 @@ export async function resolveRoomTurn(
       room.status = turn.ended ? 'ended' : 'playing';
       room.updatedAt = Date.now();
 
-      return { save: true, result: toPublicView(room, requesterId) };
+      return {
+        save: true,
+        result: {
+          view: toPublicView(room, requesterId),
+          showrunnerParams: !turn.ended
+            ? {
+                blueprint: room.blueprint,
+                state: room.gameState,
+                playerNames: room.players.map((p) => p.name),
+                lastTurnActions: actionSummaries,
+                turnVersion: nextVersion,
+              }
+            : null,
+        },
+      };
     });
+
+    if (saved.showrunnerParams) {
+      const { turnVersion: targetTurnVersion, ...params } =
+        saved.showrunnerParams;
+      void generateShowrunnerNote(params)
+        .then(async (note) => {
+          if (!note) return;
+          await mutateRoom(claimed.code, (room) => {
+            if (room.turnVersion !== targetTurnVersion || room.gameState.ended) {
+              return { save: false, result: null };
+            }
+            room.showrunnerNote = note;
+            return { save: true, result: null };
+          });
+        })
+        .catch(() => {});
+    }
+
+    return saved.view;
   } catch (error) {
     // Release lock on unexpected error so room never freezes in resolving state
     await mutateRoom(claimed.code, (room) => {
@@ -1484,6 +1668,9 @@ export async function leaveRoom(
         }
       }
 
+      if (room.lobbyReadyIds) {
+        delete room.lobbyReadyIds[playerId];
+      }
       if (room.players.length === 0) {
         return {
           save: false,

@@ -1,6 +1,7 @@
 import type {
   DirectorTurnResponse,
   GameState,
+  PartySkill,
   SecretWhisper,
   StoryBlueprint,
 } from '@/stories/types';
@@ -86,8 +87,16 @@ export interface MultiplayerRoom {
   peakTension: number;
   currentTurn: DirectorTurnResponse;
   secretWhisper: RoomSecretWhisper | null;
+  /** Whether secret roles (saboteur/chaos agent) are enabled for this room. */
+  enableSecretRoles?: boolean;
   /** Secret role per player.id (server-side only; never leaked to other players while playing). */
   secretRoles?: Record<string, PlayerSecretRole>;
+  /** Lobby ready check keyed by player.id -> true. */
+  lobbyReadyIds?: Record<string, boolean>;
+  /** Assigned party skill per player.name (server-side + public self/player view). */
+  partySkills?: Record<string, PartySkill>;
+  /** Concise AI showrunner note generated asynchronously after each resolved turn. */
+  showrunnerNote?: string | null;
   /** Suspect votes keyed by voter player.id -> accused player.publicId. */
   suspectVotes?: Record<string, string>;
   /** History of what each player secretly submitted per turn (revealed only when ended). */
@@ -105,8 +114,10 @@ export interface RoomPublicPlayer {
   name: string;
   isHost: boolean;
   hasSubmitted: boolean;
+  isLobbyReady?: boolean;
   isSelf: boolean;
   suspectVotes?: number;
+  partySkill?: PartySkill | null;
 }
 
 export interface RoomPublicView {
@@ -118,17 +129,21 @@ export interface RoomPublicView {
   blueprint: StoryBlueprint;
   players: RoomPublicPlayer[];
   maxPlayers: number;
+  enableSecretRoles?: boolean;
   isHost: boolean;
   selfPublicId: string | null;
   selfHasSubmitted: boolean;
   selfSubmittedText: string | null;
   readyCount: number;
+  lobbyReadyCount?: number;
+  selfLobbyReady?: boolean;
   totalPlayers: number;
   turnVersion: number;
   gameState: GameState;
   peakTension: number;
   selfSecretWhisper: string | null;
   selfSecretRole?: PlayerSecretRole | null;
+  selfPartySkill?: PartySkill | null;
   selfSuspectTargetId?: string | null;
   revealedRoles?: RevealedPlayerRole[] | null;
   voteVerdict?: VoteVerdict | null;

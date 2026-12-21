@@ -8,6 +8,7 @@ import {
   KeyRound,
   Package,
   ShieldAlert,
+  Smartphone,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -21,6 +22,10 @@ export interface InventoryPanelProps {
 }
 
 const ITEM_ICON_RULES: Array<{ pattern: RegExp; Icon: LucideIcon }> = [
+  {
+    pattern: /มือถือ|โทรศัพท์|phone|mobile/i,
+    Icon: Smartphone,
+  },
   {
     pattern: /ไฟฉาย|ตะเกียง|เทียน|ไฟแช็ก|flashlight|torch/i,
     Icon: Flashlight,

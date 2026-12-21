@@ -236,12 +236,12 @@ export function WaveformVisualizer({
   ]);
 
   return (
-    <div className="w-full py-2">
+    <div className="w-full py-1">
       <canvas
         ref={canvasRef}
         width={LOGICAL_WIDTH}
         height={LOGICAL_HEIGHT}
-        className="h-16 w-full"
+        className="h-12 w-full sm:h-14"
         aria-label="กราฟคลื่นเสียง"
       />
     </div>

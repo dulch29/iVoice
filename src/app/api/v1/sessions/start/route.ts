@@ -56,7 +56,7 @@ export async function POST(request: Request) {
       ? customBlueprint
       : storyId
         ? getStoryById(storyId)
-        : getStoryOrDefault('vault-b2');
+        : getStoryOrDefault('rubber-plantation');
 
     if (!blueprint) {
       return sdkError(
@@ -82,6 +82,10 @@ export async function POST(request: Request) {
         goal: blueprint.goal ?? '',
         deadline: blueprint.deadline ?? '',
         ambience: blueprint.ambience ?? 'room',
+        hasRealtimeMap: Boolean(blueprint.initialWorldState.sceneMap),
+        companionName: blueprint.companionMode?.enabled
+          ? blueprint.companionMode.name
+          : undefined,
       },
       state: initialState,
       turn: blueprint.openingTurn,

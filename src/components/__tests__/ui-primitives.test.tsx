@@ -139,26 +139,48 @@ describe('StartScreen', () => {
     // No fake language pill or decorative REC · IVOICE
     expect(screen.queryByText('ไทย (TH)')).not.toBeInTheDocument();
     expect(screen.queryByText('REC · IVOICE')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'iVoice' })).toBeInTheDocument();
 
-    // Select second story in Episodes panel
+    // Open Options panel: #opt-volume is visible on default Audio tab, Q/E cycles tabs
+    fireEvent.click(screen.getByRole('button', { name: /Options/i }));
+    expect(screen.getByLabelText('ระดับเสียงหลัก')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(
+      screen.getByRole('tab', { name: 'การแสดงผล' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(
+      screen.getByRole('tab', { name: 'เสียง' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Select second story in Episodes archive overlay and return
     fireEvent.click(screen.getByRole('button', { name: /Episodes/i }));
     fireEvent.click(screen.getByRole('radio', { name: new RegExp(secondStory.title) }));
-
-    // Go back and open Mode panel
     fireEvent.click(screen.getByRole('button', { name: /กลับ/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Mode/i }));
-
-    // Redundant episode dropdown should not be rendered inside Mode panel
-    expect(screen.queryByLabelText('เปลี่ยนตอนที่จะเล่น')).not.toBeInTheDocument();
 
     // Driving Mode must be disabled when !micSupported
     const drivingBtn = screen.getByRole('button', { name: /Driving Mode/i });
     expect(drivingBtn).toBeDisabled();
 
-    // Clicking Co-op passes selectedId
+    // Clicking Co-op passes selectedId directly
     const coopBtn = screen.getByRole('button', { name: /Co-op/i });
     fireEvent.click(coopBtn);
     expect(onOpenMultiplayer).toHaveBeenCalledWith(secondStory.id);
+
+    // Primary CTA opens Custom Story studio with starter idea chips, long-prompt textarea, 5-min, and custom genre
+    fireEvent.click(
+      screen.getByRole('button', { name: /สร้างเรื่องราวของคุณ/i })
+    );
+    const chip = screen.getByRole('button', { name: 'กาวระดับ Roblox' });
+    fireEvent.click(chip);
+    const promptArea = screen.getByLabelText('ธีมเรื่องใหม่') as HTMLTextAreaElement;
+    expect(promptArea.maxLength).toBe(4000);
+    expect(promptArea.value).toContain('Roblox');
+
+    expect(screen.getByRole('button', { name: '5 นาที' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'อื่นๆ (ระบุเอง)' }));
+    expect(screen.getByLabelText('ระบุแนวเรื่องเอง')).toBeInTheDocument();
   });
 });
 
@@ -191,12 +213,14 @@ describe('MultiplayerLobby', () => {
       />
     );
 
+    expect(screen.getByText(secondStory.title)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /เปลี่ยนตอน/ }));
     const selectedRadio = screen.getByRole('radio', {
       name: new RegExp(secondStory.title),
     });
     expect(selectedRadio).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.click(screen.getByRole('tab', { name: /เข้าห้องด้วยรหัส/ }));
     const codeInput = screen.getByPlaceholderText('เช่น K7M2');
     expect(codeInput.className).toContain('placeholder:tracking-normal');
   });
@@ -238,9 +262,8 @@ describe('Option 3 Stage UI Polish', () => {
       />
     );
 
-    const progress = screen.getByRole('progressbar');
-    expect(progress).toHaveAttribute('aria-valuenow', '33');
-    expect(progress).toHaveAttribute('aria-valuemax', '100');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getByRole('banner').className).toContain('border-b');
 
     const volBtn = screen.getByRole('button', { name: 'ปรับระดับเสียง' });
     fireEvent.click(volBtn);
@@ -281,6 +304,37 @@ describe('Option 3 Stage UI Polish', () => {
     expect(screen.getByText('สถานะตัวละคร')).toBeInTheDocument();
     expect(screen.getByText('กำลังฟังเทปอย่างตั้งใจ')).toBeInTheDocument();
     expect(screen.getByText('เฝ้าดูที่ประตูทางออก')).toBeInTheDocument();
+  });
+
+  it('switches tabs via Q/E keys and closes on Escape in StageNotesDrawer', () => {
+    const blueprint = Object.values(STORIES)[0];
+    const state = createGameState(blueprint);
+    const onClose = vi.fn();
+
+    render(
+      <StageNotesDrawer
+        open={true}
+        onClose={onClose}
+        blueprint={blueprint}
+        worldState={state.worldState}
+        cluesFound={[]}
+        transcript={[]}
+      />
+    );
+
+    expect(
+      screen.getByRole('tab', { name: 'กระเป๋าและเป้าหมาย' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(
+      screen.getByRole('tab', { name: /บันทึกเสียง/ })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(
+      screen.getByRole('tab', { name: 'กระเป๋าและเป้าหมาย' })
+    ).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('renders suggested choices above the primary mic CTA and hides dev voice fallback hint in production', () => {

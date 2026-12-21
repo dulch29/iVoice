@@ -10,10 +10,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:story": "node scripts/test-ink.mjs",
+    "eval:director": "node scripts/eval-director.mjs",
     "test:e2e": "playwright test",
     "generate:sfx": "node scripts/generate-sfx.mjs"
   },
   "dependencies": {
+    "@elevenlabs/elevenlabs-js": "^2.84.0",
     "@google/genai": "^3.6.1",
     "@vercel/blob": "^2.9.0",
     "class-variance-authority": "^0.7.1",

@@ -1,8 +1,17 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
+  extractByokElevenLabsKey,
+  runWithByokElevenLabsKey,
+} from '@/lib/ai/elevenlabs-keys';
+import {
+  extractByokGeminiKey,
+  runWithByokGeminiKey,
+} from '@/lib/ai/gemini-keys';
+import {
   MoodTypeSchema,
   SpeakerIdSchema,
+  StoryThemeSchema,
 } from '@/lib/ai/story-schema';
 import { synthesizeSpeech, type TtsRequest } from '@/lib/ai/tts';
 import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
@@ -26,6 +35,8 @@ const ALLOWED_VOICE_NAMES = [
 
 const TtsBodySchema = z.object({
   storyId: z.string().trim().max(100).optional(),
+  theme: StoryThemeSchema.optional(),
+  customTheme: z.string().trim().max(80).optional(),
   text: z.string().min(1).max(500),
   spokenText: z.string().max(650).optional(),
   speaker: SpeakerIdSchema,
@@ -61,7 +72,12 @@ export async function POST(request: Request) {
       nextText?: string;
     } = parsed.data;
 
-    const result = await synthesizeSpeech(ttsPayload);
+    const byokElevenLabsKey = extractByokElevenLabsKey(request);
+    const byokGeminiKey = extractByokGeminiKey(request);
+
+    const result = await runWithByokElevenLabsKey(byokElevenLabsKey, () =>
+      runWithByokGeminiKey(byokGeminiKey, () => synthesizeSpeech(ttsPayload))
+    );
     if (!result) {
       return NextResponse.json(
         { fallback: true, provider: 'browser' },

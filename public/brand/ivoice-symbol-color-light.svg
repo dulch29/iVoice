@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">iVoice Pure iV Symbol (Light Background)</title>
+  <g id="symbol">
+    <path fill="#09090B" d="M 24 48 L 70 48 L 128 164 L 186 48 L 232 48 L 150 212 L 106 212 Z"/>
+    <circle fill="#F97316" cx="128" cy="70" r="22"/>
+  </g>
+</svg>

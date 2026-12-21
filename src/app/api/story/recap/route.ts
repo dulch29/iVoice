@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
 import {
+  extractByokGeminiKey,
+  runWithByokGeminiKey,
+} from '@/lib/ai/gemini-keys';
+import {
   generateStoryRecap,
   StoryRecapInputSchema,
 } from '@/lib/ai/recap-generator';
@@ -30,7 +34,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const recap = await generateStoryRecap(parsed.data);
+    const byokGeminiKey = extractByokGeminiKey(request);
+    const recap = await runWithByokGeminiKey(byokGeminiKey, () =>
+      generateStoryRecap(parsed.data)
+    );
     return NextResponse.json(recap);
   } catch (error) {
     console.error('[API /story/recap] Error:', error);

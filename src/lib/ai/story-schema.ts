@@ -57,7 +57,7 @@ export const CastRegisterSchema = z.enum([
   'narrator',
 ]);
 
-export const AmbientProfileSchema = z.enum(['room', 'car', 'condo', 'forest']);
+export const AmbientProfileSchema = z.enum(['room', 'car', 'condo', 'forest', 'silent']);
 
 const SAFE_AUDIO_URL_REGEX = /^\/audio\/[a-zA-Z0-9/_-]+\.(mp3|wav|ogg|opus)$/;
 const SAFE_IMAGE_URL_REGEX = /^\/images\/[a-zA-Z0-9/_-]+\.(jpg|jpeg|png|webp)$/;
@@ -123,11 +123,36 @@ export const SceneMapItemSchema = z.object({
   hint: z.string().max(240).optional(),
 });
 
+export const ActionOutcomeTierSchema = z.enum([
+  'critical',
+  'success',
+  'mixed',
+  'chaos_fail',
+]);
+
+export const PartySkillSchema = z.object({
+  id: z.string().min(1).max(80),
+  title: z.string().min(1).max(120),
+  bonusHint: z.string().min(1).max(240),
+  keywords: z.array(z.string().min(1).max(80)),
+});
+
+export const PlayerActionOutcomeSchema = z.object({
+  playerName: z.string().min(1).max(80),
+  roll: z.number(),
+  bonus: z.number().optional(),
+  tier: ActionOutcomeTierSchema,
+  tag: z.string().min(1).max(120),
+  brokeRule: z.boolean().optional(),
+  comboWith: z.string().min(1).max(80).optional(),
+});
+
 export const SceneMapStateSchema = z.object({
   currentNodeId: z.string().min(1).max(80),
   nodes: z.array(SceneMapNodeSchema).max(16),
   edges: z.array(SceneMapEdgeSchema),
   items: z.array(SceneMapItemSchema),
+  playerPositions: z.record(z.string(), z.string().min(1).max(80)).optional(),
   threatNodeId: z.string().min(1).max(80).optional(),
   scoutNodeId: z.string().min(1).max(80).optional(),
   scoutNote: z.string().max(240).optional(),
@@ -135,6 +160,7 @@ export const SceneMapStateSchema = z.object({
 
 export const SceneMapDeltaSchema = z.object({
   moveToNodeId: z.string().min(1).max(80).optional(),
+  playerMoves: z.record(z.string(), z.string().min(1).max(80)).optional(),
   discoverNodes: z
     .array(
       z.object({
@@ -240,6 +266,7 @@ export const DirectorTurnResponseSchema = z.object({
   crisis: CrisisEventSchema.optional(),
   worldState: WorldStateSchema.optional(),
   inkStateJson: z.string().optional(),
+  actionOutcomes: z.array(PlayerActionOutcomeSchema).optional(),
   ended: z.boolean(),
   endingId: z.string().optional(),
   endingTitle: z.string().optional(),
@@ -254,6 +281,13 @@ export const StoryThemeSchema = z.enum([
   'mystery',
   'social-thriller',
   'panic-comedy',
+  'fantasy-isekai',
+  'action-shonen',
+  'sci-fi-cyberpunk',
+  'romcom-drama',
+  'slice-of-life',
+  'chaos-meme',
+  'custom',
 ]);
 
 export const StoryBlueprintSchema = z.object({
@@ -261,6 +295,7 @@ export const StoryBlueprintSchema = z.object({
   title: z.string().min(1).max(200),
   subtitle: z.string().min(1).max(200),
   theme: StoryThemeSchema.optional(),
+  customTheme: z.string().max(80).optional(),
   goal: z.string().max(400).optional(),
   deadline: z.string().max(200).optional(),
   containment: z.string().max(1000).optional(),

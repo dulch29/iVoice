@@ -1,18 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
+  BYOK_ELEVENLABS_HEADER,
+  extractByokElevenLabsKey,
   getAllElevenLabsKeys,
   getAvailableElevenLabsKeys,
+  getElevenLabsPoolHealth,
   markElevenLabsKeyCooldown,
   resetElevenLabsKeysForTests,
+  runWithByokElevenLabsKey,
 } from '../elevenlabs-keys';
 import {
+  BYOK_GEMINI_HEADER,
+  extractByokGeminiKey,
+  getGeminiKeyCount,
+  getGeminiPoolHealth,
   getOrderedGeminiKeys,
+  getOrderedGeminiLlmModels,
+  isModelUnavailableError,
   markGeminiKeyRateLimited,
   resetGeminiKeysForTests,
+  runWithByokGeminiKey,
   runWithGeminiKeyFailover,
+  runWithGeminiModelFailover,
 } from '../gemini-keys';
-import { runWithGeminiRetry } from '../retry';
+import { isNonRetryableGeminiError, runWithGeminiRetry } from '../retry';
 
 describe('retry.ts', () => {
   it('does not retry ZodError', async () => {
@@ -44,6 +56,22 @@ describe('retry.ts', () => {
       expect(fn).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('does not retry timeout or AbortError errors', async () => {
+    const timedOutErr = new Error('Gemini Episode Generator timed out after 22000ms');
+    const etimedoutErr = new Error('connect ETIMEDOUT 1.2.3.4:443');
+    const abortErr = Object.assign(new Error('The operation was aborted'), {
+      name: 'AbortError',
+    });
+
+    expect(isNonRetryableGeminiError(timedOutErr)).toBe(true);
+    expect(isNonRetryableGeminiError(etimedoutErr)).toBe(true);
+    expect(isNonRetryableGeminiError(abortErr)).toBe(true);
+
+    const fn = vi.fn().mockRejectedValue(timedOutErr);
+    await expect(runWithGeminiRetry(fn)).rejects.toThrow('timed out');
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
 
   it('retries transient 503 errors and succeeds on subsequent attempt', async () => {
     vi.useFakeTimers();
@@ -144,6 +172,87 @@ describe('gemini-keys.ts', () => {
     resetGeminiKeysForTests();
     expect(getOrderedGeminiKeys()).toEqual(['key-a', 'key-b', 'key-c']);
   });
+
+  it('reports pool health without exposing keys', () => {
+    expect(getGeminiPoolHealth()).toEqual({ total: 3, ready: 3, coolingDown: 0 });
+    markGeminiKeyRateLimited('key-a', 60_000);
+    const health = getGeminiPoolHealth();
+    expect(health).toEqual({ total: 3, ready: 2, coolingDown: 1 });
+    expect(JSON.stringify(health)).not.toContain('key-a');
+  });
+
+  it('tries BYOK Gemini key first, never cools it down, and fails over to server pool', async () => {
+    const seenKeys: string[] = [];
+    const err429 = Object.assign(new Error('429 RESOURCE_EXHAUSTED'), { status: 429 });
+
+    const res = await runWithByokGeminiKey('byok-gem-secret', () => {
+      expect(getGeminiKeyCount()).toBe(4);
+      return runWithGeminiKeyFailover(async (apiKey) => {
+        seenKeys.push(apiKey);
+        if (apiKey === 'byok-gem-secret') throw err429;
+        return `ok:${apiKey}`;
+      });
+    });
+
+    expect(res).toBe('ok:key-a');
+    expect(seenKeys).toEqual(['byok-gem-secret', 'key-a']);
+    expect(getGeminiPoolHealth()).toEqual({ total: 3, ready: 3, coolingDown: 0 });
+  });
+
+  it('sanitizes x-ivoice-gemini-key header (trims, rejects >256 chars and newlines)', () => {
+    const okReq = new Request('http://localhost/api/story/turn', {
+      headers: { [BYOK_GEMINI_HEADER]: '  gem-user-key  ' },
+    });
+    expect(extractByokGeminiKey(okReq)).toBe('gem-user-key');
+
+    const longReq = new Request('http://localhost/api/story/turn', {
+      headers: { [BYOK_GEMINI_HEADER]: 'x'.repeat(257) },
+    });
+    expect(extractByokGeminiKey(longReq)).toBeUndefined();
+
+    const emptyReq = new Request('http://localhost/api/story/turn', {
+      headers: { [BYOK_GEMINI_HEADER]: '   ' },
+    });
+    expect(extractByokGeminiKey(emptyReq)).toBeUndefined();
+  });
+
+  it('orders gemini-3.1-flash-lite as #1 fallback without gemini-3-flash-preview and fails over immediately on timeout', async () => {
+    delete process.env.IVOICE_LLM_MODEL;
+    delete process.env.IVOICE_LLM_FALLBACK_MODELS;
+
+    const models = getOrderedGeminiLlmModels();
+    expect(models).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-3.5-flash',
+    ]);
+    expect(models).not.toContain('gemini-3-flash-preview');
+
+    expect(
+      isModelUnavailableError(new Error('Request timed out after 22000ms'))
+    ).toBe(true);
+    expect(isModelUnavailableError(new Error('read ETIMEDOUT'))).toBe(true);
+    expect(
+      isModelUnavailableError(
+        Object.assign(new Error('Aborted'), { name: 'AbortError' })
+      )
+    ).toBe(true);
+
+    const calls: string[] = [];
+    const { result, model } = await runWithGeminiModelFailover(
+      async (_apiKey, m) => {
+        calls.push(m);
+        if (m === 'gemini-3.5-flash-lite') {
+          throw new Error('Gemini Episode Generator timed out after 22000ms');
+        }
+        return `ok:${m}`;
+      }
+    );
+
+    expect(result).toBe('ok:gemini-3.1-flash-lite');
+    expect(model).toBe('gemini-3.1-flash-lite');
+    expect(calls).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  });
 });
 
 describe('elevenlabs-keys.ts', () => {
@@ -167,5 +276,28 @@ describe('elevenlabs-keys.ts', () => {
 
     resetElevenLabsKeysForTests();
     expect(getAvailableElevenLabsKeys()).toEqual(['el-1', 'el-2']);
+  });
+
+  it('reports pool health without exposing keys and keeps BYOK keys out of cooldowns', () => {
+    expect(getElevenLabsPoolHealth()).toEqual({ total: 2, ready: 2, coolingDown: 0 });
+    markElevenLabsKeyCooldown('el-1', 'rate_limit');
+    const health = getElevenLabsPoolHealth();
+    expect(health).toEqual({ total: 2, ready: 1, coolingDown: 1 });
+    expect(JSON.stringify(health)).not.toContain('el-1');
+
+    runWithByokElevenLabsKey('byok-el-key', () => {
+      const available = getAvailableElevenLabsKeys();
+      expect(available[0]).toBe('byok-el-key');
+      markElevenLabsKeyCooldown('byok-el-key', 'quota');
+      expect(getAvailableElevenLabsKeys()[0]).toBe('byok-el-key');
+    });
+
+    // Server pool health unchanged by BYOK
+    expect(getElevenLabsPoolHealth()).toEqual({ total: 2, ready: 1, coolingDown: 1 });
+
+    const req = new Request('http://localhost/api/voice/tts', {
+      headers: { [BYOK_ELEVENLABS_HEADER]: '  el-user-123  ' },
+    });
+    expect(extractByokElevenLabsKey(req)).toBe('el-user-123');
   });
 });

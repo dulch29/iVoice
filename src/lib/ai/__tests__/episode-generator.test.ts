@@ -3,6 +3,7 @@ import {
   buildFallbackCustomBlueprint,
   generateCustomEpisode,
   sanitizeGeneratedBlueprint,
+  shouldResearchPrompt,
 } from '@/lib/ai/episode-generator';
 import { StoryBlueprintSchema } from '@/lib/ai/story-schema';
 
@@ -495,5 +496,231 @@ describe('episode-generator', () => {
     expect(map.threatNodeId).toBeUndefined();
     expect(map.scoutNodeId && nodeIds.has(map.scoutNodeId)).toBe(true);
     expect(map.scoutNote).toContain('ไพม่อนน้อย');
+  });
+
+  it('strips heavy JSON schema bounds for Gemini and drops responseJsonSchema on 400 schema-state retry', async () => {
+    process.env.GEMINI_API_KEY = 'mock-gemini-key';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    generateContentMock
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error(
+            '{"error":{"code":400,"message":"The specified schema produces a constraint that has too many states for serving.","status":"INVALID_ARGUMENT"}}'
+          ),
+          { status: 400 }
+        )
+      )
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          title: 'ผีบนเตียงห้อง 304',
+          subtitle: 'The Bed in Room 304',
+          theme: 'classic-horror',
+          goal: 'หาทางออกจากห้องพักก่อนตีหนึ่งสิบห้าโดยไม่หันไปมองใต้เตียง',
+          deadline: '15 นาที',
+          containment: 'ประตูล็อกและไฟทางเดินดับสนิท',
+          specialRules: ['ห้ามก้มมองใต้เตียงเด็ดขาด'],
+          keyClues: ['ผ้าปูที่นอนเปียกน้ำ', 'โน้ตใต้หมอน', 'รอยข่วนที่หัวเตียง'],
+          setting: 'ห้องพักหอพักเก่าเวลาตีหนึ่งตรง',
+          premise: 'คุณได้ยินเสียงหายใจดังมาจากบนเตียงทั้งที่นอนคนเดียว',
+          openingSummary: 'เสียงเตียงลั่นดังขึ้นกลางดึก',
+          ambience: 'room',
+          truthSheet: 'ความจริง 1. ผู้เช่าเก่าเสียชีวิตบนเตียงนี้ 2. กุญแจซ่อนอยู่หลังกรอบรูป',
+        }),
+      });
+
+    try {
+      const result = await generateCustomEpisode('ผีบนเตียง');
+      expect(result.mode).toBe('gemini');
+      expect(result.blueprint.title).toBe('ผีบนเตียงห้อง 304');
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+
+      const firstConfig = generateContentMock.mock.calls[0][0].config;
+      const schemaJson = JSON.stringify(firstConfig.responseJsonSchema);
+      expect(schemaJson).not.toContain('"minLength"');
+      expect(schemaJson).not.toContain('"maxLength"');
+      expect(schemaJson).not.toContain('"minItems"');
+      expect(schemaJson).not.toContain('"maxItems"');
+      expect(schemaJson).not.toContain('"pattern"');
+      expect(schemaJson).not.toContain('"minimum"');
+      expect(schemaJson).not.toContain('"maximum"');
+
+      const secondConfig = generateContentMock.mock.calls[1][0].config;
+      expect(secondConfig.responseMimeType).toBe('application/json');
+      expect(secondConfig.responseJsonSchema).toBeUndefined();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('uses Google Search grounding for real-world entities (e.g. Hamster Hub) and injects facts into blueprint generation', async () => {
+    process.env.GEMINI_API_KEY = 'mock-gemini-key';
+
+    expect(shouldResearchPrompt('ในคืนที่น่ากลัวของ Hamster Hub')).toBe(true);
+    expect(shouldResearchPrompt('ผีบนเตียง')).toBe(false);
+
+    generateContentMock
+      .mockResolvedValueOnce({
+        text: '- Hamster Hub เป็นคอมมูนิตี้และสถาบันสอนเขียนโค้ด ทำเกม และสตาร์ทอัพสำหรับวัยรุ่นในไทย\n- มีพื้นที่เรียนรู้ ห้องเวิร์กชอป และกิจกรรมแข่งทำโปรเจกต์อย่าง HamNest',
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          title: 'คืนเดโมร้างแห่ง Hamster Hub',
+          subtitle: 'Midnight Demo Night at Hamster Hub',
+          theme: 'mystery',
+          goal: 'กู้ไฟล์เดโมก่อนเส้นตาย 01:15 น. และหาตัวคนปิดไฟห้องเวิร์กชอป',
+          deadline: '15 นาที',
+          containment: 'ประตูคีย์การ์ดของฮับล็อกระบบอัตโนมัติหลังเที่ยงคืน',
+          specialRules: ['ห้ามปิดเซิร์ฟเวอร์เดโมกลางคัน'],
+          keyClues: ['ประวัติเข้าห้องเวิร์กชอป', 'โพสต์อิทบอร์ด Pitch', 'ไฟล์เสียงในเครื่องอัด'],
+          setting: 'พื้นที่เรียนรู้ Hamster Hub ยามดึกก่อนวันส่งโปรเจกต์',
+          premise: 'คุณและทีมอยู่ปั่นโปรเจกต์คืนสุดท้าย แต่ระบบคีย์การ์ดล็อกเอง',
+          openingSummary: 'ไฟห้องเวิร์กชอปดับลงพร้อมเสียงโปรเจกเตอร์เปิดเอง',
+          ambience: 'room',
+          truthSheet: 'ความจริง 1. มีคนแอบเข้ามาสลับแฟลชไดรฟ์เดโม 2. บันทึกคีย์การ์ดระบุเวลาชัดเจน',
+        }),
+      });
+
+    const result = await generateCustomEpisode('ในคืนที่น่ากลัวของ Hamster Hub');
+    expect(result.mode).toBe('gemini');
+    expect(result.blueprint.title).toBe('คืนเดโมร้างแห่ง Hamster Hub');
+    expect(generateContentMock).toHaveBeenCalledTimes(2);
+
+    const searchCall = generateContentMock.mock.calls[0][0];
+    expect(searchCall.config.tools).toEqual([{ googleSearch: {} }]);
+
+    const blueprintCall = generateContentMock.mock.calls[1][0];
+    expect(blueprintCall.config.systemInstruction).toContain('ข้อมูลโลกจริงจากการค้นหา');
+    expect(blueprintCall.config.systemInstruction).toContain('HamNest');
+  });
+
+  it('does not re-run the entire failover chain on timeout/429/503 errors', async () => {
+    process.env.GEMINI_API_KEY = 'mock-gemini-key';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // 3 models in default order -> each called once, NOT 2x (6 calls)
+    generateContentMock.mockRejectedValue(
+      new Error('Gemini Episode Generator timed out after 22000ms')
+    );
+
+    try {
+      const result = await generateCustomEpisode({
+        prompt: 'ลิฟต์ค้าง',
+      });
+      expect(result.mode).toBe('demo');
+      expect(result.fallbackReason).toContain('timed out');
+      expect(generateContentMock).toHaveBeenCalledTimes(3);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('deduplicates specialRules, distributes 2-3 spotted quest items across non-start nodes, and strips Mint/Knight leaks in activeThreads', async () => {
+    const sanitized = sanitizeGeneratedBlueprint(
+      JSON.stringify({
+        title: 'ปาร์ตี้หมูกระทะทะลุมิติ',
+        subtitle: 'BBQ Party',
+        theme: 'chaos-meme',
+        goal: 'รวบรวมวัตถุดิบลับครบ 3 อย่างก่อนเตาดับ',
+        deadline: '15 นาที',
+        containment: 'ประตูร้านหมูกระทะล็อกจนกว่าจะปิ้งหมูชิ้นสุดท้ายเสร็จ',
+        specialRules: [
+          'ห้ามแย่งเบคอนคนอื่น',
+          '  ห้ามแย่งเบคอนคนอื่น  ',
+          'ต้องใส่: ห้ามแอบเทน้ำจิ้ม',
+          'ห้ามแอบเทน้ำจิ้ม',
+          'ต้องร้องเพลงทุกครั้งที่พลิกหมู',
+        ],
+        keyClues: [
+          'ซอสสูตรลับถูกซ่อนหลังเคาน์เตอร์',
+          'ตะเกียบทองคำอยู่ในโซนของหวาน',
+          'ถ่านวิเศษอยู่หลังครัว',
+        ],
+        setting: 'ร้านหมูกระทะกลางคืนที่มีหมอกควันลอยฟุ้ง',
+        premise: 'ปาร์ตี้หมูกระทะกลายเป็นภารกิจกอบกู้วัตถุดิบลับ',
+        openingSummary: '01:00 เตาหมูกระทะเริ่มส่งแสงประหลาด',
+        ambience: 'room',
+        truthSheet: 'ความจริง 1. พ่อครัวซ่อนซอสสูตรลับไว้ 2. เพื่อนร่วมโต๊ะแอบสลับจาน',
+        initialWorldState: {
+          location: 'bbq_table',
+          locationLabel: 'โต๊ะหมูกระทะ',
+          tapeState: 'stopped',
+          doorState: 'locked',
+          lightsOn: true,
+          mintStatus: 'กำลังคีบหมู',
+          knightStatus: 'รออยู่หน้าร้าน',
+          inventory: ['ตะเกียบ'],
+          activeThreads: [
+            'เป้าหมาย: รวบรวมวัตถุดิบลับครบ 3 อย่าง',
+            'Mint กำลังแอบซ่อนน้ำจิ้มจาก Knight และ มิ้นต์ ไม่ยอมบอก ไนท์',
+          ],
+          minutesLeft: 15,
+          sceneMap: {
+            currentNodeId: 'bbq_table',
+            nodes: [
+              { id: 'bbq_table', label: 'โต๊ะหมูกระทะ', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+              { id: 'dessert_bar', label: 'โซนของหวาน', kind: 'room', status: 'discovered', gridX: 1, gridY: 0 },
+              { id: 'kitchen_back', label: 'หลังครัว', kind: 'landmark', status: 'hinted', gridX: 2, gridY: 0 },
+              { id: 'cashier_desk', label: 'เคาน์เตอร์', kind: 'landmark', status: 'hinted', gridX: 0, gridY: 1 },
+            ],
+            edges: [
+              { from: 'bbq_table', to: 'dessert_bar' },
+              { from: 'dessert_bar', to: 'kitchen_back' },
+              { from: 'bbq_table', to: 'cashier_desk' },
+            ],
+            items: [],
+          },
+        },
+        cast: {
+          narrator: { id: 'narrator', name: 'ไพม่อน', gender: 'female', role: 'Narrator', voiceName: 'Aoede', voiceDescription: 'ใส' },
+          mint: { id: 'mint', name: 'ข้าวปั้น', gender: 'female', role: 'เพื่อนสายกิน', voiceName: 'Aoede', voiceDescription: 'สนุก' },
+          knight: { id: 'knight', name: 'พี่เอก', gender: 'male', role: 'เจ้าของร้าน', voiceName: 'Fenrir', voiceDescription: 'เฮฮา' },
+          tape: { id: 'tape', name: 'ลำโพงร้าน', gender: 'female', role: 'ลำโพง', voiceName: 'Kore', voiceDescription: 'ก้อง' },
+        },
+      }),
+      {
+        prompt: 'ปาร์ตี้หมูกระทะทะลุมิติ',
+        theme: 'chaos-meme',
+        specialRule: 'ห้ามแอบเทน้ำจิ้ม',
+        mintName: 'ข้าวปั้น',
+        knightName: 'พี่เอก',
+      }
+    ) as {
+      specialRules: string[];
+      initialWorldState: {
+        activeThreads: string[];
+        sceneMap?: {
+          currentNodeId: string;
+          items: Array<{ id: string; name: string; nodeId: string; status: string }>;
+        };
+      };
+    };
+
+    // Deduped specialRules (case-insensitive + substring containment for custom specialRule)
+    expect(sanitized.specialRules).toEqual([
+      'ห้ามแย่งเบคอนคนอื่น',
+      'ต้องใส่: ห้ามแอบเทน้ำจิ้ม',
+      'ต้องร้องเพลงทุกครั้งที่พลิกหมู',
+    ]);
+
+    // Synthesized 3 distinct 'spotted' quest items on distinct non-start nodes
+    const map = sanitized.initialWorldState.sceneMap!;
+    const spottedNonStart = map.items.filter(
+      (it) => it.status === 'spotted' && it.nodeId !== map.currentNodeId
+    );
+    expect(spottedNonStart.length).toBeGreaterThanOrEqual(2);
+    expect(spottedNonStart.length).toBeLessThanOrEqual(3);
+    expect(new Set(spottedNonStart.map((it) => it.nodeId)).size).toBe(
+      spottedNonStart.length
+    );
+    expect(new Set(spottedNonStart.map((it) => it.name)).size).toBe(
+      spottedNonStart.length
+    );
+
+    // Horror template leaks (Mint / Knight / มิ้นต์ / ไนท์) stripped from activeThreads
+    const threadsText = sanitized.initialWorldState.activeThreads.join(' ');
+    expect(threadsText).not.toMatch(/\bMint\b|\bKnight\b|มิ้นต์|ไนท์/i);
+    expect(threadsText).toContain('ข้าวปั้น');
+    expect(threadsText).toContain('พี่เอก');
   });
 });

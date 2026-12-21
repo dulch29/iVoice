@@ -353,4 +353,61 @@ describe('scene-map reducer & helpers', () => {
       getSceneBackgroundImage(RUBBER_PLANTATION_BLUEPRINT, mapWithUnknownNodeId)
     ).toBe(getStoryBackgroundImage(RUBBER_PLANTATION_BLUEPRINT));
   });
+
+  it('rejects moveToNodeId when edge is blocked, and allows unblocking + moving in the same turn', () => {
+    const base: SceneMapState = {
+      currentNodeId: 'hub',
+      nodes: [
+        { id: 'hub', label: 'หน้าบ้าน', kind: 'outdoor', status: 'visited', gridX: 0, gridY: 0 },
+        { id: 'attic', label: 'ห้องใต้หลังคา', kind: 'room', status: 'discovered', gridX: 0, gridY: -1 },
+      ],
+      edges: [{ from: 'hub', to: 'attic', blocked: true }],
+      items: [],
+    };
+
+    const { sceneMap: blockedMove } = applyMapDelta(base, { moveToNodeId: 'attic' });
+    expect(blockedMove!.currentNodeId).toBe('hub');
+    expect(blockedMove!.nodes.find((n) => n.id === 'attic')?.status).toBe('discovered');
+
+    const { sceneMap: unblockedAndMoved } = applyMapDelta(base, {
+      blockEdge: { from: 'hub', to: 'attic', blocked: false },
+      moveToNodeId: 'attic',
+    });
+    expect(unblockedAndMoved!.edges[0].blocked).toBe(false);
+    expect(unblockedAndMoved!.currentNodeId).toBe('attic');
+    expect(unblockedAndMoved!.nodes.find((n) => n.id === 'attic')?.status).toBe('visited');
+  });
+
+  it('preserves playerPositions in cloneSceneMap and validates playerMoves against nodes and blocked edges', () => {
+    const base: SceneMapState = {
+      currentNodeId: 'hub',
+      nodes: [
+        { id: 'hub', label: 'ลานกลาง', kind: 'outdoor', status: 'visited', gridX: 0, gridY: 0 },
+        { id: 'kitchen', label: 'ครัว', kind: 'room', status: 'discovered', gridX: 1, gridY: 0 },
+        { id: 'basement', label: 'ห้องใต้ดิน', kind: 'danger', status: 'discovered', gridX: 0, gridY: 1 },
+      ],
+      edges: [
+        { from: 'hub', to: 'kitchen' },
+        { from: 'hub', to: 'basement', blocked: true },
+      ],
+      items: [],
+      playerPositions: { Alice: 'hub', Bob: 'hub' },
+    };
+
+    const cloned = cloneSceneMap(base);
+    cloned.playerPositions!.Alice = 'kitchen';
+    expect(base.playerPositions!.Alice).toBe('hub');
+
+    const { sceneMap: moved } = applyMapDelta(base, {
+      playerMoves: {
+        Alice: 'kitchen',
+        Bob: 'basement', // blocked edge from hub -> basement
+        Charlie: 'nonexistent', // unknown node
+      },
+    });
+
+    expect(moved!.playerPositions).toEqual({ Alice: 'kitchen', Bob: 'hub' });
+    expect(moved!.nodes.find((n) => n.id === 'kitchen')?.status).toBe('visited');
+    expect(moved!.nodes.find((n) => n.id === 'basement')?.status).toBe('discovered');
+  });
 });

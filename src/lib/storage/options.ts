@@ -16,7 +16,7 @@ export interface GameOptions {
 
 const DEFAULT_OPTIONS: GameOptions = {
   masterVolume: 0.88,
-  vhsEffects: true,
+  vhsEffects: false,
   defaultDrivingMode: false,
   menuAmbience: true,
   visualMode: 'visual-minimap',

@@ -3,7 +3,9 @@ import { z } from 'zod';
 import type { SfxCue, StoryBlueprint, StoryTheme } from '@/stories/types';
 import {
   getGeminiKeyCount,
-  runWithGeminiKeyFailover,
+  getOrderedGeminiKeys,
+  isRateLimitError,
+  runWithGeminiModelFailover,
 } from './gemini-keys';
 import {
   AmbientProfileSchema,
@@ -26,8 +28,17 @@ import {
 } from './story-schema';
 import { getStoryDesignRulesPrompt } from './story-rules';
 
-const GENERATOR_TIMEOUT_MS = 35_000;
+const GENERATOR_TIMEOUT_MS = 22_000;
+const OPENAI_GENERATOR_TIMEOUT_MS = 20_000;
+const RESEARCH_TIMEOUT_MS = 8_000;
+const SEARCH_GROUNDING_COOLDOWN_MS = 30 * 60_000;
 const DEFAULT_COMPANION_NAME = 'ไพม่อน';
+
+let searchGroundingCooldownUntil = 0;
+
+export function resetEpisodeGeneratorStateForTests(): void {
+  searchGroundingCooldownUntil = 0;
+}
 const CAR_ONLY_SFX = new Set<SfxCue>([
   'car_horn_distant',
   'brakes_screech',
@@ -37,13 +48,31 @@ const CAR_ONLY_SFX = new Set<SfxCue>([
 export interface CustomEpisodeOptions {
   prompt: string;
   theme?: StoryTheme;
-  durationMinutes?: 10 | 15 | 20;
+  customTheme?: string;
+  durationMinutes?: 5 | 10 | 15 | 20;
   mintName?: string;
   knightName?: string;
   startingInventory?: string[];
   specialRule?: string;
   enableCompanion?: boolean;
   companionName?: string;
+}
+
+const HORROR_EXPLICIT_THEMES = new Set<StoryTheme>([
+  'classic-horror',
+  'psychological-horror',
+  'mystery',
+  'social-thriller',
+  'panic-comedy',
+]);
+const HORROR_PROMPT_RE =
+  /ผี|สยอง|หลอน|ฆาตกรรม|วิญญาณ|อาถรรพ์|คำสาป|ปล้น|ร้าง|สืบสวน|ศพ/i;
+
+function isHorrorEpisodeMode(options: CustomEpisodeOptions): boolean {
+  if (options.theme) {
+    return HORROR_EXPLICIT_THEMES.has(options.theme);
+  }
+  return HORROR_PROMPT_RE.test(options.prompt);
 }
 
 const GeneratedBlueprintSchema = z.object({
@@ -82,7 +111,63 @@ const GeneratedBlueprintSchema = z.object({
     .max(3),
 });
 
-const GENERATED_BLUEPRINT_JSON_SCHEMA = z.toJSONSchema(GeneratedBlueprintSchema);
+const HEAVY_JSON_SCHEMA_KEYS = new Set([
+  '$schema',
+  'additionalProperties',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'pattern',
+]);
+
+/**
+ * Strips FSA-exploding JSON Schema bounds (minLength/maxLength, minItems/maxItems,
+ * numeric bounds, regex patterns) before sending to Gemini `responseJsonSchema`,
+ * preventing HTTP 400 "constraint that has too many states for serving".
+ * Strict bounds are still enforced locally via `sanitizeGeneratedBlueprint` + Zod.
+ */
+function simplifySchemaForGemini(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map(simplifySchemaForGemini);
+  }
+  if (!node || typeof node !== 'object') {
+    return node;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (HEAVY_JSON_SCHEMA_KEYS.has(key)) continue;
+    if (key === 'properties' && value && typeof value === 'object') {
+      const props: Record<string, unknown> = {};
+      for (const [propKey, propVal] of Object.entries(
+        value as Record<string, unknown>
+      )) {
+        // LLM never synthesizes local /audio/* file URLs
+        if (propKey === 'audioUrl') continue;
+        props[propKey] = simplifySchemaForGemini(propVal);
+      }
+      out[key] = props;
+    } else {
+      out[key] = simplifySchemaForGemini(value);
+    }
+  }
+  return out;
+}
+
+const GENERATED_BLUEPRINT_JSON_SCHEMA = simplifySchemaForGemini(
+  z.toJSONSchema(GeneratedBlueprintSchema)
+) as Record<string, unknown>;
+
+function isSchemaComplexityError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /too many states for serving|schema.*constraint|INVALID_ARGUMENT/i.test(
+    error.message
+  );
+}
 
 function buildThinkingConfig(modelName: string) {
   if (/gemini-3/i.test(modelName)) {
@@ -92,6 +177,86 @@ function buildThinkingConfig(modelName: string) {
     return { thinkingBudget: 512 };
   }
   return undefined;
+}
+
+function buildResearchThinkingConfig(modelName: string) {
+  if (/gemini-3/i.test(modelName)) {
+    return { thinkingLevel: ThinkingLevel.MINIMAL ?? ThinkingLevel.LOW };
+  }
+  if (/gemini-2\.5/i.test(modelName)) {
+    return { thinkingBudget: 0 };
+  }
+  return undefined;
+}
+
+const REAL_WORLD_PROMPT_CUE_RE =
+  /[A-Za-z]{2,}|โรงเรียน|มหาลัย|มหาวิทยาลัย|ห้าง|วัด|สถานี|ตลาด|จังหวัด|อำเภอ|คณะ|บริษัท|เทศกาล|คอมมู|แคมป์|ค่าย|ฮับ|คาเฟ่|พิพิธภัณฑ์|สนามบิน|สวนสนุก/;
+
+export function shouldResearchPrompt(prompt: string): boolean {
+  if (process.env.IVOICE_EPISODE_SEARCH?.trim().toLowerCase() === 'false') {
+    return false;
+  }
+  return REAL_WORLD_PROMPT_CUE_RE.test(prompt);
+}
+
+async function researchRealWorldContext(
+  prompt: string
+): Promise<{ brief: string; latencyMs: number } | null> {
+  if (
+    prompt.trim().length > 300 ||
+    !shouldResearchPrompt(prompt) ||
+    getGeminiKeyCount() === 0
+  ) {
+    return null;
+  }
+  if (Date.now() < searchGroundingCooldownUntil) {
+    return null;
+  }
+  const apiKey = getOrderedGeminiKeys()[0];
+  if (!apiKey) return null;
+
+  const startedAt = Date.now();
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const geminiModel =
+      process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
+    const thinkingConfig = buildResearchThinkingConfig(geminiModel);
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: geminiModel,
+        contents: `ตรวจสอบว่าไอเดียเกมเสียงนี้มีชื่อสถานที่ องค์กร แบรนด์ คอมมูนิตี้ กิจกรรม เกม หรือสิ่งที่มีอยู่จริงหรือไม่: "${prompt}"
+- ถ้ามี ให้ค้นหาข้อมูลจริงจาก Google Search แล้วสรุปข้อเท็จจริงสั้นๆ 3-5 ข้อเป็นภาษาไทย (ไม่เกิน 600 ตัวอักษร) บอกว่าคืออะไร มีกิจกรรม สถานที่/ห้อง/โซน คำศัพท์เฉพาะ หรือจุดเด่นอะไรบ้าง เพื่อนำไปผูกเป็นฉาก เบาะแส และ Easter Egg ในเกมอย่างสร้างสรรค์
+- ถ้าเป็นเรื่องแต่งล้วน ไม่มีชื่อเฉพาะในโลกจริง หรือค้นไม่พบข้อมูลที่เชื่อถือได้ ให้ตอบคำว่า NONE เท่านั้น`,
+        config: {
+          tools: [{ googleSearch: {} }],
+          temperature: 0.2,
+          maxOutputTokens: 450,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+        },
+      }),
+      RESEARCH_TIMEOUT_MS,
+      'Gemini Real-World Grounding'
+    );
+    const brief = response.text?.trim() ?? '';
+
+    if (!brief || /^NONE\b/i.test(brief) || brief.length < 15) {
+      return null;
+    }
+    return {
+      brief: brief.slice(0, 750),
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    if (isRateLimitError(error)) {
+      // Cool down search grounding independently so it NEVER pollutes the main Gemini key pool
+      searchGroundingCooldownUntil = Date.now() + SEARCH_GROUNDING_COOLDOWN_MS;
+    }
+    console.warn(
+      '[iVoice Generator] Google Search grounding skipped:',
+      error instanceof Error ? error.message.slice(0, 200) : error
+    );
+    return null;
+  }
 }
 
 function clampInt(
@@ -132,6 +297,7 @@ function normalizeOptions(
   return {
     ...input,
     prompt: input.prompt.trim(),
+    customTheme: input.customTheme?.trim().slice(0, 80) || undefined,
     mintName: input.mintName?.trim() || undefined,
     knightName: input.knightName?.trim() || undefined,
     specialRule: input.specialRule?.trim() || undefined,
@@ -367,14 +533,88 @@ function findFreeGridCoordinate(
   return { gridX: preferredX + 99, gridY: preferredY };
 }
 
+function ensureDistributedSpottedItems(
+  items: z.infer<typeof SceneMapStateSchema>['items'],
+  nodes: z.infer<typeof SceneMapStateSchema>['nodes'],
+  currentNodeId: string,
+  questContext?: { keyClues?: string[]; goal?: string }
+): z.infer<typeof SceneMapStateSchema>['items'] {
+  const nonStartNodes = nodes.filter((n) => n.id !== currentNodeId);
+  if (nodes.length < 3 || nonStartNodes.length === 0) {
+    return items;
+  }
+
+  const result = [...items];
+  const seenItemIds = new Set(result.map((it) => it.id));
+  const usedNames = new Set(result.map((it) => it.name.trim().toLowerCase()));
+  const usedSpottedNodes = new Set(
+    result
+      .filter((it) => it.status === 'spotted' && it.nodeId !== currentNodeId)
+      .map((it) => it.nodeId)
+  );
+
+  const targetSpottedCount = Math.min(3, Math.max(2, nonStartNodes.length));
+  const availableNodes = nonStartNodes.filter((n) => !usedSpottedNodes.has(n.id));
+  const candidateNames = [
+    ...(questContext?.keyClues ?? [])
+      .map((c) => c.trim().slice(0, 80))
+      .filter(Boolean),
+    ...(questContext?.goal?.trim()
+      ? [`หลักฐานสำคัญ: ${questContext.goal.trim().slice(0, 64)}`]
+      : []),
+  ];
+
+  while (
+    usedSpottedNodes.size < targetSpottedCount &&
+    availableNodes.length > 0 &&
+    result.length < 8
+  ) {
+    const targetNode = availableNodes.shift()!;
+    const pool = [...candidateNames, `เบาะแสสำคัญที่${targetNode.label}`];
+    const pickedName =
+      pool.find((name) => name.length > 0 && !usedNames.has(name.toLowerCase())) ??
+      `เบาะแสที่${targetNode.label}`;
+    const trimmedName = pickedName.trim().slice(0, 120);
+
+    let nextIdx = result.length + 1;
+    let id = `quest_item_${nextIdx}`;
+    while (seenItemIds.has(id)) {
+      nextIdx += 1;
+      id = `quest_item_${nextIdx}`;
+    }
+
+    seenItemIds.add(id);
+    usedNames.add(trimmedName.toLowerCase());
+    usedSpottedNodes.add(targetNode.id);
+    result.push({
+      id,
+      name: trimmedName,
+      nodeId: targetNode.id,
+      status: 'spotted',
+      hint: `สำรวจได้ที่${targetNode.label}`.slice(0, 240),
+    });
+  }
+
+  return result;
+}
+
 function sanitizeSceneMap(
   rawSceneMap: unknown,
   fallbackSceneMap: z.infer<typeof SceneMapStateSchema>,
   enableCompanion: boolean,
-  companionName: string
+  companionName: string,
+  questContext?: { keyClues?: string[]; goal?: string }
 ): z.infer<typeof SceneMapStateSchema> {
   if (!rawSceneMap || typeof rawSceneMap !== 'object') {
-    return fallbackSceneMap;
+    const distributedFallbackItems = ensureDistributedSpottedItems(
+      fallbackSceneMap.items,
+      fallbackSceneMap.nodes,
+      fallbackSceneMap.currentNodeId,
+      questContext
+    );
+    return distributedFallbackItems === fallbackSceneMap.items
+      ? fallbackSceneMap
+      : { ...fallbackSceneMap, items: distributedFallbackItems };
   }
   const src = rawSceneMap as Record<string, unknown>;
   const usedCoords = new Set<string>();
@@ -527,13 +767,19 @@ function sanitizeSceneMap(
       });
     }
   }
-  const finalItems =
+  const baseItems =
     items.length > 0
       ? items
       : fallbackSceneMap.items.map((item, idx) => ({
           ...item,
           nodeId: idx === 0 ? currentNodeId : (nodes[1]?.id ?? currentNodeId),
         }));
+  const finalItems = ensureDistributedSpottedItems(
+    baseItems,
+    nodes,
+    currentNodeId,
+    questContext
+  );
 
   const rawThreat =
     typeof src.threatNodeId === 'string' ? src.threatNodeId.trim() : '';
@@ -596,17 +842,30 @@ function stripMarkdownFences(rawText: string): string {
   return trimmed;
 }
 
-function buildGeneratorPrompt(options: CustomEpisodeOptions): string {
+function buildGeneratorPrompt(
+  options: CustomEpisodeOptions,
+  realWorldBrief?: string | null
+): string {
   const storyDesignRules = getStoryDesignRulesPrompt();
   const durationMinutes = options.durationMinutes ?? 15;
   const endMinuteStr = String(durationMinutes).padStart(2, '0');
   const enableCompanion = options.enableCompanion !== false;
   const companionName = options.companionName?.trim() || DEFAULT_COMPANION_NAME;
+  const isHorrorMode = isHorrorEpisodeMode(options);
   const customConstraints: string[] = [];
   if (options.theme) {
     customConstraints.push(`- ธีมที่ผู้เล่นเลือก (ต้องใช้ค่านี้): '${options.theme}'`);
   }
-  customConstraints.push(`- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, เส้นตาย 01:00 -> 01:${endMinuteStr} น.)`);
+  if (options.customTheme) {
+    customConstraints.push(
+      `- แนวเรื่องที่ผู้เล่นระบุเอง (ต้องยึดแนวนี้เป็นหลัก): "${options.customTheme}"`
+    );
+  }
+  customConstraints.push(
+    isHorrorMode
+      ? `- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, เส้นตาย 01:00 -> 01:${endMinuteStr} น.)`
+      : `- ความยาวตอน: ${durationMinutes} นาที (initialWorldState.minutesLeft = ${durationMinutes}, กำหนดเวลาเริ่มต้นให้เข้ากับฉาก ไม่ต้องบังคับตีหนึ่ง)`
+  );
   if (enableCompanion) {
     customConstraints.push(
       `- โหมดเพื่อนร่วมทาง + แผนที่เรียลไทม์: เปิดใช้งาน — ชื่อคู่หูนำทาง "${companionName}" (ต้องใส่ companionMode: { enabled: true, name: "${companionName}", personality, speechStyle } และให้ cast.narrator เป็น "${companionName}" ที่คอยสอดแนมล่วงหน้า)`
@@ -629,10 +888,50 @@ function buildGeneratorPrompt(options: CustomEpisodeOptions): string {
     customConstraints.push(`- กฎพิเศษที่ผู้เล่นต้องการ (ต้องใส่ใน specialRules): "${options.specialRule}"`);
   }
   const constraintsBlock = `\nเงื่อนไขเพิ่มเติมจากผู้เล่น:\n${customConstraints.join('\n')}\n`;
+  const groundedBlock = realWorldBrief
+    ? `\nข้อมูลโลกจริงจากการค้นหา (นำรายละเอียด กิจกรรม สถานที่/โซน คำศัพท์เฉพาะ และ Easter Egg จริงด้านล่างมาดัดแปลงเข้ากับฉาก ตัวละคร เบาะแส และชื่อห้องบนแผนที่อย่างสร้างสรรค์ ห้ามแต่งหลุดบริบทของสถานที่/องค์กรจริง):\n${realWorldBrief}\n`
+    : '';
+
+  if (!isHorrorMode) {
+    return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบสุดสร้างสรรค์ (Project iVoice — โหมดสร้างเรื่องอิสระ: ต่างโลก แฟนตาซี แอ็กชันโชเน็น ไซไฟ รักวุ่น ดราม่า ชีวิตประจำวัน แนวกาวปั่นสุดขีดสไตล์ Roblox/มีม หรือแนวเฉพาะที่ผู้เล่นแต่งเอง)
+จงสร้าง StoryBlueprint ที่สนุก เฮฮา มันส์ หรืออินจัดตามไอเดียของผู้เล่นที่ส่งมาในข้อความผู้ใช้โดยตรง (ห้ามยัดเยียดความสยองขวัญ ผี หรือเวลาตีหนึ่งถ้าผู้เล่นไม่ได้ขอ)
+${constraintsBlock}${groundedBlock}
+ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
+1. theme: เลือก 1 ธีมที่ตรงไอเดียที่สุด ('fantasy-isekai' | 'action-shonen' | 'sci-fi-cyberpunk' | 'romcom-drama' | 'slice-of-life' | 'chaos-meme' | 'custom' | 'panic-comedy' | 'mystery' | 'social-thriller' | 'classic-horror' | 'psychological-horror') — หากผู้เล่นระบุธีมไว้ด้านบนให้ใช้ธีมนั้นตรงๆ
+2. goal & deadline: กำหนด **Quest หลักที่ท้าทายและชัดเจน** (เช่น "กู้ระเบิดเวลาในห้องแล็บภายใน 5 นาที", "รวบรวมวัตถุดิบสูตรลับ 3 อย่างจาก 3 โซนก่อนออดเลิกเรียน", "ปิดประตูมิติบนยอดหอคอยก่อนจอมมารตื่น") ให้ผู้เล่นเข้าใจทันทีตั้งแต่เทิร์น 1 และกรอบเวลาที่เข้ากับเรื่อง (ไม่จำเป็นต้องเป็นตีหนึ่ง ใช้เวลาที่เหมาะกับฉาก เช่น 08:30, 14:00, เย็นวันงาน ฯลฯ)
+3. containment & specialRules: ระบุเหตุผลที่สถานการณ์นี้กำลังสนุก/ป่วน/ห้ามพลาด และกฎพิเศษหรือกิมมิคฮาๆ/แฟนตาซี 2-3 ข้อ
+4. keyClues: สิ่งสำคัญ/ความลับ/เงื่อนงำหรือจุดหักมุม 3-4 ข้อที่ผู้เล่นจะค้นพบหรือปลดล็อกระหว่างเล่น
+5. cast ต้องมีครบ 4 คีย์คือ narrator, mint, knight, tape (แต่ละตัวมี id ตรงกับคีย์, gender เป็น 'male' หรือ 'female', voiceName เป็น 'Charon' | 'Aoede' | 'Fenrir' | 'Kore', register และ dspProfile ที่เข้ากับบทบาท — ใช้ dspProfile: 'room_human' เป็นหลัก):
+   - narrator: ${enableCompanion ? `คู่หูนำทาง "${companionName}" สุดแสบที่คอยบรรยายและตบมุก (male, Charon, register: 'narrator', dspProfile: 'room_human')` : `ผู้บรรยายสุดอินที่เล่าเรื่องตามโทนของแนวนี้ (male, Charon, register: 'narrator', dspProfile: 'room_human')`}
+   - mint: ตัวละครหลักที่ร่วมซีนกับผู้เล่น — เช่น เพื่อนซี้สุดกาว นางเอก/รุ่นพี่ จอมเวท หรือคู่หูต่างโลก (female, Aoede)
+   - knight: บุคคลที่สามตัวชงสถานการณ์ — เช่น คู่แข่ง หัวหน้ากิลด์ อาจารย์ บอสสุดเบียว หรือ NPC สุดปั่น (male, Fenrir)
+   - tape: เสียงระบบ/ประกาศ/ข้อความ — เช่น เสียงระบบต่างโลก (System AI), แชทกลุ่ม, ประกาศโรงเรียน หรือเสียงสวรรค์ (female, Kore)
+6. ambience: ใช้ 'silent' สำหรับแนวที่ไม่ใช่สยองขวัญ (หรือ 'room'/'car'/'condo'/'forest' เฉพาะถ้าฉากต้องการเสียงฝน/ป่าจริงๆ)
+7. initialWorldState:
+   - minutesLeft: ${durationMinutes}
+   - tapeState: 'stopped'
+   - doorState: 'forced_open'
+   - lightsOn: true
+   - inventory: ของติดตัวสนุกๆ หรือเข้ากับธีม 2-4 ชิ้นที่เอาไปใช้แก้สถานการณ์หรือปั่นเรื่องได้จริง
+   - activeThreads: ปมหรือเป้าหมายเริ่มต้น 2-3 ข้อ (ข้อแรกขึ้นต้นด้วย "เป้าหมาย: ...")
+   - sceneMap: แผนที่เรียลไทม์เริ่มต้น **4–5 โหนดที่เชื่อมถึงกัน** (จุดที่ 1..5 เช่น จุดเริ่มต้น, โซนหาของ, ด่านอุปสรรค, จุดไคลแมกซ์) ให้ผู้เล่นวางแผนเดินทางหรือแยกกันสำรวจเป็นจุดๆ ได้จริง (currentNodeId ตรงกับ initialWorldState.location, พิกัด gridX/gridY จำนวนเต็มไม่ซ้ำกัน, มี edges ต่อครบ, items 1-2 ชิ้น, scoutNodeId และ scoutNote)
+8. beats: 5 ช่วงเหตุการณ์ (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า
+9. endings: 4 ฉากจบสนุกๆ ที่แตกต่างกัน (True/Epic Ending, Chaotic/Meme Ending, Plot Twist Ending, Fail/Comedy Ending)
+10. truthSheet: ข้อมูลเบื้องหลังโลก/ความลับตัวละคร 5-8 ข้อเพื่อให้เรื่องต่อกันเนียนไม่หลุดคอนเซปต์
+11. openingSegments: 3 ท่อนสั้นๆ เปิดเรื่องทันทีให้สนุกและเข้าใจง่าย (ห้ามใส่แท็ก [...] ใน text, ใส่แท็ก ElevenLabs ได้เฉพาะใน spokenText):
+   - ปรับ \`deliveryNote\`, \`mood\`, และแท็กการพากย์ใน \`spokenText\` ให้ตรงกับแนวเรื่องสุดขีด:
+     * แนวกาว/ฮา/ปั่น (\`chaos-meme\`, \`panic-comedy\`): พากย์เว่อร์ๆ บ้าพลัง ตบมุกไวสไตล์การ์ตูน/ซิทคอม ใช้ \`[laughs]\`, \`[giggles]\`, \`[excited]\`, \`[shouts]\`, \`[sarcastic]\`, \`[gasps]\` (ห้ามใช้ \`[whispers]\` หรือทำเสียงช้าหลอน!)
+     * แนวแอ็กชัน/ต่างโลก (\`action-shonen\`, \`fantasy-isekai\`): พากย์มันส์ ดุดัน มีพลังสไตล์อนิเมะ ใช้ \`[excited]\`, \`[shouts]\`, \`[gasps]\`
+     * แนวรักวุ่น/ชีวิตประจำวัน (\`romcom-drama\`, \`slice-of-life\`): พากย์สดใส ขี้เล่น แซวกัน หรือซึ้งตามอารมณ์ ใช้ \`[giggles]\`, \`[chuckles]\`, \`[sighs]\`, \`[nervous]\`
+     * แนวระบุเอง (\`custom\`): ปรับน้ำเสียงและแท็กพากย์ให้เข้ากับแนวเรื่องที่ผู้เล่นระบุอย่างมีสีสัน
+12. openingChoices: 3 ตัวเลือกสนุกๆ ที่ชวนให้ผู้เล่นอยากลองกดหรือพูดต่อยอดเอง
+
+ตอบเป็น JSON เท่านั้น`;
+  }
 
   return `คุณคือผู้สร้างบทเกมเสียงภาษาไทยแบบโต้ตอบได้ (Project iVoice — รองรับทั้งระทึกขวัญ สืบสวน จับผิดคนในกลุ่ม สยองขวัญ และปั่นประสาทชุลมุน)
-จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่น: "${options.prompt}"
-${constraintsBlock}
+จงสร้าง StoryBlueprint ที่เล่นได้ทันทีจากไอเดียของผู้เล่นที่ส่งมาในข้อความผู้ใช้
+${constraintsBlock}${groundedBlock}
 ${storyDesignRules}
 
 ข้อกำหนดสำคัญ (ต้องตรงตาม JSON schema ทุกช่อง):
@@ -655,7 +954,7 @@ ${storyDesignRules}
    - activeThreads: ปมเริ่มต้น 2-3 ข้อ (ข้อแรกต้องขึ้นต้นด้วย "เป้าหมาย: ..." ให้ชัดเจน)
    - sceneMap: แผนที่เรียลไทม์เริ่มต้นที่สมบูรณ์
      * currentNodeId ต้องตรงกับ initialWorldState.location
-     * nodes: 2-3 โหนดที่เชื่อมถึงกัน มีพิกัด gridX, gridY เป็นจำนวนเต็มไม่ซ้ำกัน (เช่น (0,0), (0,-1), (1,-1)) โหนดเริ่มต้นเป็น status: 'visited' โหนดถัดไปเป็น 'hinted' หรือ 'discovered'
+     * nodes: 3-4 โหนดที่เชื่อมถึงกัน มีพิกัด gridX, gridY เป็นจำนวนเต็มไม่ซ้ำกัน (เช่น (0,0), (0,-1), (1,-1), (0,-2)) โหนดเริ่มต้นเป็น status: 'visited' โหนดถัดไปเป็น 'hinted' หรือ 'discovered'
      * edges: เชื่อมโหนดทั้งหมดให้ต่อกันครบ
      * items: ไอเทมสำคัญ 1-2 ชิ้น (status: 'carried' หรือ 'spotted')
      * scoutNodeId และ scoutNote: ระบุโหนดที่${enableCompanion ? companionName + 'บินไปสอดแนมล่วงหน้า' : 'มองเห็นเป็นจุดหมายถัดไป'}พร้อมโน้ตสั้นๆ
@@ -680,6 +979,73 @@ function cleanShortTitle(userPrompt: string): string {
   return (lastSpace >= 20 ? cut.slice(0, lastSpace) : cut).trim();
 }
 
+function dedupeSpecialRules(rules: string[], customRule?: string): string[] {
+  const custom = customRule?.trim().slice(0, 300);
+  const customLower = custom?.toLowerCase();
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const addRule = (rule: string) => {
+    const trimmed = rule.trim().slice(0, 300);
+    if (trimmed.length < 4) return;
+    const lower = trimmed.toLowerCase();
+    if (seen.has(lower)) return;
+    if (
+      customLower &&
+      result.some((existing) => {
+        const exLower = existing.toLowerCase();
+        return (
+          (exLower.includes(customLower) || customLower.includes(exLower)) &&
+          (lower.includes(customLower) || customLower.includes(lower))
+        );
+      })
+    ) {
+      return;
+    }
+    seen.add(lower);
+    result.push(trimmed);
+  };
+
+  if (custom) {
+    const hasContaining = rules.some((r) =>
+      r.trim().toLowerCase().includes(customLower!)
+    );
+    if (!hasContaining) {
+      addRule(custom);
+    }
+  }
+  for (const r of rules) {
+    addRule(r);
+  }
+  return result;
+}
+
+function sanitizeActiveThreads(
+  threads: string[],
+  replacements: { mintName: string; knightName: string; companionName?: string }
+): string[] {
+  const mintReplacement =
+    replacements.mintName && !/^mint$/i.test(replacements.mintName.trim())
+      ? replacements.mintName.trim()
+      : replacements.companionName || 'เพื่อนร่วมทาง';
+  const knightReplacement =
+    replacements.knightName && !/^knight$/i.test(replacements.knightName.trim())
+      ? replacements.knightName.trim()
+      : 'ผู้ติดต่อ';
+
+  return threads
+    .map((t) =>
+      t
+        .replace(/\bMint\b/gi, mintReplacement)
+        .replace(/\bKnight\b/gi, knightReplacement)
+        .replace(/มิ้นต์/g, mintReplacement)
+        .replace(/ไนท์/g, knightReplacement)
+        .trim()
+        .slice(0, 200)
+    )
+    .filter((t) => t.length > 0);
+}
+
 export function buildFallbackCustomBlueprint(
   id: string,
   input: string | CustomEpisodeOptions
@@ -692,36 +1058,52 @@ export function buildFallbackCustomBlueprint(
   const companionName = options.companionName || DEFAULT_COMPANION_NAME;
   const mintName = options.mintName || 'มิน';
   const knightName = options.knightName || 'ก้อง';
-  const isCar = /รถ|ทางด่วน|ขับ|ถนน/.test(userPrompt);
-  const isCondo = /คอนโด|หอพัก|ห้องพัก|อพาร์ตเมนต์|โรงแรม/.test(userPrompt);
-  const ambience: StoryBlueprint['ambience'] = isCar
-    ? 'car'
-    : isCondo
-      ? 'condo'
-      : 'room';
+  const isCasual = !isHorrorEpisodeMode(options);
+  const isCar = !isCasual && /รถ|ทางด่วน|ขับ|ถนน/.test(userPrompt);
+  const isCondo =
+    !isCasual && /คอนโด|หอพัก|ห้องพัก|อพาร์ตเมนต์|โรงแรม/.test(userPrompt);
+  const ambience: StoryBlueprint['ambience'] = isCasual
+    ? 'silent'
+    : isCar
+      ? 'car'
+      : isCondo
+        ? 'condo'
+        : 'room';
   const safeTitle = cleanShortTitle(userPrompt);
-  const locationId = isCar ? 'car_cabin' : 'main_room';
-  const locationLabel = isCar
-    ? 'ห้องโดยสารรถ · ถนนสายเปลี่ยว'
-    : isCondo
-      ? 'ห้องพักชั้นบน · กลางดึก'
-      : 'จุดเกิดเหตุหลัก · อาคารปิดตาย';
+  const locationId = isCasual
+    ? 'main_plaza'
+    : isCar
+      ? 'car_cabin'
+      : 'main_room';
+  const locationLabel = isCasual
+    ? 'ลานกิจกรรมหลัก · จุดเริ่มต้นเรื่องราว'
+    : isCar
+      ? 'ห้องโดยสารรถ · ถนนสายเปลี่ยว'
+      : isCondo
+        ? 'ห้องพักชั้นบน · กลางดึก'
+        : 'จุดเกิดเหตุหลัก · อาคารปิดตาย';
 
-  const goalText = `เปิดโปงความจริงเบื้องหลังเหตุการณ์คืนนี้และหาทางออกจาก${locationLabel}ให้ปลอดภัยก่อน 01:${endMinuteStr} น.`;
+  const goalText = isCasual
+    ? `พิชิตภารกิจของ "${safeTitle}" และสร้างฉากจบสุดปังให้สำเร็จก่อนหมดเวลา ${durationMinutes} นาที`
+    : `เปิดโปงความจริงเบื้องหลังเหตุการณ์คืนนี้และหาทางออกจาก${locationLabel}ให้ปลอดภัยก่อน 01:${endMinuteStr} น.`;
   const startingInventory =
     options.startingInventory && options.startingInventory.length > 0
       ? options.startingInventory
-      : ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'];
-  const specialRules = [
-    ...(options.specialRule ? [options.specialRule] : []),
-    ...(enableCompanion
-      ? [
-          `${companionName}เป็นเพื่อนร่วมทางตัวจิ๋วที่บินไปสอดแนมล่วงหน้าและอัปเดตแผนที่เรียลไทม์ให้ผู้เล่นได้ทุกเทิร์น`,
-        ]
-      : []),
-    'การทำลายอุปกรณ์สื่อสารไม่ได้ทำให้ปัญหาหายไป แต่จะตัดช่องทางขอความช่วยเหลือและเพิ่มความเสี่ยงทันที',
-    'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้คนรอบข้างเริ่มระวังตัวมากขึ้น',
-  ].slice(0, 6);
+      : isCasual
+        ? ['มือถือพร้อมกล้อง', 'ไอเทมปริศนาประจำตัว']
+        : ['มือถือ (แบต 25%)', 'ไฟฉายขนาดเล็ก'];
+  const specialRules = dedupeSpecialRules(
+    [
+      ...(enableCompanion
+        ? [
+            `${companionName}เป็นเพื่อนร่วมทางตัวจิ๋วที่บินไปสอดแนมล่วงหน้าและอัปเดตแผนที่เรียลไทม์ให้ผู้เล่นได้ทุกเทิร์น`,
+          ]
+        : []),
+      'การทำลายอุปกรณ์สื่อสารไม่ได้ทำให้ปัญหาหายไป แต่จะตัดช่องทางขอความช่วยเหลือและเพิ่มความเสี่ยงทันที',
+      'ทุกการกระทำเสี่ยงหรือส่งเสียงดังจะเพิ่มความตึงเครียดและทำให้คนรอบข้างเริ่มระวังตัวมากขึ้น',
+    ],
+    options.specialRule
+  ).slice(0, 6);
   const sceneMap = buildDefaultSceneMap({
     location: locationId,
     locationLabel,
@@ -737,7 +1119,8 @@ export function buildFallbackCustomBlueprint(
     subtitle: enableCompanion
       ? `Custom Episode · ${companionName}นำทาง · แผนที่เรียลไทม์`
       : 'Custom Episode · แผนที่เรียลไทม์',
-    theme: options.theme ?? 'mystery',
+    theme: options.theme ?? (isCasual ? 'chaos-meme' : 'mystery'),
+    ...(options.customTheme ? { customTheme: options.customTheme } : {}),
     goal: goalText,
     deadline: `${durationMinutes} นาที (01:00 → 01:${endMinuteStr} น.) ก่อนที่ทางออกและสัญญาณช่วยเหลือจะถูกตัดขาด`,
     containment: isCar
@@ -930,10 +1313,10 @@ export function sanitizeGeneratedBlueprint(
         .filter((r): r is string => typeof r === 'string' && r.trim().length >= 4)
         .map((r) => r.trim().slice(0, 300))
     : [];
-  if (normalizedOptions.specialRule && !rawRules.some((r) => r.includes(normalizedOptions.specialRule!))) {
-    rawRules.unshift(normalizedOptions.specialRule.slice(0, 300));
-  }
-  const specialRules = (rawRules.length >= 1 ? rawRules : fallback.specialRules!).slice(0, 6);
+  const dedupedRules = dedupeSpecialRules(rawRules, normalizedOptions.specialRule);
+  const specialRules = (
+    dedupedRules.length >= 1 ? dedupedRules : fallback.specialRules!
+  ).slice(0, 6);
 
   const rawClues = Array.isArray(parsed.keyClues)
     ? parsed.keyClues
@@ -1035,11 +1418,21 @@ export function sanitizeGeneratedBlueprint(
     enableCompanion,
     companionName,
   });
+  const resolvedGoal = ensureStringLength(parsed.goal, 5, 400, fallback.goal!);
   const sceneMap = sanitizeSceneMap(
     rawWorld.sceneMap,
     defaultSceneMapForWorld,
     enableCompanion,
-    companionName
+    companionName,
+    { keyClues, goal: resolvedGoal }
+  );
+  const cleanedThreads = sanitizeActiveThreads(
+    rawThreads.length > 0 ? rawThreads : fallback.initialWorldState.activeThreads,
+    {
+      mintName: cast.mint.name,
+      knightName: cast.knight.name,
+      companionName: enableCompanion ? companionName : undefined,
+    }
   );
   const initialWorldState = {
     location: resolvedLocation,
@@ -1056,7 +1449,7 @@ export function sanitizeGeneratedBlueprint(
     mintStatus: ensureStringLength(rawWorld.mintStatus, 1, 300, fallback.initialWorldState.mintStatus),
     knightStatus: ensureStringLength(rawWorld.knightStatus, 1, 300, fallback.initialWorldState.knightStatus),
     inventory: mergedInv,
-    activeThreads: (rawThreads.length > 0 ? rawThreads : fallback.initialWorldState.activeThreads).slice(0, 20),
+    activeThreads: (cleanedThreads.length > 0 ? cleanedThreads : fallback.initialWorldState.activeThreads).slice(0, 20),
     minutesLeft: durationMinutes,
     narrativeFrame: 'storyline',
     sceneMap,
@@ -1197,7 +1590,8 @@ function normalizeGeneratedBlueprint(
   id: string,
   parsed: z.infer<typeof GeneratedBlueprintSchema>,
   mode: 'gemini' | 'demo',
-  durationMinutes = 15
+  durationMinutes = 15,
+  customTheme?: string
 ): StoryBlueprint {
   const firstClock = parsed.beats[0]?.clockTime || '01:00';
   const sanitizedSegments = parsed.openingSegments.map((seg) => ({
@@ -1209,7 +1603,11 @@ function normalizeGeneratedBlueprint(
         : seg.sfx,
   }));
 
-  const rawThreads = [...parsed.initialWorldState.activeThreads];
+  const rawThreads = sanitizeActiveThreads(parsed.initialWorldState.activeThreads, {
+    mintName: parsed.cast.mint.name,
+    knightName: parsed.cast.knight.name,
+    companionName: parsed.companionMode?.enabled ? parsed.companionMode.name : undefined,
+  });
   if (rawThreads.length === 0 || !rawThreads[0].includes('เป้าหมาย')) {
     rawThreads.unshift(`เป้าหมาย: ${parsed.goal.slice(0, 180)}`);
   }
@@ -1219,6 +1617,7 @@ function normalizeGeneratedBlueprint(
     title: parsed.title,
     subtitle: parsed.subtitle,
     theme: parsed.theme,
+    ...(customTheme ? { customTheme } : {}),
     goal: parsed.goal,
     deadline: parsed.deadline,
     containment: parsed.containment,
@@ -1258,14 +1657,17 @@ async function callLocalOpenAiEpisodeGenerator(
 ): Promise<z.infer<typeof GeneratedBlueprintSchema> | null> {
   const baseUrl = process.env.IVOICE_OPENAI_BASE_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) return null;
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
 
   const model = process.env.IVOICE_OPENAI_MODEL?.trim() || 'default';
   const apiKey = process.env.IVOICE_OPENAI_API_KEY?.trim() || 'local';
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), GENERATOR_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), OPENAI_GENERATOR_TIMEOUT_MS);
   try {
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1283,7 +1685,8 @@ async function callLocalOpenAiEpisodeGenerator(
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`Local AI HTTP ${res.status}`);
+      const errBody = await res.text().catch(() => '');
+      throw new Error(`Local AI HTTP ${res.status}: ${errBody.slice(0, 200)}`);
     }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
@@ -1334,46 +1737,66 @@ export async function generateCustomEpisode(
   }
 
   try {
-    const systemPrompt = buildGeneratorPrompt(options);
+    const research = await researchRealWorldContext(options.prompt);
+    const systemPrompt = buildGeneratorPrompt(options, research?.brief);
     const localParsed = hasLocalAi
       ? await callLocalOpenAiEpisodeGenerator(systemPrompt, options)
       : null;
 
-    const runGeminiOnce = () =>
-      runWithGeminiKeyFailover(async (apiKey) => {
-        const ai = new GoogleGenAI({ apiKey });
-        const geminiModel =
-          process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
-        const thinkingConfig = buildThinkingConfig(geminiModel);
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: geminiModel,
-            contents: `สร้างตอนใหม่จากธีมนี้: "${options.prompt}"`,
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: 'application/json',
-              responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA,
-              temperature: 0.9,
-              ...(thinkingConfig ? { thinkingConfig } : {}),
-            },
-          }),
-          GENERATOR_TIMEOUT_MS,
-          'Gemini Episode Generator'
-        );
-        const rawText = response.text?.trim();
-        if (!rawText) throw new Error('Empty episode generator response');
-        return GeneratedBlueprintSchema.parse(
-          sanitizeGeneratedBlueprint(rawText, options)
-        );
-      });
+    let activeModel = model;
+    const runGeminiOnce = async (useResponseJsonSchema: boolean) => {
+      const { result, model: usedModel } = await runWithGeminiModelFailover(
+        async (apiKey, geminiModel) => {
+          const ai = new GoogleGenAI({ apiKey });
+          const thinkingConfig = buildThinkingConfig(geminiModel);
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model: geminiModel,
+              contents: `สร้างตอนใหม่จากธีมนี้: "${options.prompt}"`,
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                ...(useResponseJsonSchema
+                  ? { responseJsonSchema: GENERATED_BLUEPRINT_JSON_SCHEMA }
+                  : {}),
+                temperature: 0.9,
+                ...(thinkingConfig ? { thinkingConfig } : {}),
+              },
+            }),
+            GENERATOR_TIMEOUT_MS,
+            'Gemini Episode Generator'
+          );
+          const rawText = response.text?.trim();
+          if (!rawText) throw new Error('Empty episode generator response');
+          return GeneratedBlueprintSchema.parse(
+            sanitizeGeneratedBlueprint(rawText, options)
+          );
+        }
+      );
+      activeModel = usedModel;
+      return result;
+    };
 
     let parsed = localParsed;
     if (!parsed) {
       try {
-        parsed = await runGeminiOnce();
+        parsed = await runGeminiOnce(true);
       } catch (firstErr) {
-        console.warn('[iVoice Generator] First Gemini attempt failed, retrying once:', firstErr);
-        parsed = await runGeminiOnce();
+        const dropSchema = isSchemaComplexityError(firstErr);
+        const isParseOrSchemaFailure =
+          dropSchema ||
+          firstErr instanceof SyntaxError ||
+          (firstErr as { name?: string } | null)?.name === 'ZodError';
+        if (!isParseOrSchemaFailure) {
+          throw firstErr;
+        }
+        console.warn(
+          dropSchema
+            ? '[iVoice Generator] Gemini rejected responseJsonSchema, retrying with JSON-only mode:'
+            : '[iVoice Generator] First Gemini attempt failed, retrying once:',
+          firstErr
+        );
+        parsed = await runGeminiOnce(!dropSchema);
       }
     }
 
@@ -1381,15 +1804,18 @@ export async function generateCustomEpisode(
       id,
       parsed,
       'gemini',
-      durationMinutes
+      durationMinutes,
+      options.customTheme
     );
 
     console.info(
       JSON.stringify({
         event: 'episode.generate',
         storyId: id,
-        model,
+        model: activeModel,
         mode: 'gemini',
+        grounded: Boolean(research),
+        researchMs: research?.latencyMs ?? 0,
         latencyMs: Date.now() - startedAt,
       })
     );

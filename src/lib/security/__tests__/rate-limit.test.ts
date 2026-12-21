@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   checkPasscodeGate,
+  checkPluginLicenseGate,
   checkRateLimit,
   getClientIp,
   readJsonBodyWithLimit,
@@ -9,10 +10,12 @@ import {
 
 describe('security/rate-limit', () => {
   const originalAccessCode = process.env.IVOICE_ACCESS_CODE;
+  const originalPluginApiKeys = process.env.IVOICE_PLUGIN_API_KEYS;
 
   beforeEach(() => {
     resetRateLimitStoreForTests();
     delete process.env.IVOICE_ACCESS_CODE;
+    delete process.env.IVOICE_PLUGIN_API_KEYS;
   });
 
   afterEach(() => {
@@ -21,6 +24,11 @@ describe('security/rate-limit', () => {
       delete process.env.IVOICE_ACCESS_CODE;
     } else {
       process.env.IVOICE_ACCESS_CODE = originalAccessCode;
+    }
+    if (originalPluginApiKeys === undefined) {
+      delete process.env.IVOICE_PLUGIN_API_KEYS;
+    } else {
+      process.env.IVOICE_PLUGIN_API_KEYS = originalPluginApiKeys;
     }
   });
 
@@ -99,6 +107,114 @@ describe('security/rate-limit', () => {
       expect(checkPasscodeGate(okReq).authorized).toBe(true);
       expect(checkPasscodeGate(shortWrongReq).authorized).toBe(false);
       expect(checkPasscodeGate(sameLenWrongReq).authorized).toBe(false);
+    });
+  });
+
+  describe('checkPluginLicenseGate', () => {
+    it('returns dev-open when IVOICE_PLUGIN_API_KEYS is unset or empty', () => {
+      const req = new Request('http://localhost/api/v1/stories');
+      expect(checkPluginLicenseGate(req)).toEqual({
+        authorized: true,
+        enforced: false,
+        tenantId: 'dev-open',
+      });
+
+      process.env.IVOICE_PLUGIN_API_KEYS = '   ';
+      expect(checkPluginLicenseGate(req)).toEqual({
+        authorized: true,
+        enforced: false,
+        tenantId: 'dev-open',
+      });
+    });
+
+    it('accepts valid x-ivoice-api-key and Bearer token and extracts tenantId', () => {
+      process.env.IVOICE_PLUGIN_API_KEYS =
+        'acme:sk_live_acme_123, bare_secret_456 beta:sk_beta_789';
+
+      const headerReq = new Request('http://localhost/api/v1/stories', {
+        headers: { 'x-ivoice-api-key': 'sk_live_acme_123' },
+      });
+      expect(checkPluginLicenseGate(headerReq)).toEqual({
+        authorized: true,
+        enforced: true,
+        tenantId: 'acme',
+      });
+
+      const bearerReq = new Request('http://localhost/api/v1/stories', {
+        headers: { authorization: 'Bearer sk_beta_789' },
+      });
+      expect(checkPluginLicenseGate(bearerReq)).toEqual({
+        authorized: true,
+        enforced: true,
+        tenantId: 'beta',
+      });
+
+      const bareReq = new Request('http://localhost/api/v1/stories', {
+        headers: { 'x-ivoice-api-key': 'bare_secret_456' },
+      });
+      expect(checkPluginLicenseGate(bareReq)).toEqual({
+        authorized: true,
+        enforced: true,
+        tenantId: 'licensed',
+      });
+    });
+
+    it('rejects missing or invalid key with 401 PLUGIN_LICENSE_REQUIRED', async () => {
+      process.env.IVOICE_PLUGIN_API_KEYS = 'acme:sk_live_acme_123';
+
+      const missingRes = checkPluginLicenseGate(
+        new Request('http://localhost/api/v1/stories', {
+          headers: { 'x-real-ip': '198.51.100.10' },
+        })
+      );
+      expect(missingRes.authorized).toBe(false);
+      expect(missingRes.enforced).toBe(true);
+      expect(missingRes.response?.status).toBe(401);
+      const body = (await missingRes.response!.json()) as {
+        error: { code: string; message: string };
+      };
+      expect(body.error.code).toBe('PLUGIN_LICENSE_REQUIRED');
+
+      const wrongRes = checkPluginLicenseGate(
+        new Request('http://localhost/api/v1/stories', {
+          headers: {
+            'x-real-ip': '198.51.100.11',
+            'x-ivoice-api-key': 'sk_wrong',
+          },
+        })
+      );
+      expect(wrongRes.authorized).toBe(false);
+      expect(wrongRes.response?.status).toBe(401);
+    });
+
+    it('locks out client with 429 after repeated invalid API key attempts', () => {
+      process.env.IVOICE_PLUGIN_API_KEYS = 'acme:sk_live_acme_123';
+
+      for (let i = 0; i < 8; i += 1) {
+        const res = checkPluginLicenseGate(
+          new Request('http://localhost/api/v1/stories', {
+            headers: {
+              'x-real-ip': '198.51.100.99',
+              'x-ivoice-api-key': 'bad-key',
+            },
+          })
+        );
+        expect(res.authorized).toBe(false);
+        expect(res.response?.status).toBe(401);
+      }
+
+      const locked = checkPluginLicenseGate(
+        new Request('http://localhost/api/v1/stories', {
+          headers: {
+            'x-real-ip': '198.51.100.99',
+            'x-ivoice-api-key': 'sk_live_acme_123',
+          },
+        })
+      );
+      expect(locked.authorized).toBe(false);
+      expect(locked.enforced).toBe(true);
+      expect(locked.response?.status).toBe(429);
+      expect(locked.response?.headers.get('retry-after')).toBeTruthy();
     });
   });
 

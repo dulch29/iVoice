@@ -47,9 +47,18 @@ vi.mock('msedge-tts', () => ({
   },
 }));
 
-import { resetElevenLabsKeysForTests } from '../elevenlabs-keys';
+import {
+  getElevenLabsPoolHealth,
+  resetElevenLabsKeysForTests,
+} from '../elevenlabs-keys';
 import { getOrderedGeminiKeys, resetGeminiKeysForTests } from '../gemini-keys';
-import { resetTtsStateForTests, synthesizeSpeech } from '../tts';
+import {
+  prewarmFirstSegmentTts,
+  resetTtsStateForTests,
+  synthesizeSpeech,
+} from '../tts';
+import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
+import type { DirectorTurnResponse } from '@/stories/types';
 import {
   getCachedTtsAudio,
   resetTtsCacheForTests,
@@ -713,6 +722,302 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       );
       expect(azSsml).toContain('rate="+5%"');
       expect(azSsml).toContain('pitch="+5Hz"');
+    });
+  });
+
+  describe('prewarmFirstSegmentTts & BYOK TTS override', () => {
+    function makeTurn(overrides?: Partial<DirectorTurnResponse>): DirectorTurnResponse {
+      return {
+        clockTime: '23:25',
+        currentBeat: 2,
+        tensionDelta: 5,
+        segments: [
+          {
+            speaker: 'mint',
+            mood: 'whisper',
+            deliveryNote: 'กระซิบเบาๆ',
+            text: 'เสียงประตูเปิดอีกแล้ว...',
+            spokenText: '[whispers] เสียงประตูเปิดอีกแล้ว...',
+            pauseMs: 300,
+          },
+        ],
+        choices: [{ id: '1', label: 'ไปดู' }],
+        ended: false,
+        mode: 'gemini',
+        ...overrides,
+      };
+    }
+
+    it('shares one ElevenLabs fetch between prewarmFirstSegmentTts and an immediate synthesizeSpeech call', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-prewarm-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+
+      let resolveFetch!: (res: Response) => void;
+      fetchSpy.mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          })
+      );
+
+      const turn = makeTurn();
+      prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, turn);
+
+      // Client immediately requests TTS for segment 0 while prewarm is still in-flight
+      const clientPromise = synthesizeSpeech({
+        storyId: CLUBROOM_404_BLUEPRINT.id,
+        speaker: 'mint',
+        mood: 'whisper',
+        deliveryNote: 'กระซิบเบาๆ',
+        text: 'เสียงประตูเปิดอีกแล้ว...',
+        spokenText: '[whispers] เสียงประตูเปิดอีกแล้ว...',
+        voiceName: CLUBROOM_404_BLUEPRINT.cast.mint.voiceName,
+        gender: CLUBROOM_404_BLUEPRINT.cast.mint.gender,
+      });
+
+      await new Promise((r) => setTimeout(r, 10));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      resolveFetch(makeAudioResponse([11, 22, 33], 'audio/mpeg'));
+      const res = await clientPromise;
+      expect(res?.provider).toBe('elevenlabs');
+      expect(res?.audioBase64).toBe(Buffer.from([11, 22, 33]).toString('base64'));
+    });
+
+    it('skips prewarm when segment 0 has static audioUrl or when no server/BYOK provider is configured', async () => {
+      const turnWithStatic = makeTurn({
+        segments: [
+          {
+            speaker: 'mint',
+            mood: 'calm',
+            deliveryNote: 'ปกติ',
+            text: 'มีไฟล์เสียงแล้ว',
+            audioUrl: '/audio/static.mp3',
+            pauseMs: 300,
+          },
+        ],
+      });
+
+      process.env.ELEVENLABS_API_KEY = 'el-key';
+      prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, turnWithStatic);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // No server keys and no BYOK keys -> must not fire
+      delete process.env.ELEVENLABS_API_KEY;
+      prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, makeTurn());
+      await new Promise((r) => setTimeout(r, 10));
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('never throws from prewarmFirstSegmentTts even when synthesis fetch rejects', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-err-key';
+      fetchSpy.mockRejectedValue(new Error('network_boom'));
+      mockEdgeToStream.mockImplementation(() => {
+        throw new Error('edge_down');
+      });
+
+      expect(() =>
+        prewarmFirstSegmentTts(CLUBROOM_404_BLUEPRINT, makeTurn())
+      ).not.toThrow();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    it('tries BYOK ElevenLabs key first and never cools down BYOK key in shared server pool', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-server-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+
+      const seenKeys: string[] = [];
+      fetchSpy.mockImplementation(async (_input: string | URL | Request, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string> | undefined;
+        const usedKey = headers?.['xi-api-key'] ?? '';
+        seenKeys.push(usedKey);
+        if (usedKey === 'el-byok-key') {
+          return new Response('rate limited', { status: 429 });
+        }
+        return makeAudioResponse([7, 7, 7], 'audio/mpeg');
+      });
+
+      const res = await synthesizeSpeech(
+        {
+          storyId: 'clubroom-404',
+          speaker: 'mint',
+          mood: 'tense',
+          deliveryNote: 'เร่ง',
+          text: 'ทดสอบ BYOK',
+        },
+        { byokElevenLabsKey: 'el-byok-key' }
+      );
+
+      expect(res?.provider).toBe('elevenlabs');
+      expect(seenKeys).toEqual(['el-byok-key', 'el-server-key']);
+      expect(getElevenLabsPoolHealth()).toEqual({
+        total: 1,
+        ready: 1,
+        coolingDown: 0,
+      });
+    });
+
+    it('routes VOICESTUDIO_BASE_URL to /v1/audio/speech with Thai language, Paimon voice, and falls back when offline', async () => {
+      process.env.VOICESTUDIO_BASE_URL = 'https://demo-tts.trycloudflare.com';
+      process.env.VOICESTUDIO_API_KEY = 'vs-secret';
+      process.env.VOICESTUDIO_MODEL = 'voxcpm2';
+      process.env.VOICESTUDIO_VOICE_PAIMON = 'paimon_clone_01';
+
+      let capturedUrl = '';
+      let capturedHeaders: Record<string, string> | undefined;
+      let capturedBody: Record<string, unknown> | undefined;
+
+      fetchSpy.mockImplementationOnce(async (input: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(input);
+        capturedHeaders = init?.headers as Record<string, string> | undefined;
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return makeAudioResponse([82, 73, 70, 70], 'audio/wav');
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'rubber-plantation',
+        speaker: 'narrator',
+        mood: 'panic',
+        deliveryNote: 'ไพม่อนตกใจรีบเตือน',
+        text: 'เฮ้ย ระวังเรือคว่ำ!',
+        spokenText: '[gasps] เฮ้ย ระวังเรือคว่ำ!',
+      });
+
+      expect(res?.provider).toBe('local');
+      expect(res?.mimeType).toBe('audio/wav');
+      expect(capturedUrl).toBe('https://demo-tts.trycloudflare.com/v1/audio/speech');
+      expect(capturedHeaders?.Authorization).toBe('Bearer vs-secret');
+      expect(capturedBody?.model).toBe('voxcpm2');
+      expect(capturedBody?.voice).toBe('paimon_clone_01');
+      expect(capturedBody?.speaker).toBe('narrator');
+      expect(capturedBody?.mood).toBe('panic');
+      expect(capturedBody?.language).toBe('th');
+      expect(capturedBody?.response_format).toBe('wav');
+      // Strips [gasps] and passes mood + deliveryNote as instructions
+      expect(capturedBody?.input).toBe('เฮ้ย ระวังเรือคว่ำ!');
+      expect(typeof capturedBody?.instructions).toBe('string');
+
+      // Cleanup env for subsequent tests
+      delete process.env.VOICESTUDIO_BASE_URL;
+      delete process.env.VOICESTUDIO_API_KEY;
+      delete process.env.VOICESTUDIO_MODEL;
+      delete process.env.VOICESTUDIO_VOICE_PAIMON;
+    });
+
+    it('keeps ElevenLabs #1 and uses VOICESTUDIO_BASE_URL (Modal) only on fallback when VOICESTUDIO_PRIORITY=fallback', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-primary-key';
+      process.env.VOICESTUDIO_BASE_URL = 'https://ivoice-omnivoice.modal.run';
+      process.env.VOICESTUDIO_PRIORITY = 'fallback';
+      process.env.VOICESTUDIO_MODEL = 'omnivoice';
+
+      try {
+        // Case 1: ElevenLabs succeeds -> Modal must NOT be called (zero GPU cost)
+        const calledUrls1: string[] = [];
+        fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+          const url = String(input);
+          calledUrls1.push(url);
+          return makeAudioResponse([10, 20, 30], 'audio/mpeg');
+        });
+
+        const res1 = await synthesizeSpeech({
+          storyId: 'rubber-plantation',
+          speaker: 'narrator',
+          mood: 'calm',
+          deliveryNote: 'ไพม่อนเล่าสบายๆ',
+          text: 'ทางนี้ดูเงียบดีนะ',
+        });
+
+        expect(res1?.provider).toBe('elevenlabs');
+        expect(calledUrls1.some((u) => u.includes('api.elevenlabs.io'))).toBe(true);
+        expect(calledUrls1.some((u) => u.includes('modal.run'))).toBe(false);
+
+        // Case 2: ElevenLabs hits 402 quota -> wakes Modal/VoiceStudio immediately before Gemini/Edge
+        const calledUrls2: string[] = [];
+        fetchSpy.mockImplementation(async (input: string | URL | Request) => {
+          const url = String(input);
+          calledUrls2.push(url);
+          if (url.includes('api.elevenlabs.io')) {
+            return new Response('quota exceeded', { status: 402 });
+          }
+          if (url.includes('modal.run')) {
+            return makeAudioResponse([82, 73, 70, 70], 'audio/wav');
+          }
+          return makeAudioResponse([1, 2], 'audio/mpeg');
+        });
+
+        const res2 = await synthesizeSpeech({
+          storyId: 'rubber-plantation',
+          speaker: 'narrator',
+          mood: 'panic',
+          deliveryNote: 'ไพม่อนตกใจ',
+          text: 'เฮ้ย ประตูปิดเอง!',
+        });
+
+        expect(res2?.provider).toBe('local');
+        expect(res2?.mimeType).toBe('audio/wav');
+        expect(calledUrls2[0]).toContain('api.elevenlabs.io');
+        expect(calledUrls2[1]).toBe('https://ivoice-omnivoice.modal.run/v1/audio/speech');
+      } finally {
+        delete process.env.ELEVENLABS_API_KEY;
+        delete process.env.VOICESTUDIO_BASE_URL;
+        delete process.env.VOICESTUDIO_PRIORITY;
+        delete process.env.VOICESTUDIO_MODEL;
+      }
+    });
+  });
+
+  describe('Theme-matched voice acting', () => {
+    it('uses high-energy ElevenLabs stability/style for chaos-meme without affecting horror defaults', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-theme-key';
+      process.env.IVOICE_TTS_ROUTING = 'elevenlabs_first';
+      delete process.env.ELEVENLABS_MODEL_ID;
+
+      let chaosBody: Record<string, unknown> = {};
+      fetchSpy.mockImplementationOnce(async (_url: string | URL | Request, init?: RequestInit) => {
+        chaosBody = JSON.parse(String(init?.body ?? '{}'));
+        return makeAudioResponse([1, 2], 'audio/mpeg');
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'custom-chaos-1',
+        theme: 'chaos-meme',
+        speaker: 'mint',
+        mood: 'calm',
+        deliveryNote: 'พากย์ฮาๆ บ้าพลัง',
+        text: 'ลุงหมูปิ้งเปิดอัลติแล้ว!',
+        spokenText: '[laughs] ลุงหมูปิ้งเปิดอัลติแล้ว!',
+      });
+
+      expect(res?.provider).toBe('elevenlabs');
+      const settings = chaosBody.voice_settings as Record<string, number>;
+      expect(settings.stability).toBeLessThanOrEqual(0.3);
+      expect(settings.style).toBeGreaterThanOrEqual(0.8);
+    });
+
+    it('uses non-horror comedic instructions on OpenAI TTS for chaos-meme', async () => {
+      process.env.OPENAI_API_KEY = 'oa-theme-key';
+      process.env.IVOICE_TTS_ROUTING = 'cloud_only';
+
+      let openAiBody: Record<string, unknown> = {};
+      fetchSpy.mockImplementationOnce(async (_url: string | URL | Request, init?: RequestInit) => {
+        openAiBody = JSON.parse(String(init?.body ?? '{}'));
+        return makeAudioResponse([3, 4], 'audio/mpeg');
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'custom-chaos-2',
+        theme: 'chaos-meme',
+        speaker: 'narrator',
+        mood: 'panic',
+        deliveryNote: 'ตกใจแบบตลก',
+        text: 'รถเข็นหมูปิ้งลอยขึ้นฟ้าแล้ว!',
+      });
+
+      expect(res?.provider).toBe('openai');
+      const instructions = String(openAiBody.instructions ?? '');
+      expect(instructions).toContain('comedy');
+      expect(instructions).not.toContain('terrified');
     });
   });
 });

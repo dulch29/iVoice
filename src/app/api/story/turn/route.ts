@@ -1,17 +1,24 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { generateNextTurn } from '@/lib/ai/director';
+import { extractByokElevenLabsKey } from '@/lib/ai/elevenlabs-keys';
+import {
+  extractByokGeminiKey,
+  runWithByokGeminiKey,
+} from '@/lib/ai/gemini-keys';
 import { StoryBlueprintSchema, WorldStateSchema } from '@/lib/ai/story-schema';
+import { prewarmFirstSegmentTts, prewarmSegmentTts } from '@/lib/ai/tts';
 import { getEnvLimit, guardApiRequest, readJsonBodyWithLimit } from '@/lib/security/rate-limit';
-import { getStoryById } from '@/stories/registry';
+import { DEFAULT_STORY_ID, getStoryById } from '@/stories/registry';
 import type { GameState } from '@/stories/types';
 
 export const maxDuration = 60;
 
 const RequestSchema = z.object({
-  storyId: z.string().default('clubroom-404'),
+  storyId: z.string().default(DEFAULT_STORY_ID),
   playerInput: z.string().min(1).max(500),
   choiceIndex: z.number().int().min(0).max(10).optional(),
+  previousRunMemory: z.string().max(240).optional(),
   customBlueprint: StoryBlueprintSchema.optional(),
   state: z.object({
     storyId: z.string(),
@@ -63,8 +70,14 @@ export async function POST(request: Request) {
       );
     }
 
-    const { storyId, state, playerInput, choiceIndex, customBlueprint } =
-      parsed.data;
+    const {
+      storyId,
+      state,
+      playerInput,
+      choiceIndex,
+      previousRunMemory,
+      customBlueprint,
+    } = parsed.data;
 
     const blueprint = getStoryById(storyId) ?? customBlueprint;
     if (!blueprint) {
@@ -79,12 +92,34 @@ export async function POST(request: Request) {
       worldState: state.worldState ?? blueprint.initialWorldState,
     };
 
-    const turn = await generateNextTurn(
-      blueprint,
-      normalizedState,
-      playerInput,
-      choiceIndex
+    const byokGeminiKey = extractByokGeminiKey(request);
+    const byokElevenLabsKey = extractByokElevenLabsKey(request);
+
+    const turn = await runWithByokGeminiKey(byokGeminiKey, () =>
+      generateNextTurn(
+        blueprint,
+        normalizedState,
+        playerInput,
+        choiceIndex,
+        undefined,
+        undefined,
+        undefined,
+        {
+          previousRunMemory,
+          onFirstSegmentReady: (segment) => {
+            prewarmSegmentTts(blueprint, segment, {
+              byokElevenLabsKey,
+              byokGeminiKey,
+            });
+          },
+        }
+      )
     );
+
+    prewarmFirstSegmentTts(blueprint, turn, {
+      byokElevenLabsKey,
+      byokGeminiKey,
+    });
 
     return NextResponse.json(turn);
   } catch (error) {

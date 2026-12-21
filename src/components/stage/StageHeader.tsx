@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Map as MapIcon,
   ScrollText,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CornerBrackets } from '@/components/ui/game-frame';
 import type { RoomPublicPlayer } from '@/lib/multiplayer/types';
 
 export function formatCompactLocation(
@@ -45,6 +46,11 @@ export interface StageHeaderProps {
   backAriaLabel: string;
   onToggleNotes: () => void;
   onToggleMute: () => void;
+  // Cinema Pause Overlay triggers (optional for Solo Stage)
+  hasMap?: boolean;
+  showMap?: boolean;
+  onToggleMap?: () => void;
+  notesLabel?: string;
   // Deadline / Tension & Quick Volume
   minutesLeft?: number;
   maxMinutes?: number;
@@ -77,8 +83,11 @@ export function StageHeader({
   backAriaLabel,
   onToggleNotes,
   onToggleMute,
+  hasMap = false,
+  showMap = false,
+  onToggleMap,
+  notesLabel,
   minutesLeft,
-  maxMinutes = 15,
   tension = 25,
   narrativeFrame = 'storyline',
   escapeProgress,
@@ -120,17 +129,17 @@ export function StageHeader({
   }, [showVolumePopover]);
 
   const compactLocation = formatCompactLocation(episodeTitle, locationLabel);
-  const elapsedProgress =
-    typeof minutesLeft === 'number' && maxMinutes > 0
-      ? Math.max(0, Math.min(100, ((maxMinutes - minutesLeft) / maxMinutes) * 100))
-      : Math.max(0, Math.min(100, tension));
   const isUrgent =
     (typeof minutesLeft === 'number' && minutesLeft <= 3) || tension >= 75;
   const effectiveVolume =
     typeof masterVolume === 'number' ? masterVolume : 0.88;
 
   return (
-    <header className="relative z-20 flex flex-col gap-2 pb-3">
+    <header
+      className={`sticky top-0 z-30 -mx-4 flex flex-col gap-2 border-b bg-[#09090B]/95 px-4 pt-2 pb-3 transition-colors duration-300 sm:-mx-6 sm:px-6 ${
+        isUrgent ? 'border-red-900/70' : 'border-border'
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button
@@ -147,25 +156,24 @@ export function StageHeader({
           <span
             aria-hidden="true"
             className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
-              isLiveIndicatorActive ? 'bg-red-600' : 'bg-zinc-700'
+              isLiveIndicatorActive ? 'bg-accent' : 'bg-zinc-700'
             }`}
           />
           <span className="shrink-0 font-mono text-sm text-zinc-200 tabular-nums">
             {clockTime}
           </span>
           {roomCode && (
-            <Badge variant="muted" className="shrink-0 font-mono">
+            <span className="shrink-0 border-l border-border pl-2 font-mono text-xs text-muted-foreground">
               {roomCode}
-            </Badge>
+            </span>
           )}
           {narrativeFrame === 'diverged' && (
-            <Badge
-              variant="crimson"
+            <span
               title={threatStatus || 'กำลังอยู่ในเส้นทางนอกกรอบ'}
-              className="shrink-0 font-mono"
+              className="shrink-0 border-l-2 border-accent pl-2 font-mono text-xs text-red-400"
             >
               นอกกรอบ · หนี {Math.max(0, Math.min(100, escapeProgress ?? 0))}%
-            </Badge>
+            </span>
           )}
           <div className="flex min-w-0 items-center gap-2">
             <span className="hidden min-w-0 truncate text-xs font-medium text-zinc-200 sm:inline">
@@ -185,6 +193,22 @@ export function StageHeader({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {hasMap && onToggleMap && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onToggleMap}
+              aria-expanded={showMap}
+              aria-label="เปิดหรือปิดแผนที่"
+              className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
+                showMap ? 'text-accent' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <MapIcon className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">แผนที่</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -193,10 +217,17 @@ export function StageHeader({
             aria-expanded={showNotes}
             aria-label="เปิดหรือปิดบันทึกและเบาะแส"
             className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
-              clueFlash || showNotes ? 'text-red-400' : 'text-muted-foreground'
+              clueFlash
+                ? 'text-red-400'
+                : showNotes
+                  ? 'text-accent'
+                  : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <ScrollText className="h-4 w-4" aria-hidden="true" />
+            {notesLabel && (
+              <span className="hidden sm:inline">{notesLabel}</span>
+            )}
             {cluesCount > 0 && (
               <span className="font-mono">{cluesCount}</span>
             )}
@@ -237,8 +268,9 @@ export function StageHeader({
                 <div
                   role="dialog"
                   aria-label="ปรับระดับเสียงหลัก"
-                  className="ivoice-popover-enter absolute right-0 top-12 z-40 flex w-56 flex-col gap-3 rounded-md border border-border bg-card p-3 shadow-md"
+                  className="ivoice-popover-enter absolute right-0 top-12 z-40 flex w-56 flex-col gap-3 rounded-[2px] border border-border bg-card p-3 shadow-md"
                 >
+                  <CornerBrackets size="sm" />
                   <div>
                     <div className="mb-2 flex items-center justify-between text-xs">
                       <span className="text-zinc-200">ระดับเสียง</span>
@@ -257,7 +289,7 @@ export function StageHeader({
                         )
                       }
                       aria-label="ระดับเสียงหลัก"
-                      className="ivoice-range w-full cursor-pointer"
+                      className="ivoice-range w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                     />
                   </div>
                   <Button
@@ -317,14 +349,14 @@ export function StageHeader({
                 key={p.publicId}
                 className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 ${
                   p.hasSubmitted
-                    ? 'border-red-900/60 bg-red-950/30 text-zinc-200'
+                    ? 'border-accent/60 bg-accent/15 text-foreground'
                     : 'border-border bg-card text-muted-foreground'
                 }`}
               >
                 <span
                   aria-hidden="true"
                   className={`h-1.5 w-1.5 rounded-full ${
-                    p.hasSubmitted ? 'bg-red-500' : 'bg-zinc-600'
+                    p.hasSubmitted ? 'bg-accent' : 'bg-zinc-600'
                   }`}
                 />
                 <span>
@@ -345,41 +377,6 @@ export function StageHeader({
             )}
         </div>
       )}
-      {/* Diverged Escape Progress Track */}
-      {narrativeFrame === 'diverged' && (
-        <div
-          role="progressbar"
-          aria-label="ความคืบหน้าการหลบหนีนอกกรอบ"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.max(0, Math.min(100, escapeProgress ?? 0))}
-          className="relative h-1 w-full overflow-hidden rounded-full bg-zinc-900"
-        >
-          <div
-            className="h-full bg-red-600 transition-[width] duration-300 ease-out"
-            style={{
-              width: `${Math.max(4, Math.min(100, escapeProgress ?? 0))}%`,
-            }}
-          />
-        </div>
-      )}
-
-      {/* 1px Hairline Deadline / Tension Progress Track */}
-      <div
-        role="progressbar"
-        aria-label="ความคืบหน้าเข้าใกล้เส้นตาย"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(elapsedProgress)}
-        className="relative h-0.5 w-full overflow-hidden bg-zinc-900"
-      >
-        <div
-          className={`h-full transition-[width,background-color] duration-300 ease-out ${
-            isUrgent ? 'bg-red-600' : 'bg-zinc-600'
-          }`}
-          style={{ width: `${Math.max(4, elapsedProgress)}%` }}
-        />
-      </div>
     </header>
   );
 }

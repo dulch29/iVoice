@@ -128,6 +128,124 @@ export function checkPasscodeGate(request: Request): { authorized: boolean } {
   return { authorized: timingSafeEqual(expectedHash, providedHash) };
 }
 
+export interface PluginLicenseGateResult {
+  authorized: boolean;
+  enforced: boolean;
+  tenantId?: string;
+  response?: NextResponse;
+}
+
+interface PluginApiKeyEntry {
+  tenantId: string;
+  secret: string;
+}
+
+function parsePluginApiKeys(raw: string): PluginApiKeyEntry[] {
+  const tokens = raw
+    .split(/[\s,]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const entries: PluginApiKeyEntry[] = [];
+  for (const token of tokens) {
+    const sep = token.indexOf(':');
+    if (sep > 0 && sep < token.length - 1) {
+      const tenantId = token.slice(0, sep).trim();
+      const secret = token.slice(sep + 1).trim();
+      if (tenantId && secret) {
+        entries.push({ tenantId, secret });
+      }
+    } else if (sep === -1) {
+      entries.push({ tenantId: 'licensed', secret: token });
+    }
+  }
+  return entries;
+}
+
+function extractPluginApiKey(request: Request): string {
+  const direct = request.headers.get('x-ivoice-api-key')?.trim();
+  if (direct) return direct;
+
+  const authHeader = request.headers.get('authorization')?.trim();
+  if (authHeader) {
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+    if (match?.[1]) {
+      return match[1].trim();
+    }
+  }
+
+  return '';
+}
+
+export function checkPluginLicenseGate(request: Request): PluginLicenseGateResult {
+  const raw = process.env.IVOICE_PLUGIN_API_KEYS?.trim();
+  if (!raw) {
+    return { authorized: true, enforced: false, tenantId: 'dev-open' };
+  }
+
+  const entries = parsePluginApiKeys(raw);
+  if (entries.length === 0) {
+    return { authorized: true, enforced: false, tenantId: 'dev-open' };
+  }
+
+  const lock = isAuthLockedOut(request);
+  if (lock.locked) {
+    return {
+      authorized: false,
+      enforced: true,
+      response: NextResponse.json(
+        {
+          error: {
+            code: 'AUTH_RATE_LIMITED',
+            message: 'Too many invalid API key attempts. Please try again later.',
+          },
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(lock.retryAfterSec) },
+        }
+      ),
+    };
+  }
+
+  const provided = extractPluginApiKey(request);
+  let matchedTenantId: string | undefined;
+
+  if (provided) {
+    const providedHash = sha256Digest(provided);
+    for (const entry of entries) {
+      const expectedHash = sha256Digest(entry.secret);
+      if (timingSafeEqual(expectedHash, providedHash) && matchedTenantId === undefined) {
+        matchedTenantId = entry.tenantId;
+      }
+    }
+  }
+
+  if (matchedTenantId !== undefined) {
+    return { authorized: true, enforced: true, tenantId: matchedTenantId };
+  }
+
+  checkRateLimit(request, {
+    bucket: 'auth-fail',
+    limit: AUTH_FAIL_LIMIT,
+    windowMs: AUTH_FAIL_WINDOW_MS,
+  });
+
+  return {
+    authorized: false,
+    enforced: true,
+    response: NextResponse.json(
+      {
+        error: {
+          code: 'PLUGIN_LICENSE_REQUIRED',
+          message: 'Valid iVoice plugin API key required',
+        },
+      },
+      { status: 401 }
+    ),
+  };
+}
+
 export function checkRateLimit(
   request: Request,
   { bucket, limit, windowMs = 60_000 }: RateLimitConfig

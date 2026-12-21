@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import {
+  CornerBrackets,
+  KeycapBar,
+  KeycapHint,
+} from '@/components/ui/game-frame';
 import { Input } from '@/components/ui/input';
+import { trapTabKey } from '@/lib/a11y/focus-trap';
 import { setStoredPasscode } from '@/lib/security/client-auth';
 
 export function PasscodePrompt({
@@ -15,21 +21,26 @@ export function PasscodePrompt({
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!onCancel) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && onCancel) {
         e.preventDefault();
         onCancel();
+        return;
       }
+      trapTabKey(e, formRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocus && document.contains(previousFocus)) {
+        previousFocus.focus();
+      }
+    };
   }, [onCancel]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -54,15 +65,17 @@ export function PasscodePrompt({
           onCancel?.();
         }
       }}
-      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-6"
+      className="ivoice-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/90 px-6"
     >
       <form
+        ref={formRef}
         onSubmit={handleSubmit}
-        className="ivoice-popover-enter w-full max-w-sm rounded-md border border-border bg-card p-6 shadow-md"
+        className="ivoice-popover-enter relative w-full max-w-sm rounded-[2px] border border-border bg-card p-6 shadow-md"
       >
+        <CornerBrackets />
         <h2
           id="passcode-prompt-title"
-          className="text-base font-semibold tracking-tight text-foreground"
+          className="font-serif text-xl font-semibold tracking-wide text-foreground"
         >
           ใส่รหัสผ่านเพื่อเข้าเล่น
         </h2>
@@ -84,7 +97,7 @@ export function PasscodePrompt({
             className="min-h-[44px]"
             autoFocus
           />
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
           <div className="flex items-center justify-end gap-2 pt-1">
             {onCancel && (
@@ -107,6 +120,11 @@ export function PasscodePrompt({
               ยืนยัน
             </Button>
           </div>
+
+          <KeycapBar className="hidden border-t border-border/50 pt-2.5 sm:flex">
+            <KeycapHint keys="ESC" label="ยกเลิก" />
+            <KeycapHint keys="Enter" label="ยืนยัน" />
+          </KeycapBar>
         </div>
       </form>
     </div>

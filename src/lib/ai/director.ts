@@ -2,6 +2,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { z } from 'zod';
 import { advanceInkStory } from '@/lib/narrative/ink-engine';
 import { getDemoNextTurn } from '@/stories/clubroom-404';
+import { isCasualTheme } from '@/stories/registry';
 import type {
   CastMember,
   CastRegister,
@@ -11,6 +12,7 @@ import type {
   NarrativeFrame,
   NarrationSegment,
   OffScriptState,
+  PartySkill,
   SceneMapDelta,
   SceneMapState,
   SfxCue,
@@ -19,6 +21,12 @@ import type {
   WorldState,
 } from '@/stories/types';
 import { normalizeVoiceActionText } from '@/lib/story/action-normalizer';
+import {
+  evaluateQuestGate,
+  formatMechanicsPromptBlock,
+  rollPartyOutcomes,
+  sanitizeSceneSfx,
+} from '@/lib/story/game-mechanics';
 import { applyMapDelta } from '@/lib/story/scene-map';
 import {
   applyRubberSceneRules,
@@ -35,7 +43,7 @@ import {
 } from '@/stories/rubber-plantation-rules';
 import {
   getGeminiKeyCount,
-  runWithGeminiKeyFailover,
+  runWithGeminiModelFailover,
 } from './gemini-keys';
 import {
   CrisisEventSchema,
@@ -107,7 +115,14 @@ export interface TieredStoryChoice extends StoryChoice {
   scenarioTier?: z.infer<typeof ChoiceTierSchema>;
 }
 
+const WritersRoomSchema = z.object({
+  refereeVerdict: z.string().min(1).max(200).optional(),
+  twistHook: z.string().min(1).max(200).optional(),
+  spotlightPlayer: z.string().min(1).max(60).optional(),
+});
+
 const GameMasterOutputSchema = z.object({
+  writersRoom: WritersRoomSchema.optional(),
   gmDecision: GmDecisionSchema.optional(),
   worldStateUpdate: WorldStateUpdateSchema,
   mapDelta: SceneMapDeltaSchema.optional(),
@@ -173,6 +188,191 @@ function stripMarkdownFences(rawText: string): string {
     return trimmed.slice(start, end + 1);
   }
   return trimmed;
+}
+
+function sanitizeRawSegment(rawSeg: unknown): unknown {
+  if (!rawSeg || typeof rawSeg !== 'object') return rawSeg;
+  const seg = { ...(rawSeg as Record<string, unknown>) };
+  seg.pauseMs = clampInt(seg.pauseMs, 150, 2000, 500);
+  if (seg.prePauseMs !== undefined) {
+    seg.prePauseMs = clampInt(seg.prePauseMs, 0, 2000, 0);
+  }
+  if (typeof seg.text === 'string') {
+    seg.text =
+      seg.text.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) ||
+      seg.text.slice(0, 600);
+  }
+  if (typeof seg.spokenText === 'string') {
+    seg.spokenText = seg.spokenText.trim().slice(0, 800);
+  } else if (typeof seg.text === 'string') {
+    seg.spokenText = seg.text;
+  }
+  if (typeof seg.deliveryNote === 'string') {
+    seg.deliveryNote =
+      seg.deliveryNote.trim().slice(0, 250) || 'พูดตามอารมณ์ฉาก';
+  }
+  if (seg.sfx !== undefined) {
+    const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
+    seg.sfx = sfxCheck.success ? sfxCheck.data : 'none';
+  }
+  return seg;
+}
+
+/**
+ * Incrementally extracts and validates `segments[0]` from a partial JSON stream
+ * before the rest of the Director payload (`segments[1..3]`, `choices`, etc.)
+ * finishes generating, enabling early TTS pre-warming with identical cache keys.
+ */
+export function extractFirstSegmentFromPartialJson(
+  partialJson: string
+): NarrationSegment | null {
+  const keyMatch = /"segments"\s*:\s*\[/m.exec(partialJson);
+  if (!keyMatch) return null;
+
+  let i = keyMatch.index + keyMatch[0].length;
+  while (i < partialJson.length && /\s/.test(partialJson[i])) {
+    i += 1;
+  }
+  if (i >= partialJson.length || partialJson[i] !== '{') {
+    return null;
+  }
+
+  const objStart = i;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (; i < partialJson.length; i += 1) {
+    const ch = partialJson[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        const objStr = partialJson.slice(objStart, i + 1);
+        try {
+          const rawObj = JSON.parse(objStr) as unknown;
+          const sanitized = sanitizeRawSegment(rawObj);
+          const validated = SegmentSchema.safeParse(sanitized);
+          if (!validated.success || !validated.data.text.trim()) {
+            return null;
+          }
+          return validated.data;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface DirectorTurnOptions {
+  /** Compact 1-line memory from the player's previous completed run for eerie déjà vu callbacks. */
+  previousRunMemory?: string;
+  /** Fires as soon as `segments[0]` is complete in the Gemini JSON stream for early TTS pre-warm. */
+  onFirstSegmentReady?: (segment: NarrationSegment) => void;
+  /** Optional party mode actions, assigned skills, and background showrunner director note. */
+  partyContext?: {
+    actions: Array<{ playerName: string; text: string }>;
+    playerSkills?: Record<string, PartySkill>;
+    showrunnerNote?: string | null;
+  };
+}
+
+function inferPartyPlayerMoves(
+  sceneMap: SceneMapState | undefined,
+  actions: Array<{ playerName: string; text: string }> | undefined,
+  llmMapDelta: SceneMapDelta | undefined
+): SceneMapDelta | undefined {
+  if (!sceneMap || !actions || actions.length === 0) {
+    return llmMapDelta;
+  }
+
+  const knownNodes = [...sceneMap.nodes];
+  if (llmMapDelta?.discoverNodes) {
+    for (const dn of llmMapDelta.discoverNodes) {
+      if (!knownNodes.some((n) => n.id === dn.id)) {
+        knownNodes.push({
+          id: dn.id,
+          label: dn.label,
+          kind: dn.kind,
+          status: dn.status ?? 'discovered',
+          gridX: 0,
+          gridY: 0,
+        });
+      }
+    }
+  }
+
+  const inferredPlayerMoves: Record<string, string> = {};
+  const explicitMoves = llmMapDelta?.playerMoves ?? {};
+  const moveToNodeId = llmMapDelta?.moveToNodeId?.trim();
+
+  for (const { playerName, text } of actions) {
+    const trimmedName = playerName.trim();
+    if (!trimmedName || explicitMoves[trimmedName]) continue;
+
+    const actionLower = text.toLowerCase();
+    const playerCurrentNodeId =
+      sceneMap.playerPositions?.[trimmedName] ?? sceneMap.currentNodeId;
+
+    const matches = knownNodes.filter((n) => {
+      const labelLower = n.label.trim().toLowerCase();
+      const idLower = n.id.trim().toLowerCase();
+      return (
+        (labelLower.length >= 2 && actionLower.includes(labelLower)) ||
+        (idLower.length >= 2 && actionLower.includes(idLower))
+      );
+    });
+
+    if (matches.length > 0) {
+      const preferred =
+        matches.find((m) => m.id !== playerCurrentNodeId) ?? matches[0];
+      inferredPlayerMoves[trimmedName] = preferred.id;
+    } else if (
+      moveToNodeId &&
+      knownNodes.some((n) => n.id === moveToNodeId) &&
+      playerCurrentNodeId === sceneMap.currentNodeId
+    ) {
+      inferredPlayerMoves[trimmedName] = moveToNodeId;
+    }
+  }
+
+  if (Object.keys(inferredPlayerMoves).length === 0) {
+    return llmMapDelta;
+  }
+
+  return {
+    ...(llmMapDelta ?? {}),
+    playerMoves: {
+      ...inferredPlayerMoves,
+      ...explicitMoves,
+    },
+  };
+}
+
+function sanitizePreviousRunMemory(memory?: string): string {
+  if (!memory) return '';
+  return memory
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
 }
 
 /**
@@ -423,6 +623,30 @@ export function sanitizeDirectorRawOutput(
       .filter(Boolean);
   }
 
+  // Sanitize optional writersRoom
+  if (parsed.writersRoom !== undefined) {
+    if (!parsed.writersRoom || typeof parsed.writersRoom !== 'object' || Array.isArray(parsed.writersRoom)) {
+      delete parsed.writersRoom;
+    } else {
+      const wr = parsed.writersRoom as Record<string, unknown>;
+      const cleanedWr: Record<string, string> = {};
+      if (typeof wr.refereeVerdict === 'string' && wr.refereeVerdict.trim()) {
+        cleanedWr.refereeVerdict = wr.refereeVerdict.trim().slice(0, 200);
+      }
+      if (typeof wr.twistHook === 'string' && wr.twistHook.trim()) {
+        cleanedWr.twistHook = wr.twistHook.trim().slice(0, 200);
+      }
+      if (typeof wr.spotlightPlayer === 'string' && wr.spotlightPlayer.trim()) {
+        cleanedWr.spotlightPlayer = wr.spotlightPlayer.trim().slice(0, 60);
+      }
+      if (Object.keys(cleanedWr).length > 0) {
+        parsed.writersRoom = cleanedWr;
+      } else {
+        delete parsed.writersRoom;
+      }
+    }
+  }
+
   // Sanitize optional endingOutcome
   if (parsed.endingOutcome !== undefined) {
     const outcomeCheck = EndingOutcomeSchema.safeParse(parsed.endingOutcome);
@@ -435,30 +659,7 @@ export function sanitizeDirectorRawOutput(
 
   // Clamp segment numeric & SFX fields
   if (Array.isArray(parsed.segments)) {
-    parsed.segments = parsed.segments.slice(0, 4).map((rawSeg) => {
-      if (!rawSeg || typeof rawSeg !== 'object') return rawSeg;
-      const seg = { ...(rawSeg as Record<string, unknown>) };
-      seg.pauseMs = clampInt(seg.pauseMs, 150, 2000, 500);
-      if (seg.prePauseMs !== undefined) {
-        seg.prePauseMs = clampInt(seg.prePauseMs, 0, 2000, 0);
-      }
-      if (typeof seg.text === 'string') {
-        seg.text = seg.text.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) || seg.text.slice(0, 600);
-      }
-      if (typeof seg.spokenText === 'string') {
-        seg.spokenText = seg.spokenText.trim().slice(0, 800);
-      } else if (typeof seg.text === 'string') {
-        seg.spokenText = seg.text;
-      }
-      if (typeof seg.deliveryNote === 'string') {
-        seg.deliveryNote = seg.deliveryNote.trim().slice(0, 250) || 'พูดตามอารมณ์ฉาก';
-      }
-      if (seg.sfx !== undefined) {
-        const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
-        seg.sfx = sfxCheck.success ? sfxCheck.data : 'none';
-      }
-      return seg;
-    });
+    parsed.segments = parsed.segments.slice(0, 4).map(sanitizeRawSegment);
   }
 
   // Clamp crisis.seconds
@@ -807,11 +1008,15 @@ export function buildDirectorSystemPrompt(
       : '';
   const coopBlock = isCoop
     ? `\n12. **โหมดเล่นหลายคน (Co-op ${playerNames!.length} คน — ${playerNames!.join(', ')}):** ผู้เล่นทุกคนอยู่ในเหตุการณ์เดียวกัน ให้ตัวละครเรียกชื่อผู้เล่นจริงอย่างเป็นธรรมชาติ และ**ร้อยเรียงการกระทำพร้อมกันของทุกคนในเทิร์นนี้**ให้เกิดผลลัพธ์ร่วมกันในฉากเดียว (ห้ามละเลยการกระทำของใครคนใดคนหนึ่ง)
+   - **แยกย้ายบนแผนที่ (\`mapDelta.playerMoves\`):** หากผู้เล่นแยกย้ายกันไปคนละจุด ให้ระบุ \`mapDelta.playerMoves: { "<ชื่อผู้เล่น>": "<nodeId>" }\` ให้ตรงกับการกระทำของแต่ละคน
    - **เสียงกระซิบลับถึงผู้เล่น 1 คน (\`secretWhisper\`):** ตั้งแต่เทิร์นที่ 2 เป็นต้นไป (ใช้แบบประหยัดไม่เกิน 3 ครั้งต่อตอน โดยเฉพาะจังหวะกดดันทางจิตวิทยาหรือปริศนา) สามารถใส่ \`secretWhisper: { targetPlayerName: "<ชื่อจริงของผู้เล่น 1 คนจากรายชื่อ>", text: "เบาะแสหรือความรู้สึกหลอนสั้นๆ 1 ประโยคที่เห็น/ได้ยินแค่คนเดียว" }\` เพื่อสร้างความระแวงและกระตุ้นให้เพื่อนในห้องถกเถียงกัน${secretRoleGuide}${accusedGuide}`
     : '';
 
-  const allowedSfxLine =
-    blueprint.ambience === 'car'
+  const isCasual = isCasualTheme(blueprint.theme) || blueprint.ambience === 'silent';
+
+  const allowedSfxLine = isCasual
+    ? 'ใช้ได้เฉพาะ SFX กลางๆ ที่ไม่หลอน: none, footsteps, knock, phone_buzz, door_creak, teacup_clink, elevator_ding, water_splash, ending_sting_relief (ห้ามใช้ heartbeat_spike, whisper_sting, power_out, ending_sting_dark, car_horn_distant, brakes_screech!)'
+    : blueprint.ambience === 'car'
       ? 'ใช้ได้เฉพาะ: none, radio_static, gps_chime, car_horn_distant, brakes_screech, phone_buzz, heartbeat_spike, whisper_sting, door_lock, flashlight_click, crisis_alarm, ending_sting_dark, ending_sting_relief'
       : blueprint.ambience === 'condo'
         ? 'ใช้ได้เฉพาะ: none, intercom_buzz, radio_static, smart_lock_beep, teacup_clink, elevator_ding, door_creak, door_lock, knock, phone_buzz, heartbeat_spike, power_out, flashlight_click, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากคอนโด!)'
@@ -819,7 +1024,10 @@ export function buildDirectorSystemPrompt(
           ? 'ใช้ได้เฉพาะ: none, water_splash, bats_flutter, wood_creak, jungle_wind, footsteps, door_creak, door_lock, flashlight_click, heartbeat_spike, whisper_sting, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากป่า/สวนยาง!)'
           : 'ใช้ได้เฉพาะ: none, tape_click, radio_static, intercom_buzz, door_lock, door_creak, flashlight_click, footsteps, knock, power_out, phone_buzz, heartbeat_spike, whisper_sting, crisis_alarm, ending_sting_dark, ending_sting_relief (ห้ามใช้ car_horn_distant, brakes_screech, gps_chime ในฉากห้อง!)';
 
-  const storyDesignRules = getStoryDesignRulesPrompt();
+  const storyDesignRules = isCasual
+    ? `โหมดเรื่องราวสร้างสรรค์ (Creative / Casual Story Mode): ยึดโทนเรื่องตามธีมที่ผู้เล่นสร้างเป็นหลัก (แฟนตาซี รักวุ่น ดราม่า หรือกาวปั่นสุดขีด) ห้ามยัดเยียดบรรยากาศผี สยองขวัญ หรือความมืดมนโดยที่ผู้เล่นไม่ได้พาไป ตอบรับไอเดียสุดกาวหรือมุกของผู้เล่นด้วย Yes-And ที่มีผลลัพธ์จริง สนุก กระชับ และชวนหัวเราะหรือลุ้นต่อ
+- กำกับการพากย์ให้ตรงธีม: เขียน deliveryNote และแท็กการแสดงใน spokenText ให้ตรงอารมณ์เรื่องเสมอ — แนวกาว/ฮาใช้ [laughs], [giggles], [excited], [shouts], [sarcastic] พร้อม deliveryNote สุดปั่น/บ้าพลัง; แนวแอ็กชัน/ต่างโลกใช้ [excited], [shouts], [gasps] สไตล์อนิเมะ; แนวรักวุ่น/ดราม่าใช้ [giggles], [chuckles], [sighs], [nervous]${blueprint.customTheme ? `; แนว "${blueprint.customTheme}" ให้พากย์เข้ากับแนวเรื่องอย่างมีสีสัน` : ''} (ห้ามทำเสียงกระซิบหลอนหรือลากช้าแบบหนังสยองขวัญ!)`
+    : getStoryDesignRulesPrompt();
 
   const themeGuideMap: Record<NonNullable<StoryBlueprint['theme']>, string> = {
     'classic-horror':
@@ -832,6 +1040,21 @@ export function buildDirectorSystemPrompt(
       'Social Thriller / Deduction — ระทึกขวัญเชิงจิตวิทยาระหว่างคนในกลุ่ม (เช่น ฆาตกรรมในบ้านพัก, ปล้นแผนพัง, ทรัพยากรไม่พอรอดทุกคน) เน้นข้อมูลไม่เท่ากัน การบลัฟ จับผิด และหักหลัง (ห้ามใส่ผีหรือสิ่งเหนือธรรมชาติเด็ดขาด)',
     'panic-comedy':
       'Panic Chaos / Horror-Comedy — คงบรรยากาศและน้ำเสียงที่จริงจังกดดัน แต่ชงสถานการณ์ให้เกิดความชุลมุน ความโลภ และทางเลือกหักหลังเพื่อนสไตล์ Lethal Company / Phasmophobia',
+    'fantasy-isekai':
+      'ต่างโลก / แฟนตาซี (Fantasy & Isekai) — โลกเวทมนตร์ กิลด์ สกิลโกง บอสต่างโลก หรือระบบแจ้งเตือนเกม เน้นความมันส์ ผจญภัย ฮีโร่เบียว และพลิกแพลงพลังตามไอเดียผู้เล่น (ห้ามยัดเยียดความสยองขวัญ)',
+    'action-shonen':
+      'แอ็กชัน / โชเน็น (Action / Shonen) — การต่อสู้ ฝึกวิชา ศึกประลอง พลังมิตรภาพ และจังหวะพลิกเกมสุดเดือด (ห้ามยัดเยียดความสยองขวัญ)',
+    'sci-fi-cyberpunk':
+      'ไซไฟ / โลกอนาคต (Sci-Fi / Cyberpunk) — ยานอวกาศ AI กบฏ เทคโนโลยีล้ำยุค และภารกิจกู้ระบบสุดลุ้น',
+    'romcom-drama':
+      'รักวุ่น / ดราม่า (Rom-Com & Drama) — ความสัมพันธ์ จีบรุ่นพี่ รักสามเส้า ปมครอบครัว หรือดราม่าหักมุม เน้นบทสนทนาเขินๆ กัดกันน่ารัก ดราม่าเข้มข้น และทางเลือกชี้ชะตาความสัมพันธ์ (ห้ามใส่ผีหรือความสยองขวัญ)',
+    'slice-of-life':
+      'ชีวิตประจำวัน / โรงเรียน (Slice of Life) — ชมรม กิจกรรมโรงเรียน ภารกิจวุ่นๆ ของแก๊งเพื่อน และเรื่องฮาๆ ในชีวิตจริง (ห้ามใส่ผีหรือความสยองขวัญ)',
+    'chaos-meme':
+      'แนวกาว / ปั่นสุดขีด (Chaos / Roblox-Vibe Meme) — โทนตลกกาวสุดโต่ง อารมณ์คลิปไวรัล Roblox/มีมไทย ยิ่งผู้เล่นสั่งอะไรหลุดโลกยิ่งต่อยอด Yes-And ให้ปั่นและฮาแบบคาดไม่ถึง แต่ยังมีโครงเรื่องเดินหน้าไปสู่ฉากจบสุดปังได้จริง',
+    custom: blueprint.customTheme
+      ? `แนวเรื่องเฉพาะที่ผู้เล่นกำหนดเอง: "${blueprint.customTheme}" — ยึดบรรยากาศ กติกา และโทนเรื่องตามแนวนี้เป็นหลัก`
+      : 'แนวเรื่องอิสระตามบริบทของเรื่องที่ผู้เล่นสร้าง — ต่อยอดไอเดียของผู้เล่นด้วย Yes-And อย่างสร้างสรรค์',
   };
 
   const designContractLines: string[] = [];
@@ -909,7 +1132,8 @@ ${castLines}
 ${endingLines}
 
 กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด — สไตล์ Fears to Fathom 1st-Person):
-0. **ขั้นวางแผนของ GM (\`gmDecision\` — ทำก่อนเขียนบทพูดทุกครั้ง):**
+0. **ขั้นวางแผนของ GM (\`writersRoom\` และ \`gmDecision\` — ทำก่อนเขียนบทพูดทุกครั้ง):**
+   - กรอก \`writersRoom\` (\`refereeVerdict\`, \`twistHook\`, \`spotlightPlayer\`) เป็นอันดับแรกเพื่อสรุปผลทอยเต๋าของผู้เล่นทุกคน กำหนดจุดหักมุม/ความปั่น และเลือกผู้เล่นที่ได้ซีนเด่น — อย่าปล่อยให้ \`narrator\` พากย์คนเดียวทั้ง 3 ท่อน แต่ให้คู่หู/ตัวละครในฉากพูดโต้ตอบและสอดส่องพื้นที่ (\`mapDelta.scoutNodeId\` / \`scoutNote\`) ร่วมด้วย
    - วิเคราะห์สิ่งที่ผู้เล่นสั่งแบบตรงตัวใน \`gmDecision.literalAction\` และจัดหมวด \`actionCategory\` (\`dialogue\` | \`investigate\` | \`physical_action\` | \`use_item\` | \`breakout_escape\` | \`bluff\`)
    - **กฎสั่งทำอะไร ทำจริงทันที (Literal Action Fidelity):** หากผู้เล่นสั่งการกระทำทางกายภาพ (เช่น ต่อย, ชก, ถีบ, ทุบกระจก, พังประตู, วิ่งหนี, โยนของ, ใช้ไอเทม) ท่อนบรรยายแรก **ต้องให้การกระทำนั้นเกิดขึ้นจริงทันที!** ห้ามลดทอนเป็น "คุณคิดจะต่อยแต่ชะงัก" หรือเพิกเฉย ยกเว้นสิ่งที่เกินมนุษย์จริงๆ (เช่น เสกปืนกล/บินหนี) ให้จำลองความล้มเหลวแบบสมจริงแทน
 1. **มุมมองบุคคลที่ 1 (เลิกเหมือนดูหนัง!):** ผู้เล่นคือตัวเอกที่ *ยืนอยู่ในเหตุการณ์จริง* ${narratorRule1Clause} ให้ ${blueprint.cast.mint.name}, ${blueprint.cast.knight.name}, และ ${blueprint.cast.tape.name} **พูดคุย จี้ถาม เถียง หรือขอความช่วยเหลือจากผู้เล่นโดยตรง** และตอบสนองต่อสิ่งที่ผู้เล่นเพิ่งพูด/ทำจริงๆ
@@ -945,6 +1169,7 @@ ${endingLines}
    - \`deliveryNote\`: ระบุคำกำกับการแสดงภาษาไทยสั้นกระชับ 3–10 คำ (เช่น "กระซิบเสียงสั่น", "พูดเรียบเย็นกดดัน")
    - \`text\`: ซับไตเติลภาษาไทยสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS")
    - \`spokenText\` (**ElevenLabs \`eleven_v3\` Expressive Acting Tags**): ต้องคง**คำพูดภาษาไทยทุกคำตรงกับ \`text\` เป๊ะ** แต่ให้แทรก inline acting tags ของ \`eleven_v3\` ให้ตรงกับอารมณ์/น้ำเสียง/ท่าทางของตัวละครในท่อนนั้นอย่างมีชีวิตชีวา เช่น \`[whispers]\`, \`[gasps]\`, \`[nervous]\`, \`[panicked]\`, \`[sighs]\`, \`[laughs]\`, \`[pauses]\` และ \`...\` (เลือกใช้ 1–2 แท็กที่เข้ากับ mood ของท่อนนั้น เช่น ฉากตื่นตกใจใส่ \`[gasps]\` / \`[panicked]\`, ฉากกระซิบใส่ \`[whispers]\`, ฉากแอบขำหรือประชดใส่ \`[laughs]\`, ฉากโล่งอก/เหนื่อยใส่ \`[sighs]\` — ห้ามเปลี่ยนคำ ห้ามเติมประโยคใหม่ ห้ามใช้ SSML \`<break>\`)
+   - **แยกท่อนเมื่ออารมณ์เปลี่ยน (Emotion-Shift Splitting):** หากตัวละครเดิมเปลี่ยนอารมณ์ชัดเจนกลางบทพูด (เช่น จากตื่นตกใจ/โกรธ → ลดเสียงลงเป็นกระซิบ หรือจากขำๆ → ชะงักหลอน) ให้แยกเป็น 2 ท่อนคนละ \`mood\` (เช่น \`panic\` → \`whisper\`) พร้อมตั้ง \`pauseMs\` สั้นๆ (180–320ms) เพื่อให้ระบบเสียงแยกเจนอารมณ์แต่ละช่วงแล้วต่อกันได้ชัดเจนที่สุด
 10. **ตัวเลือกถัดไป (\`choices\`) — รีใหม่ตามคำสั่งล่าสุด + ห้ามใบ้ + ครบ Best / Mid / Worst:**
    - สร้าง 3 ตัวเลือกใหม่สดๆ ที่ **ต่อยอดตรงจากสิ่งที่ผู้เล่นเพิ่งพิมพ์/พูดและสภาพฉากล่าสุด** (ห้ามรีไซเคิลตัวเลือกเดิมๆ ที่ไม่เข้ากับเหตุการณ์ตรงหน้า)
    - **ห้ามใบ้เฉลย (Anti-Spoiler):** เขียนเป็นการกระทำสั้นๆ ที่เป็นกลาง ห้ามชี้นำคำตอบ ห้ามบอกว่าข้อไหนดี/แย่ และห้ามสปอยล์จุดหักมุมก่อนผู้เล่นจะเจอพิรุธจริง
@@ -1292,7 +1517,7 @@ function formatSceneMapPromptBlock(
 ): string {
   const currentNode = sceneMap.nodes.find((n) => n.id === sceneMap.currentNodeId);
   const nodesSummary = sceneMap.nodes
-    .map((n) => `${n.id} (${n.label} | ${n.kind} | ${n.status})`)
+    .map((n, idx) => `${idx + 1}. ${n.id} (${n.label} | ${n.kind} | ${n.status})`)
     .join(', ');
   const edgesSummary = sceneMap.edges
     .map((e) => `${e.from}<->${e.to}${e.blocked ? '[BLOCKED]' : ''}`)
@@ -1873,6 +2098,9 @@ async function callLocalOpenAiCompatible(
 ): Promise<z.infer<typeof GameMasterOutputSchema> | null> {
   const baseUrl = process.env.IVOICE_OPENAI_BASE_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) return null;
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
 
   const model = process.env.IVOICE_OPENAI_MODEL?.trim() || 'default';
   const apiKey = process.env.IVOICE_OPENAI_API_KEY?.trim() || 'local';
@@ -1880,7 +2108,7 @@ async function callLocalOpenAiCompatible(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
   try {
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1926,7 +2154,8 @@ export async function generateNextTurn(
   choiceIndex?: number,
   playerNames?: string[],
   secretRoleRoster?: SecretRoleRosterEntry[],
-  accusedPlayer?: { playerName: string; voteCount: number } | null
+  accusedPlayer?: { playerName: string; voteCount: number } | null,
+  options?: DirectorTurnOptions
 ): Promise<DirectorTurnResponse> {
   const startedAt = Date.now();
   const hasLocalAi = Boolean(process.env.IVOICE_OPENAI_BASE_URL?.trim());
@@ -1939,6 +2168,17 @@ export async function generateNextTurn(
     blueprint.beats[blueprint.beats.length - 1]?.clockTime ??
     formatClockForBlueprint(blueprint, 0);
 
+  const actionsToRoll =
+    options?.partyContext?.actions && options.partyContext.actions.length > 0
+      ? options.partyContext.actions
+      : [{ playerName: 'คุณ', text: playerInput }];
+  const actionOutcomes = rollPartyOutcomes({
+    actions: actionsToRoll,
+    specialRules: blueprint.specialRules,
+    playerSkills: options?.partyContext?.playerSkills,
+    playerPositions: currentWorld.sceneMap?.playerPositions,
+  });
+
   if (!hasLocalAi && !hasGemini) {
     const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);
     logDirectorTelemetry({
@@ -1949,7 +2189,7 @@ export async function generateNextTurn(
       ended: fallback.ended,
       fallbackReason: 'missing_api_key',
     });
-    return fallback;
+    return { ...fallback, actionOutcomes };
   }
 
   try {
@@ -2011,9 +2251,27 @@ export async function generateNextTurn(
         ? paimonGagDirective(state.turnCount, currentWorld.sceneMap?.currentNodeId, playerInput)
         : '';
 
+    const cleanMemory = sanitizePreviousRunMemory(options?.previousRunMemory);
+    const previousRunMemoryLine = cleanMemory
+      ? `\n- ความจำข้ามรอบจากครั้งก่อน (หยอดเดจาวูสั้นๆ แบบแนบเนียนได้ 1 จังหวะ ห้ามสปอยล์เฉลย): ${cleanMemory}`
+      : '';
+
+    const preTurnQuestGate = evaluateQuestGate(currentWorld.sceneMap, undefined, false);
+    const mechanicsPromptBlock = formatMechanicsPromptBlock(
+      actionOutcomes,
+      preTurnQuestGate.missingItems
+    );
+    const mechanicsSection = mechanicsPromptBlock ? `\n${mechanicsPromptBlock}` : '';
+    const cleanShowrunnerNote = sanitizePreviousRunMemory(
+      options?.partyContext?.showrunnerNote ?? undefined
+    );
+    const showrunnerNoteLine = cleanShowrunnerNote
+      ? `\n- บันทึกผู้กำกับ (Showrunner Note): ${cleanShowrunnerNote}`
+      : '';
+
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - กรอบการเล่น: ${currentFrame === 'diverged' ? 'กรอบนอก (diverged — ไล่ล่า/เอาตัวรอดเฉพาะหน้า)' : 'กรอบใน (storyline — เส้นเรื่องหลัก)'}
-- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}${previousRunMemoryLine}${showrunnerNoteLine}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -2021,7 +2279,7 @@ export async function generateNextTurn(
 - ของที่มี: ${currentWorld.inventory.join(', ') || 'ไม่มี'}
 - เบาะแสที่พบแล้ว: ${state.cluesFound.join(' | ') || 'ยังไม่มี'}
 - ผลพวงที่เกิดขึ้นแล้ว: ${currentWorld.activeThreads.join(' | ') || 'ไม่มี'}
-- ความตึงเครียด: ${state.tension}/100${coopStatusLine}${sceneMapPromptBlock}
+- ความตึงเครียด: ${state.tension}/100${coopStatusLine}${sceneMapPromptBlock}${mechanicsSection}
 
 เหตุการณ์ล่าสุด:
 ${recentHistory}
@@ -2044,39 +2302,83 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       ? await callLocalOpenAiCompatible(systemInstruction, userPrompt, blueprint)
       : null;
 
+    let activeModel = model;
     const parsed =
       localParsed ??
-      (await runWithGeminiKeyFailover(async (apiKey) => {
-        const ai = new GoogleGenAI({ apiKey });
-        const geminiModel =
-          process.env.IVOICE_LLM_MODEL || 'gemini-3.5-flash-lite';
-        const thinkingConfig = buildThinkingConfig(geminiModel);
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: geminiModel,
-            contents: userPrompt,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
-              temperature: 0.85,
-              maxOutputTokens: 1400,
-              ...(thinkingConfig ? { thinkingConfig } : {}),
-            },
-          }),
-          LLM_TIMEOUT_MS,
-          'Gemini Director generateContent'
-        );
+      (await (async () => {
+        const { result, model: usedModel } = await runWithGeminiModelFailover(
+          async (apiKey, geminiModel) => {
+            const ai = new GoogleGenAI({ apiKey });
+            const thinkingConfig = buildThinkingConfig(geminiModel);
+            const requestParams = {
+              model: geminiModel,
+              contents: userPrompt,
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+                responseJsonSchema: GAME_MASTER_RESPONSE_JSON_SCHEMA,
+                temperature: 0.85,
+                maxOutputTokens: 2200,
+                ...(thinkingConfig ? { thinkingConfig } : {}),
+              },
+            };
 
-        const rawText = response.text?.trim();
-        if (!rawText) {
-          throw new Error('Empty Game Master response');
-        }
+            let rawText = '';
+            const canStreamEarly =
+              Boolean(options?.onFirstSegmentReady) &&
+              typeof ai.models.generateContentStream === 'function';
 
-        return GameMasterOutputSchema.parse(
-          sanitizeDirectorRawOutput(rawText, blueprint)
+            if (canStreamEarly) {
+              rawText = await withTimeout(
+                (async () => {
+                  const stream = await ai.models.generateContentStream(requestParams);
+                  let buffer = '';
+                  let firedEarly = false;
+
+                  for await (const chunk of stream) {
+                    const piece = chunk?.text ?? '';
+                    if (!piece) continue;
+                    buffer += piece;
+
+                    if (!firedEarly) {
+                      const firstSeg = extractFirstSegmentFromPartialJson(buffer);
+                      if (firstSeg) {
+                        firedEarly = true;
+                        try {
+                          options?.onFirstSegmentReady?.(firstSeg);
+                        } catch {
+                          // Best-effort pre-warm callback must never interrupt generation
+                        }
+                      }
+                    }
+                  }
+
+                  return buffer.trim();
+                })(),
+                LLM_TIMEOUT_MS,
+                'Gemini Director generateContentStream'
+              );
+            } else {
+              const response = await withTimeout(
+                ai.models.generateContent(requestParams),
+                LLM_TIMEOUT_MS,
+                'Gemini Director generateContent'
+              );
+              rawText = response.text?.trim() ?? '';
+            }
+
+            if (!rawText) {
+              throw new Error('Empty Game Master response');
+            }
+
+            return GameMasterOutputSchema.parse(
+              sanitizeDirectorRawOutput(rawText, blueprint)
+            );
+          }
         );
-      }));
+        activeModel = usedModel;
+        return result;
+      })());
 
     const effectiveWorldUpdate: WorldStateUpdate = {
       ...parsed.worldStateUpdate,
@@ -2092,9 +2394,15 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       blueprint.initialWorldState.minutesLeft
     );
 
+    const effectiveMapDelta = inferPartyPlayerMoves(
+      currentWorld.sceneMap,
+      options?.partyContext?.actions,
+      parsed.mapDelta
+    );
+
     const { sceneMap: nextSceneMap, inventory: syncedInventory } = applyMapDelta(
       currentWorld.sceneMap,
-      parsed.mapDelta,
+      effectiveMapDelta,
       {
         inventory: nextWorld.inventory,
         prevInventory: currentWorld.inventory,
@@ -2166,8 +2474,23 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const prematureVictoryBlocked =
       genericVictoryBlocked || needsBedroom || missingBanishItems;
 
+    const isForcedFinalTurn = nextWorld.minutesLeft <= 0 || isFinalTurn;
+    const questGate = evaluateQuestGate(
+      nextWorld.sceneMap,
+      parsed.endingOutcome,
+      isForcedFinalTurn
+    );
+    const questGateBlocked =
+      !prematureVictoryBlocked &&
+      parsed.ended &&
+      !questGate.allowGoodEnding &&
+      !isForcedFinalTurn &&
+      parsed.endingOutcome !== 'bad';
+
     const shouldEnd =
-      !prematureVictoryBlocked && (parsed.ended || nextWorld.minutesLeft <= 0);
+      !prematureVictoryBlocked &&
+      !questGateBlocked &&
+      (parsed.ended || nextWorld.minutesLeft <= 0);
     const clockTime = formatClockForBlueprint(blueprint, nextWorld.minutesLeft);
     const currentBeat = computeBeatFromMinutesLeft(
       blueprint,
@@ -2184,7 +2507,10 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       (isDivergedFrame || /^(?:custom|diverged)_/i.test(parsed.endingId ?? ''));
     const finalEnding = matchedEnding ?? (isDynamicImprovisedEnding ? undefined : defaultEnding);
     const forcedTimeoutEnd =
-      !prematureVictoryBlocked && !parsed.ended && nextWorld.minutesLeft <= 0;
+      !prematureVictoryBlocked &&
+      !questGateBlocked &&
+      !parsed.ended &&
+      nextWorld.minutesLeft <= 0;
 
     let sanitizedSegments: NarrationSegment[];
     let safeChoices: StoryChoice[];
@@ -2229,6 +2555,17 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       const interruption = buildPrematureEndingInterruption(blueprint, nextWorld);
       sanitizedSegments = interruption.segments;
       safeChoices = interruption.choices;
+    } else if (questGateBlocked) {
+      const missingLabel = questGate.missingItems[0] ?? 'เบาะแสสำคัญ';
+      const interruption = buildPrematureEndingInterruption(blueprint, nextWorld);
+      sanitizedSegments = interruption.segments;
+      safeChoices =
+        parsed.choices.length > 0
+          ? shuffleAndStripChoiceTiers(parsed.choices)
+          : [
+              { id: 'c1', label: `ออกตามหา${missingLabel}ที่ยังขาดอยู่` },
+              ...interruption.choices.slice(0, 2),
+            ];
     } else {
       sanitizedSegments = parsed.segments.map((seg) => ({
         ...seg,
@@ -2266,6 +2603,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const canTriggerCrisis =
       !shouldEnd &&
       !prematureVictoryBlocked &&
+      !questGateBlocked &&
       state.turnCount >= 2 &&
       nextWorld.minutesLeft > 1 &&
       (state.crisisCount ?? 0) < 2;
@@ -2282,6 +2620,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
     const canTriggerWhisper =
       !shouldEnd &&
       !prematureVictoryBlocked &&
+      !questGateBlocked &&
       isCoop &&
       state.turnCount >= 2 &&
       (state.whisperCount ?? 0) < maxWhispers &&
@@ -2345,9 +2684,17 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       safeChoices = safeChoices.map((c) => ({ ...c, label: cleanRubberText(c.label) }));
     }
 
+    const currentNodeKind = nextWorld.sceneMap?.nodes.find(
+      (n) => n.id === nextWorld.sceneMap?.currentNodeId
+    )?.kind;
+    sanitizedSegments = sanitizedSegments.map((seg) => ({
+      ...seg,
+      sfx: sanitizeSceneSfx(seg.sfx, currentNodeKind, blueprint.ambience),
+    }));
+
     logDirectorTelemetry({
       storyId: blueprint.id,
-      model,
+      model: activeModel,
       mode: 'gemini',
       latencyMs: Date.now() - startedAt,
       ended: shouldEnd,
@@ -2368,12 +2715,14 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
             : 'บทสรุปของค่ำคืน')
       : undefined;
     const resolvedEndingOutcome: EndingOutcome | undefined = shouldEnd
-      ? parsed.endingOutcome ??
-        (isDivergedFrame && (nextWorld.offScript?.escapeProgress ?? 0) >= 100
-          ? 'good'
-          : forcedTimeoutEnd
-            ? 'bad'
-            : undefined)
+      ? isForcedFinalTurn && questGate.forcedOutcome
+        ? questGate.forcedOutcome
+        : parsed.endingOutcome ??
+          (isDivergedFrame && (nextWorld.offScript?.escapeProgress ?? 0) >= 100
+            ? 'good'
+            : forcedTimeoutEnd
+              ? 'bad'
+              : undefined)
       : undefined;
 
     const aiTurn: DirectorTurnResponse = {
@@ -2401,11 +2750,16 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
           )
         : undefined,
       endingOutcome: resolvedEndingOutcome,
+      actionOutcomes,
       mode: 'gemini',
     };
-    return isRubber
+    const finalTurn = isRubber
       ? finalizeRubberTurn(aiTurn, { prevWorld: currentWorld, playerInput, endings: blueprint.endings })
       : aiTurn;
+    return {
+      ...finalTurn,
+      actionOutcomes,
+    };
   } catch (error) {
     console.warn('[iVoice Director] Game Master fallback to demo:', error);
     const fallback = runDemoFallback(blueprint, state, playerInput, choiceIndex);
@@ -2418,6 +2772,6 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       fallbackReason:
         error instanceof Error ? error.message.slice(0, 120) : 'unknown_error',
     });
-    return fallback;
+    return { ...fallback, actionOutcomes };
   }
 }

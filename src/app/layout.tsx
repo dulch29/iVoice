@@ -1,28 +1,32 @@
 import type { Metadata } from 'next';
-import { IBM_Plex_Mono, Inter, Noto_Sans_Thai } from 'next/font/google';
+import {
+  IBM_Plex_Mono,
+  IBM_Plex_Sans_Thai,
+  Plus_Jakarta_Sans,
+} from 'next/font/google';
 import './globals.css';
 
-const notoSansThai = Noto_Sans_Thai({
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['500', '600', '700'],
+  variable: '--font-display',
+});
+
+const ibmPlexThai = IBM_Plex_Sans_Thai({
   subsets: ['thai'],
   weight: ['400', '500', '600', '700'],
   variable: '--font-thai',
 });
 
-const inter = Inter({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-inter',
-});
-
 const ibmPlexMono = IBM_Plex_Mono({
   subsets: ['latin'],
-  weight: ['400', '500'],
+  weight: ['400', '500', '600'],
   variable: '--font-mono',
 });
 
-const SITE_TITLE = 'iVoice — เกมระทึกขวัญ สืบสวน และสยองขวัญเชิงเสียงภาษาไทย';
+const SITE_TITLE = 'iVoice — สตูดิโอสร้างเรื่องราวและเกมเสียงพากย์สด AI';
 const SITE_DESCRIPTION =
-  'ใส่หูฟังแล้วฟังเทปเสียง พูดหรือพิมพ์โต้ตอบได้อิสระ เล่นคนเดียวหรือจับผิดปั่นหัวกับเพื่อน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทย';
+  'สร้างเรื่องราวของคุณได้ทุกแนว เล่นเดี่ยวหรือ Co-op 2–12 คนพร้อมกัน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทยสด';
 
 export const metadata: Metadata = {
   metadataBase: new URL(
@@ -30,6 +34,7 @@ export const metadata: Metadata = {
   ),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
+  manifest: '/site.webmanifest',
   openGraph: {
     type: 'website',
     siteName: 'iVoice',
@@ -53,11 +58,11 @@ export default function RootLayout({
   return (
     <html
       lang="th"
-      className={`dark ${notoSansThai.variable} ${inter.variable} ${ibmPlexMono.variable}`}
+      className={`dark ${plusJakarta.variable} ${ibmPlexThai.variable} ${ibmPlexMono.variable}`}
     >
       <body
         suppressHydrationWarning
-        className="min-h-screen bg-background text-foreground antialiased selection:bg-red-900/40 selection:text-zinc-100"
+        className="min-h-screen bg-background text-foreground antialiased selection:bg-orange-500/30 selection:text-foreground"
       >
         {children}
       </body>

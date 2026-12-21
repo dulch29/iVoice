@@ -8,7 +8,7 @@
 
 ## UI & Design Constraints
 - **Minimal Voice-First Stage:** Voice interaction (`กดเพื่อพูดโต้ตอบ` / `Spacebar` PTT) is primary; text choices are quiet secondary prompts (`border-l`).
-- **Palette:** Monochromatic dark Zinc baseline (`#09090B` bg, `#111114` card, `#27272A` 1px borders, `#F4F4F5` foreground) with strictly **one** desaturated crimson accent (`#B91C1C`).
+- **Palette:** Film Noir Analog Tape baseline (`#060607` bg, `#0E0E10` card, `#282623` 1px borders, `#E8E4DC` foreground, `#8C877E` muted) with strictly **one** dried-blood crimson accent (`#9E1B1B`).
 - **Prohibited:** Purple/indigo gradients, glassmorphism (`backdrop-blur`), oversized pill buttons, or SaaS dashboard badges/progress bars on the listening stage.
 
 ## Team Ownership (2-Person Parallel Work)

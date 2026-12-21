@@ -66,7 +66,7 @@ function attachErrorCollector(page: Page): string[] {
 }
 
 test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
-  test('Desktop 1280x800: 3-column vs audio-only layout, StageHeader overhaul, ActionBar timing, Minimap Legend + input focus', async ({
+  test('Desktop 1280x800: Cinema HUD vs audio-only layout, StageHeader map & bag buttons, ActionBar timing, Diegetic Pause Overlay Minimap + input focus', async ({
     page,
   }) => {
     const errors = attachErrorCollector(page);
@@ -77,13 +77,14 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
 
     // Toggle audio-only first, verify StartScreen option persists, then switch back to visual-minimap
     await page.getByRole('button', { name: 'เสียงล้วน' }).click();
-    await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
+    await page.getByRole('button', { name: 'เริ่มเล่น' }).click();
 
     // Wait for StageHeader to appear
     const backBtn = page.getByRole('button', { name: 'กลับไปหน้าเมนู' });
     await expect(backBtn).toBeVisible();
 
-    // Audio-only mode: single-column layout (no minimap, no stage-scene-bg, narrow max-w-2xl)
+    // Audio-only mode: narrow single-column layout (no map button, no minimap, no stage-scene-bg, narrow max-w-2xl)
+    await expect(page.getByRole('button', { name: 'เปิดหรือปิดแผนที่' })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'แผนที่ย่อ' })).toHaveCount(0);
     await expect(page.getByTestId('stage-scene-bg')).toHaveCount(0);
     const audioOnlyMainWidth = await page
@@ -96,19 +97,22 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     await page.getByRole('button', { name: 'ภาพ + แผนที่' }).click();
     await page.getByRole('button', { name: 'เริ่มเรื่องใหม่' }).click();
 
-    // 1. Verify StageHeader overhaul: Back on left, Notes + single Audio popover on right, no legacy buttons
+    // 1. Verify StageHeader overhaul: Back on left, Map + Notes + single Audio popover on right, no legacy buttons
     const header = page.locator('main > header');
     await expect(header).toBeVisible();
     const headerButtons = header.locator('button');
-    await expect(headerButtons).toHaveCount(3);
+    await expect(headerButtons).toHaveCount(4);
 
     const headerBackBox = await headerButtons.nth(0).boundingBox();
-    const headerNotesBox = await headerButtons.nth(1).boundingBox();
-    const headerAudioBox = await headerButtons.nth(2).boundingBox();
+    const headerMapBox = await headerButtons.nth(1).boundingBox();
+    const headerNotesBox = await headerButtons.nth(2).boundingBox();
+    const headerAudioBox = await headerButtons.nth(3).boundingBox();
     expect(headerBackBox).not.toBeNull();
+    expect(headerMapBox).not.toBeNull();
     expect(headerNotesBox).not.toBeNull();
     expect(headerAudioBox).not.toBeNull();
-    expect(headerBackBox!.x).toBeLessThan(headerNotesBox!.x);
+    expect(headerBackBox!.x).toBeLessThan(headerMapBox!.x);
+    expect(headerMapBox!.x).toBeLessThan(headerNotesBox!.x);
     expect(headerNotesBox!.x).toBeLessThan(headerAudioBox!.x);
 
     await expect(header.getByText(/ภาพ\+แมพ/)).toHaveCount(0);
@@ -127,21 +131,14 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     await page.keyboard.press('Escape');
     await expect(audioPopover).toBeHidden();
 
-    // 2. Verify 3-column grid layout in visual-minimap mode
+    // 2. Verify full-bleed Cinema backdrop visible while minimap & inventory stay tucked inside Diegetic Pause Overlay
     await expect(page.getByTestId('stage-scene-bg')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'แผนที่ย่อ' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'ของติดตัว' })).toBeVisible();
-    const visualGridCols = await page
-      .locator('main > div.lg\\:grid')
-      .evaluate((el) => window.getComputedStyle(el).gridTemplateColumns.split(' ').length);
-    expect(visualGridCols).toBe(3);
+    await expect(page.getByRole('region', { name: 'แผนที่ย่อ' })).toHaveCount(0);
 
-    // 3. Verify StageActionBar is hidden while audio is playing, and appears after clicking ข้ามเสียง
+    // 3. Verify StageActionBar is hidden during Beat 1 audio playback, and appears after clicking Skip
     const actionInput = page.getByLabel('พิมพ์สิ่งที่คุณจะพูดหรือทำ');
     await expect(actionInput).toHaveCount(0);
-    await expect(
-      page.getByText(/กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบนเพื่อตอบโต้ทันที/)
-    ).toBeVisible();
+    await expect(page.getByText('กำลังเล่าเรื่อง')).toBeVisible();
 
     const skipBtn = page.getByRole('button', { name: 'ข้ามเสียงพากย์ปัจจุบัน' });
     await expect(skipBtn).toBeVisible();
@@ -149,20 +146,45 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
 
     await expect(actionInput).toBeVisible();
 
-    // 4. Verify MinimalMinimap Legend + clicking adjacent node/item pre-fills & focuses input
-    const legend = page.getByLabel('คำอธิบายสัญลักษณ์แผนที่');
+    // 4. Open Diegetic Pause Overlay via header Map button, verify Bag tab + Map tab + Legend, click item/node to prefill & close
+    const mapHeaderBtn = page.getByRole('button', { name: 'เปิดหรือปิดแผนที่' });
+    await mapHeaderBtn.click();
+
+    const pauseOverlay = page.getByRole('dialog', {
+      name: 'บันทึก เบาะแส และสถานการณ์',
+    });
+    await expect(pauseOverlay).toBeVisible();
+    await expect(
+      pauseOverlay.getByRole('region', { name: 'แผนที่ย่อ' })
+    ).toBeVisible();
+
+    const legend = pauseOverlay.getByLabel('คำอธิบายสัญลักษณ์แผนที่');
     await expect(legend).toBeVisible();
     await expect(legend.getByText('ตำแหน่งคุณ')).toBeVisible();
     await expect(legend.getByText('ไพม่อน')).toBeVisible();
     await expect(legend.getByText('อันตราย')).toBeVisible();
     await expect(legend.getByText('ของที่พบ')).toBeVisible();
 
-    await page.getByTestId('minimap-item-item_flashlight').click();
+    // Switch to Bag & Objective tab to verify Inventory region, then back to Map tab
+    await pauseOverlay.getByRole('tab', { name: 'กระเป๋าและเป้าหมาย' }).click();
+    await expect(
+      pauseOverlay.getByRole('region', { name: 'ของติดตัว' })
+    ).toBeVisible();
+    await pauseOverlay.getByRole('tab', { name: 'แผนที่พื้นที่' }).click();
+    await expect(
+      pauseOverlay.getByRole('region', { name: 'แผนที่ย่อ' })
+    ).toBeVisible();
+
+    await pauseOverlay.getByTestId('minimap-item-item_flashlight').click();
+    await expect(pauseOverlay).toBeHidden();
     await expect(actionInput).toHaveValue('เก็บไฟฉายกันน้ำ');
     await expect(actionInput).toBeFocused();
 
     await actionInput.blur();
-    await page.getByTestId('minimap-move-riverbank').click();
+    await mapHeaderBtn.click();
+    await expect(pauseOverlay).toBeVisible();
+    await pauseOverlay.getByTestId('minimap-move-riverbank').click();
+    await expect(pauseOverlay).toBeHidden();
     await expect(actionInput).toHaveValue('เดินไปที่ริมตลิ่งป่ายาง');
     await expect(actionInput).toBeFocused();
 
@@ -193,7 +215,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
         blueprint: RUBBER_PLANTATION_BLUEPRINT,
         status: 'playing',
         turnVersion: 1,
-        maxPlayers: 4,
+        maxPlayers: 6,
         players: [
           {
             publicId: HOST_ID,
@@ -314,13 +336,12 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     });
 
     await page.goto('/');
-    await page.getByRole('button', { name: /Mode/i }).click();
     await page.getByRole('button', { name: /Co-op/i }).click();
     await page.locator('#mp-host-name').fill('นัท');
     await page.getByRole('button', { name: 'สร้างห้อง' }).click();
 
     await expect(page.getByTestId('room-code')).toHaveText(ROOM_CODE);
-    await page.getByRole('button', { name: 'เริ่มฟังเทปพร้อมกัน' }).click();
+    await page.getByRole('button', { name: /พร้อมแล้ว/ }).click();
 
     // SecretRoleReveal modal appears immediately on entry
     const roleDialog = page.getByRole('dialog');
@@ -379,25 +400,17 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
       await expect(visualBtn).toHaveAttribute('aria-pressed', 'true');
 
       // Start game
-      await page.getByRole('button', { name: 'เริ่มฟังเทป' }).click();
+      await page.getByRole('button', { name: 'เริ่มเล่น' }).click();
 
       // Wait briefly for opening audio to settle
       await page.waitForTimeout(450);
 
-      // MinimalMinimap must be auto-collapsed on < 640px mobile viewport
-      const minimapToggle = page.getByRole('button', {
-        name: 'เปิดหรือปิดแผนที่ย่อ',
-      });
-      await expect(minimapToggle).toBeVisible();
-      await expect(minimapToggle).toHaveAttribute('aria-expanded', 'false');
+      // Cinema HUD keeps minimap off the main stage and reveals it immediately inside Pause Overlay
       await expect(page.getByTestId('minimap-svg')).toHaveCount(0);
+      const mapHeaderBtn = page.getByRole('button', { name: 'เปิดหรือปิดแผนที่' });
+      await expect(mapHeaderBtn).toBeVisible();
 
-      // Tap to expand minimap
-      await minimapToggle.click();
-      await expect(minimapToggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.getByTestId('minimap-svg')).toBeVisible();
-
-      // Zero horizontal overflow
+      // Zero horizontal overflow on Cinema Stage
       const scrollWidth = await page.evaluate(
         () => document.documentElement.scrollWidth
       );
@@ -406,9 +419,9 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
       // Primary interactive buttons height >= 44px
       const buttonsToCheck = [
         page.getByRole('button', { name: 'กลับไปหน้าเมนู' }),
+        mapHeaderBtn,
         page.getByRole('button', { name: 'เปิดหรือปิดบันทึกและเบาะแส' }),
         page.getByRole('button', { name: 'ปรับระดับเสียง' }),
-        minimapToggle,
         page.getByRole('button', {
           name: RUBBER_PLANTATION_BLUEPRINT.openingTurn.choices[0].label,
         }),
@@ -421,6 +434,22 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
         expect(box).not.toBeNull();
         expect(box!.height).toBeGreaterThanOrEqual(44);
       }
+
+      // Open Pause Overlay via Map button -> minimap SVG + mobile tabs are visible and expanded immediately
+      await mapHeaderBtn.click();
+      const pauseOverlay = page.getByRole('dialog', {
+        name: 'บันทึก เบาะแส และสถานการณ์',
+      });
+      await expect(pauseOverlay).toBeVisible();
+      await expect(pauseOverlay.getByTestId('minimap-svg')).toBeVisible();
+
+      const overlayScrollWidth = await page.evaluate(
+        () => document.documentElement.scrollWidth
+      );
+      expect(overlayScrollWidth).toBeLessThanOrEqual(viewport.width);
+
+      await pauseOverlay.getByRole('button', { name: 'ปิดหน้าต่างบันทึก' }).click();
+      await expect(pauseOverlay).toBeHidden();
 
       expect(errors).toEqual([]);
     });

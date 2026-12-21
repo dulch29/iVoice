@@ -70,7 +70,7 @@ function makeRoom(overrides?: Partial<RoomPublicView>): RoomPublicView {
         isSelf: false,
       },
     ],
-    maxPlayers: 4,
+    maxPlayers: 6,
     isHost: true,
     selfPublicId: 'p1',
     selfHasSubmitted: false,
@@ -404,7 +404,7 @@ describe('Phase C Stage Regression Tests', () => {
     });
 
     expect(screen.queryByText(/ให้ AI ตัดสิน/)).not.toBeInTheDocument();
-    expect(screen.getByText(/ดำเนินเหตุการณ์ต่อ/)).toBeInTheDocument();
+    expect(screen.getByText(/ข้ามคนที่ยังไม่ส่ง/)).toBeInTheDocument();
   });
 
   it('caches decoded TTS audio immediately on playback start so skip + replay makes 0 extra TTS calls', async () => {
@@ -675,9 +675,7 @@ describe('Phase C Stage Regression Tests', () => {
     );
 
     expect(screen.getByText('นอกกรอบ · หนี 45%')).toBeInTheDocument();
-    expect(
-      screen.getByRole('progressbar', { name: 'ความคืบหน้าการหลบหนีนอกกรอบ' })
-    ).toHaveAttribute('aria-valuenow', '45');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
 
     const flashlightBtn = screen.getByRole('button', {
       name: 'ใช้ไฟฉายพวงกุญแจ',
@@ -763,12 +761,15 @@ describe('Phase C Stage Regression Tests', () => {
     });
 
     expect(screen.getByTestId('stage-scene-bg')).toBeInTheDocument();
-    expect(
-      screen.getByRole('region', { name: 'แผนที่ย่อ' })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('region', { name: 'ของติดตัว' })
-    ).toBeInTheDocument();
+    const mapBtn = screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' });
+    expect(mapBtn).toBeInTheDocument();
+
+    // Open Pause Overlay Map tab & Bag tab
+    fireEvent.click(mapBtn);
+    expect(screen.getByRole('region', { name: 'แผนที่ย่อ' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'กระเป๋าและเป้าหมาย' }));
+    expect(screen.getByRole('region', { name: 'ของติดตัว' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ปิดหน้าต่างบันทึก' }));
 
     // Switching options externally updates stage reactively without resetting stage
     act(() => {
@@ -778,7 +779,7 @@ describe('Phase C Stage Regression Tests', () => {
     expect(getGameOptions().visualMode).toBe('audio-only');
     expect(screen.queryByTestId('stage-scene-bg')).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('region', { name: 'แผนที่ย่อ' })
+      screen.queryByRole('button', { name: 'เปิดหรือปิดแผนที่' })
     ).not.toBeInTheDocument();
 
     act(() => {
@@ -786,7 +787,7 @@ describe('Phase C Stage Regression Tests', () => {
     });
     expect(screen.getByTestId('stage-scene-bg')).toBeInTheDocument();
     expect(
-      screen.getByRole('region', { name: 'แผนที่ย่อ' })
+      screen.getByRole('button', { name: 'เปิดหรือปิดแผนที่' })
     ).toBeInTheDocument();
   });
 
@@ -825,13 +826,11 @@ describe('Phase C Stage Regression Tests', () => {
       await vi.advanceTimersByTimeAsync(50);
     });
 
-    // While audio is playing, StageActionBar is hidden and status footer is visible
+    // While audio is playing, StageActionBar is hidden and Beat 1 cinema status is visible
     expect(
       screen.queryByLabelText('พิมพ์การกระทำของคุณในเทิร์นนี้')
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/กำลังเล่นเสียงเรื่องราว — กด “ข้ามเสียง” ด้านบน/)
-    ).toBeInTheDocument();
+    expect(screen.getByText('กำลังเล่าเรื่อง')).toBeInTheDocument();
 
     // Skipping audio reveals StageActionBar immediately
     fireEvent.click(screen.getByRole('button', { name: 'ข้ามเสียงพากย์ปัจจุบัน' }));
@@ -1357,5 +1356,143 @@ describe('Phase C Stage Regression Tests', () => {
     // Submitting a choice fires 0ms tactile ack immediately
     fireEvent.click(screen.getByRole('button', { name: /เดินไปดูที่ช่องตาแมว/ }));
     expect(mockEngine.playImmediateAck).toHaveBeenCalledWith('forest');
+  });
+
+  it('renders Party Action Reveal (lastTurnActions) during Beat 1 when 2+ players are in the room', async () => {
+    const roomWithActions = makeRoom({
+      players: [
+        { publicId: 'p1', name: 'นัท', isHost: true, hasSubmitted: false, isSelf: true },
+        { publicId: 'p2', name: 'พิม', isHost: false, hasSubmitted: false, isSelf: false },
+      ],
+      totalPlayers: 2,
+      lastTurnActions: [
+        { playerName: 'นัท', text: 'โยนหมูปิ้งใส่บอส' },
+        { playerName: 'พิม', text: 'เปิดเพลงแดนซ์กลบเสียง' },
+      ],
+    });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+    const mockEngine = createMockEngine({
+      playAudioBase64: vi.fn().mockImplementation(() => new Promise(() => {})),
+      playBrowserTtsFallback: vi.fn().mockImplementation(() => new Promise(() => {})),
+    });
+
+    render(
+      <MultiplayerStage
+        initialRoom={roomWithActions}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(mockEngine)}
+        engineRef={{ current: mockEngine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    const reveal = screen.getByRole('region', {
+      name: 'การกระทำของทีมในเทิร์นนี้',
+    });
+    expect(reveal).toHaveTextContent('นัท:');
+    expect(reveal).toHaveTextContent('โยนหมูปิ้งใส่บอส');
+    expect(reveal).toHaveTextContent('พิม:');
+    expect(reveal).toHaveTextContent('เปิดเพลงแดนซ์กลบเสียง');
+  });
+
+  it('renders selfPartySkill badge in Beat 2 and actionOutcome pills with combo in partyActionRevealCard during Beat 1', async () => {
+    const roomWithOutcomes = makeRoom({
+      players: [
+        { publicId: 'p1', name: 'นัท', isHost: true, hasSubmitted: false, isSelf: true },
+        { publicId: 'p2', name: 'พิม', isHost: false, hasSubmitted: false, isSelf: false },
+      ],
+      totalPlayers: 2,
+      selfPartySkill: {
+        id: 'keen_observer',
+        title: 'ตาเหยี่ยวช่างสังเกต',
+        bonusHint: '+2 เมื่อตรวจค้น ส่องไฟ หรือสังเกตเบาะแส',
+        keywords: ['ตรวจ'],
+      },
+      lastTurnActions: [
+        { playerName: 'นัท', text: 'ส่องไฟฉายหาทางลับ' },
+        { playerName: 'พิม', text: 'เปิดประตูเสียงดัง' },
+      ],
+      currentTurn: {
+        ...makeRoom().currentTurn,
+        actionOutcomes: [
+          {
+            playerName: 'นัท',
+            roll: 19,
+            bonus: 2,
+            tier: 'critical',
+            tag: 'สำเร็จสุดปั่น',
+            comboWith: 'พิม',
+          },
+          {
+            playerName: 'พิม',
+            roll: 4,
+            tier: 'chaos_fail',
+            tag: 'พังยับแต่ฮา',
+          },
+        ],
+      },
+    });
+
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fallback: true, provider: 'browser' }),
+    });
+    const beat1Engine = createMockEngine({
+      playAudioBase64: vi.fn().mockImplementation(() => new Promise(() => {})),
+      playBrowserTtsFallback: vi.fn().mockImplementation(() => new Promise(() => {})),
+    });
+
+    const { unmount } = render(
+      <MultiplayerStage
+        initialRoom={roomWithOutcomes}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(beat1Engine)}
+        engineRef={{ current: beat1Engine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    const reveal = screen.getByRole('region', {
+      name: 'การกระทำของทีมในเทิร์นนี้',
+    });
+    expect(reveal).toHaveTextContent('★ 19 สำเร็จสุดปั่น');
+    expect(reveal).toHaveTextContent('+คอมโบ พิม');
+    expect(reveal).toHaveTextContent('4 พังยับแต่ฮา');
+    unmount();
+
+    const beat2Engine = createMockEngine();
+    render(
+      <MultiplayerStage
+        initialRoom={roomWithOutcomes}
+        playerId="p1"
+        ensureEngine={vi.fn().mockResolvedValue(beat2Engine)}
+        engineRef={{ current: beat2Engine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(
+      screen.getByText(/สกิลของคุณ: ตาเหยี่ยวช่างสังเกต/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/— \+2 เมื่อตรวจค้น ส่องไฟ หรือสังเกตเบาะแส/)
+    ).toBeInTheDocument();
   });
 });

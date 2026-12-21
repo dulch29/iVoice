@@ -3,16 +3,28 @@ import { GoogleGenAI } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { getStoryById } from '@/stories/registry';
-import type { MoodType, SpeakerId, VoiceProviderType } from '@/stories/types';
+import type {
+  DirectorTurnResponse,
+  MoodType,
+  NarrationSegment,
+  SpeakerId,
+  StoryBlueprint,
+  StoryTheme,
+  VoiceProviderType,
+} from '@/stories/types';
 import {
   getAvailableElevenLabsKeys,
+  getByokElevenLabsKey,
   getElevenLabsKeyCount,
   markElevenLabsKeyCooldown,
+  runWithByokElevenLabsKey,
 } from './elevenlabs-keys';
 import {
   getAllGeminiKeys,
+  getByokGeminiKey,
   getGeminiKeyCount,
   isRateLimitError,
+  runWithByokGeminiKey,
 } from './gemini-keys';
 import { normalizeThaiForTts, splitThaiForGtts } from './thai-tts-normalize';
 import {
@@ -28,7 +40,8 @@ const OPENAI_TTS_COOLDOWN_MS = 5 * 60_000;
 const AZURE_TTS_COOLDOWN_MS = 5 * 60_000;
 const LOCAL_TTS_COOLDOWN_MS = 30_000;
 
-const LOCAL_TTS_TIMEOUT_MS = Number(process.env.IVOICE_LOCAL_TTS_TIMEOUT_MS) || 15_000;
+const DEFAULT_LOCAL_TTS_TIMEOUT_MS = 15_000;
+const FALLBACK_LOCAL_TTS_TIMEOUT_MS = 35_000;
 const ELEVENLABS_TIMEOUT_MS = 7_500;
 const GEMINI_TTS_TIMEOUT_MS = 9_500;
 const OPENAI_TTS_TIMEOUT_MS = 7_000;
@@ -80,8 +93,28 @@ export type TtsRoutingMode =
   | 'economy'
   | 'cloud_only';
 
+export type VoiceStudioPriority = 'primary' | 'fallback';
+
+export function getVoiceStudioPriority(): VoiceStudioPriority {
+  const raw = process.env.VOICESTUDIO_PRIORITY?.trim().toLowerCase();
+  if (raw === 'fallback') return 'fallback';
+  return 'primary';
+}
+
+function getLocalTtsTimeoutMs(): number {
+  const configured = Number(process.env.IVOICE_LOCAL_TTS_TIMEOUT_MS);
+  if (Number.isFinite(configured) && configured > 0) {
+    return configured;
+  }
+  return getVoiceStudioPriority() === 'fallback'
+    ? FALLBACK_LOCAL_TTS_TIMEOUT_MS
+    : DEFAULT_LOCAL_TTS_TIMEOUT_MS;
+}
+
 export interface TtsRequest {
   storyId?: string;
+  theme?: StoryTheme;
+  customTheme?: string;
   text: string;
   spokenText?: string;
   previousText?: string;
@@ -91,6 +124,77 @@ export interface TtsRequest {
   deliveryNote: string;
   voiceName?: string;
   gender?: 'male' | 'female';
+}
+
+type ThemeVoiceEnergy =
+  | 'chaotic'
+  | 'energetic'
+  | 'warm'
+  | 'slick'
+  | 'custom'
+  | 'horror';
+
+function resolveThemeVoiceProfile(req: TtsRequest): {
+  energy: ThemeVoiceEnergy;
+  thaiStyleHint: string;
+  enStyleHint: string;
+} {
+  const story = req.storyId ? getStoryById(req.storyId) : undefined;
+  const theme = req.theme ?? story?.theme;
+  const customTheme = (req.customTheme ?? story?.customTheme)?.trim();
+
+  if (theme === 'chaos-meme' || theme === 'panic-comedy') {
+    return {
+      energy: 'chaotic',
+      thaiStyleHint:
+        'พากย์โทนตลกกาว บ้าพลัง เว่อร์วัง ตบมุกจังหวะไว เหมือนนักพากย์การ์ตูนหรือซิทคอมสุดปั่น (ห้ามทำเสียงหลอน)',
+      enStyleHint:
+        'Deliver in an exaggerated, comedic, wild, punchy anime/cartoon comedy voice (never creepy or slow horror).',
+    };
+  }
+  if (theme === 'action-shonen' || theme === 'fantasy-isekai') {
+    return {
+      energy: 'energetic',
+      thaiStyleHint:
+        'พากย์โทนอนิเมะแอ็กชัน/แฟนตาซี มันส์ ดุดัน มีพลัง ใส่อารมณ์จัดเต็ม (ห้ามทำเสียงหลอน)',
+      enStyleHint:
+        'Deliver in an energetic, heroic, dramatic anime action/isekai voice (never flat or creepy horror).',
+    };
+  }
+  if (theme === 'romcom-drama' || theme === 'slice-of-life') {
+    return {
+      energy: 'warm',
+      thaiStyleHint:
+        'พากย์โทนรักวุ่น/วัยรุ่น สดใส ขี้เล่น หรือซึ้งเป็นธรรมชาติตามอารมณ์ฉาก (ห้ามทำเสียงหลอน)',
+      enStyleHint:
+        'Deliver in a warm, playful, expressive teen rom-com/drama voice (never creepy horror).',
+    };
+  }
+  if (theme === 'sci-fi-cyberpunk') {
+    return {
+      energy: 'slick',
+      thaiStyleHint:
+        'พากย์โทนไซไฟเท่ๆ คมชัด กระชับ ลุ้นระทึกสไตล์โลกอนาคต',
+      enStyleHint:
+        'Deliver in a sharp, sleek, cinematic sci-fi voice.',
+    };
+  }
+  if (theme === 'custom') {
+    return {
+      energy: 'custom',
+      thaiStyleHint: customTheme
+        ? `พากย์ให้เข้ากับแนว "${customTheme}" อย่างมีสีสันและเป็นธรรมชาติ`
+        : 'พากย์อย่างมีชีวิตชีวาและเป็นธรรมชาติตามเนื้อเรื่อง',
+      enStyleHint: customTheme
+        ? `Match the vocal performance vividly to the "${customTheme}" genre.`
+        : 'Deliver vividly and naturally to match the scene.',
+    };
+  }
+  return {
+    energy: 'horror',
+    thaiStyleHint: '',
+    enStyleHint: '',
+  };
 }
 
 export type TtsResult = CachedTtsAudio;
@@ -108,8 +212,15 @@ export function getTtsRoutingMode(): TtsRoutingMode {
   return 'balanced';
 }
 
+export function isVoiceStudioConfigured(): boolean {
+  return Boolean(process.env.VOICESTUDIO_BASE_URL?.trim());
+}
+
 export function isLocalTtsConfigured(): boolean {
-  return Boolean(process.env.IVOICE_LOCAL_TTS_URL?.trim());
+  return Boolean(
+    process.env.VOICESTUDIO_BASE_URL?.trim() ||
+      process.env.IVOICE_LOCAL_TTS_URL?.trim()
+  );
 }
 
 export function isOpenAiTtsConfigured(): boolean {
@@ -153,11 +264,17 @@ function getTtsCacheKey(
   gender: 'male' | 'female',
   providerTier: 'local_primary' | 'elevenlabs_primary' | 'tier2_primary'
 ): string {
+  const story = req.storyId ? getStoryById(req.storyId) : undefined;
+  const effectiveTheme = req.theme ?? story?.theme ?? '';
+  const effectiveCustomTheme =
+    (req.customTheme ?? story?.customTheme)?.trim() ?? '';
   const raw = [
     'v4',
     providerTier,
     isCompanionPlayfulNarrator(req) ? 'companion' : 'standard',
     req.storyId ?? '',
+    effectiveTheme,
+    effectiveCustomTheme,
     req.speaker,
     gender,
     voiceName,
@@ -306,27 +423,51 @@ async function synthesizeWithElevenLabs(
   });
 
   const isCompanionNarrator = isCompanionPlayfulNarrator(req);
-  const stability = isCompanionNarrator
-    ? (ELEVENLABS_COMPANION_STABILITY_BY_MOOD[req.mood] ?? 0.34)
-    : (ELEVENLABS_STABILITY_BY_MOOD[req.mood] ?? 0.45);
+  const themeProfile = resolveThemeVoiceProfile(req);
+  const stability =
+    themeProfile.energy === 'chaotic'
+      ? req.mood === 'panic'
+        ? 0.25
+        : 0.28
+      : themeProfile.energy === 'energetic'
+        ? 0.32
+        : themeProfile.energy === 'warm' ||
+            themeProfile.energy === 'custom' ||
+            themeProfile.energy === 'slick'
+          ? 0.36
+          : isCompanionNarrator
+            ? (ELEVENLABS_COMPANION_STABILITY_BY_MOOD[req.mood] ?? 0.34)
+            : (ELEVENLABS_STABILITY_BY_MOOD[req.mood] ?? 0.45);
   const voiceSettings: Record<string, number | boolean> = {
     stability,
-    similarity_boost: isCompanionNarrator ? 0.8 : 0.78,
+    similarity_boost:
+      isCompanionNarrator || themeProfile.energy !== 'horror' ? 0.8 : 0.78,
   };
   if (!modelId.startsWith('eleven_v4')) {
-    voiceSettings.style = isCompanionNarrator
-      ? req.mood === 'calm'
-        ? 0.58
-        : 0.72
-      : req.mood === 'calm'
-        ? 0.25
-        : 0.52;
+    voiceSettings.style =
+      themeProfile.energy === 'chaotic'
+        ? 0.85
+        : themeProfile.energy === 'energetic'
+          ? 0.76
+          : themeProfile.energy === 'warm' ||
+              themeProfile.energy === 'custom' ||
+              themeProfile.energy === 'slick'
+            ? 0.62
+            : isCompanionNarrator
+              ? req.mood === 'calm'
+                ? 0.58
+                : 0.72
+              : req.mood === 'calm'
+                ? 0.25
+                : 0.52;
   }
 
+  const byokKey = getByokElevenLabsKey();
   let lastReason = 'elevenlabs_exhausted';
 
   for (let keyIdx = 0; keyIdx < availableKeys.length; keyIdx++) {
     const apiKey = availableKeys[keyIdx];
+    const isByok = Boolean(byokKey && apiKey === byokKey);
     let voiceId = getElevenLabsVoiceId(req.speaker, gender, isCompanionNarrator);
     let retriedFallbackVoice = false;
 
@@ -354,7 +495,9 @@ async function synthesizeWithElevenLabs(
         }
 
         if (res.status === 429) {
-          markElevenLabsKeyCooldown(apiKey, 'rate_limit');
+          if (!isByok) {
+            markElevenLabsKeyCooldown(apiKey, 'rate_limit');
+          }
           lastReason = 'elevenlabs_http_429';
           // Never immediately retry the same cooled-down key; move to next key or fall back
           break;
@@ -370,7 +513,7 @@ async function synthesizeWithElevenLabs(
         }
 
         const errText = await res.text().catch(() => '');
-        if (res.status === 401 || res.status === 402) {
+        if ((res.status === 401 || res.status === 402) && !isByok) {
           markElevenLabsKeyCooldown(apiKey, 'quota');
         }
         console.warn(
@@ -401,11 +544,18 @@ async function synthesizeWithGemini(
   if (getGeminiKeyCount() === 0) {
     return { result: null, reason: 'missing_gemini_key' };
   }
-  if (Date.now() < geminiTtsCooldownUntil) {
+  const byokKey = getByokGeminiKey();
+  const serverInCooldown = Date.now() < geminiTtsCooldownUntil;
+  if (serverInCooldown && !byokKey) {
     return { result: null, reason: 'gemini_tts_cooldown' };
   }
 
-  const keys = getAvailableGeminiTtsKeys().slice(0, 3);
+  const serverKeys = serverInCooldown ? [] : getAvailableGeminiTtsKeys();
+  const keys = (
+    byokKey
+      ? [byokKey, ...serverKeys.filter((k) => k !== byokKey)]
+      : serverKeys
+  ).slice(0, 3);
   if (keys.length === 0) {
     return { result: null, reason: 'gemini_tts_all_keys_cooldown' };
   }
@@ -416,17 +566,24 @@ async function synthesizeWithGemini(
     keepEllipsis: true,
   });
   const effectiveDeliveryNote = buildEffectiveDeliveryNote(req);
+  const themeProfile = resolveThemeVoiceProfile(req);
   const companionHint = isCompanionPlayfulNarrator(req)
     ? ' น้ำเสียงสดใส มีชีวิตชีวา ตอบสนองไวเหมือนเพื่อนร่วมทางตัวจิ๋ว ไม่ราบเรียบ'
     : '';
-  const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด${companionHint}):
+  const themeHint = themeProfile.thaiStyleHint
+    ? ` ${themeProfile.thaiStyleHint}`
+    : '';
+  const directedPrompt = `พูดภาษาไทยตามอารมณ์และจังหวะนี้ (ห้ามอ่านคำสั่งออกเสียง อ่านเฉพาะบทพูด และเว้นจังหวะตามเครื่องหมาย ... ให้ชัด${companionHint}${themeHint}):
 [อารมณ์: ${req.mood} | วิธีพากย์: ${effectiveDeliveryNote}]
 "${cleanText}"`;
 
-  let rateLimitedCount = 0;
+  let serverKeysTried = 0;
+  let serverRateLimitedCount = 0;
 
   for (let i = 0; i < keys.length; i++) {
     const apiKey = keys[i];
+    const isByok = Boolean(byokKey && apiKey === byokKey);
+    if (!isByok) serverKeysTried += 1;
     const abortController = new AbortController();
     const timeoutId = setTimeout(
       () => abortController.abort(),
@@ -496,8 +653,10 @@ async function synthesizeWithGemini(
         return { result: null, reason: 'gemini_tts_timeout' };
       }
       if (isRateLimitError(error)) {
-        rateLimitedCount += 1;
-        geminiTtsKeyCooldowns.set(apiKey, Date.now() + GEMINI_TTS_COOLDOWN_MS);
+        if (!isByok) {
+          serverRateLimitedCount += 1;
+          geminiTtsKeyCooldowns.set(apiKey, Date.now() + GEMINI_TTS_COOLDOWN_MS);
+        }
         console.warn(`[iVoice TTS] Gemini TTS key#${i + 1} rate-limited`);
         continue;
       }
@@ -509,7 +668,7 @@ async function synthesizeWithGemini(
     }
   }
 
-  if (rateLimitedCount >= keys.length) {
+  if (serverKeysTried > 0 && serverRateLimitedCount >= serverKeysTried) {
     geminiTtsCooldownUntil = Date.now() + GEMINI_TTS_COOLDOWN_MS;
     return { result: null, reason: 'gemini_rate_limited' };
   }
@@ -530,6 +689,7 @@ function getOpenAiVoice(
 
 function buildOpenAiInstructions(req: TtsRequest): string {
   const isCompanionNarrator = isCompanionPlayfulNarrator(req);
+  const themeProfile = resolveThemeVoiceProfile(req);
   const moodGuide: Record<MoodType, string> = isCompanionNarrator
     ? {
         whisper:
@@ -544,21 +704,34 @@ function buildOpenAiInstructions(req: TtsRequest): string {
           'Speak in Thai with bright, animated surprise and expressive pitch.',
         calm: 'Speak warmly, brightly, and playfully in Thai like an energetic companion.',
       }
-    : {
-        whisper:
-          'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
-        panic:
-          'Speak urgently in Thai with a shaken, breathless, terrified voice.',
-        tense: 'Speak in Thai with a low, guarded, suspenseful voice.',
-        eerie:
-          'Speak slowly in Thai with a calm yet unsettling, haunting tone.',
-        revelation: 'Speak in Thai with quiet shock and heavy realization.',
-        calm: 'Speak naturally in Thai with a steady, grounded storytelling tone.',
-      };
+    : themeProfile.energy !== 'horror'
+      ? {
+          whisper:
+            'Speak softly and mischievously in Thai as if sharing a secret or plotting a prank.',
+          panic:
+            'Speak fast, loud, and hilariously dramatic in Thai with high comedic or action energy.',
+          tense:
+            'Speak briskly and intensely in Thai with lively dramatic energy.',
+          eerie:
+            'Speak in Thai with playful suspense or dramatic curiosity, never dull.',
+          revelation:
+            'Speak in Thai with huge animated surprise and expressive pitch.',
+          calm: 'Speak brightly, naturally, and expressively in Thai.',
+        }
+      : {
+          whisper:
+            'Whisper softly in Thai with an eerie, trembling horror tone. Pause clearly on commas.',
+          panic:
+            'Speak urgently in Thai with a shaken, breathless, terrified voice.',
+          tense: 'Speak in Thai with a low, guarded, suspenseful voice.',
+          eerie:
+            'Speak slowly in Thai with a calm yet unsettling, haunting tone.',
+          revelation: 'Speak in Thai with quiet shock and heavy realization.',
+          calm: 'Speak naturally in Thai with a steady, grounded storytelling tone.',
+        };
   const note = buildEffectiveDeliveryNote(req);
-  return note
-    ? `${moodGuide[req.mood]} Direction: ${note}`
-    : moodGuide[req.mood];
+  const parts = [moodGuide[req.mood], themeProfile.enStyleHint, note ? `Direction: ${note}` : ''].filter(Boolean);
+  return parts.join(' ');
 }
 
 async function synthesizeWithOpenAi(
@@ -645,7 +818,8 @@ function getNeuralProsody(
   speaker: SpeakerId,
   gender: 'male' | 'female',
   mood: MoodType,
-  isCompanionNarrator = false
+  isCompanionNarrator = false,
+  energy: ThemeVoiceEnergy = 'horror'
 ): { rate: string; pitch: string } {
   if (isCompanionNarrator) {
     if (mood === 'whisper') return { rate: '-4%', pitch: '+2Hz' };
@@ -653,6 +827,25 @@ function getNeuralProsody(
     if (mood === 'tense') return { rate: '+6%', pitch: '+6Hz' };
     if (mood === 'eerie') return { rate: '+0%', pitch: '+4Hz' };
     return { rate: '+5%', pitch: '+5Hz' };
+  }
+
+  if (energy === 'chaotic') {
+    return {
+      rate: mood === 'panic' ? '+16%' : '+10%',
+      pitch: mood === 'panic' ? '+10Hz' : '+6Hz',
+    };
+  }
+  if (energy === 'energetic') {
+    return {
+      rate: mood === 'panic' ? '+12%' : '+6%',
+      pitch: '+5Hz',
+    };
+  }
+  if (energy === 'warm' || energy === 'custom') {
+    return { rate: '+3%', pitch: '+3Hz' };
+  }
+  if (energy === 'slick') {
+    return { rate: '+4%', pitch: '+0Hz' };
   }
 
   if (gender === 'female') {
@@ -692,11 +885,13 @@ async function synthesizeWithAzure(
   }
 
   const voice = getAzureVoice(req.speaker, gender);
+  const themeProfile = resolveThemeVoiceProfile(req);
   const prosody = getNeuralProsody(
     req.speaker,
     gender,
     req.mood,
-    isCompanionPlayfulNarrator(req)
+    isCompanionPlayfulNarrator(req),
+    themeProfile.energy
   );
   const cleanText = normalizeThaiForTts(req.text, { keepAudioTags: false });
   // Turn clause commas into natural dramatic pauses in SSML
@@ -790,16 +985,155 @@ async function synthesizeEdgeChunk(
   return Buffer.concat(chunks);
 }
 
+function resolveVoiceStudioEndpoint(rawBaseUrl: string): string {
+  const trimmed = rawBaseUrl.trim().replace(/\/+$/, '');
+  if (trimmed.endsWith('/audio/speech')) return trimmed;
+  if (trimmed.endsWith('/v1')) return `${trimmed}/audio/speech`;
+  return `${trimmed}/v1/audio/speech`;
+}
+
+function resolveVoiceStudioSpeaker(req: TtsRequest): string {
+  if (req.speaker === 'narrator' && isCompanionPlayfulNarrator(req)) {
+    const paimon = process.env.VOICESTUDIO_VOICE_PAIMON?.trim();
+    if (paimon) return paimon;
+  }
+  const envMap: Record<SpeakerId, string | undefined> = {
+    narrator: process.env.VOICESTUDIO_VOICE_NARRATOR,
+    mint: process.env.VOICESTUDIO_VOICE_MINT,
+    knight: process.env.VOICESTUDIO_VOICE_KNIGHT,
+    tape: process.env.VOICESTUDIO_VOICE_TAPE,
+  };
+  return envMap[req.speaker]?.trim() || 'default';
+}
+
+function resolveVoiceStudioSpeed(req: TtsRequest): number {
+  const baseByMood: Record<MoodType, number> = {
+    panic: 1.12,
+    tense: 1.05,
+    whisper: 0.9,
+    eerie: 0.94,
+    revelation: 0.98,
+    calm: 1.0,
+  };
+  const base = baseByMood[req.mood] ?? 1.0;
+  const companionBump = isCompanionPlayfulNarrator(req) ? 0.04 : 0;
+  const energy = resolveThemeVoiceProfile(req).energy;
+  const themeBump = energy === 'chaotic' ? 0.08 : energy === 'energetic' ? 0.05 : 0;
+  return Number(
+    Math.min(1.25, Math.max(0.8, base + companionBump + themeBump)).toFixed(2)
+  );
+}
+
+async function synthesizeWithVoiceStudio(
+  req: TtsRequest,
+  gender: 'male' | 'female',
+  rawBaseUrl: string
+): Promise<{ result: TtsResult | null; reason?: string }> {
+  const endpoint = resolveVoiceStudioEndpoint(rawBaseUrl);
+  const model = process.env.VOICESTUDIO_MODEL?.trim() || 'omnivoice';
+  const input = normalizeThaiForTts(req.text, {
+    keepAudioTags: false,
+    keepEllipsis: true,
+  });
+  const deliveryNote = buildEffectiveDeliveryNote(req);
+  const voice = resolveVoiceStudioSpeaker(req);
+  const speed = resolveVoiceStudioSpeed(req);
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const apiKey = process.env.VOICESTUDIO_API_KEY?.trim();
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: AbortSignal.timeout(getLocalTtsTimeoutMs()),
+      body: JSON.stringify({
+        model,
+        voice,
+        speaker: req.speaker,
+        gender,
+        mood: req.mood,
+        input,
+        language: 'th',
+        response_format: 'wav',
+        speed,
+        ...(deliveryNote ? { instructions: deliveryNote } : {}),
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(
+        `[iVoice TTS] VoiceStudio HTTP ${res.status}: ${errText.slice(0, 200)}`
+      );
+      if (res.status >= 500) {
+        localTtsCooldownUntil = Date.now() + LOCAL_TTS_COOLDOWN_MS;
+      }
+      return { result: null, reason: `voicestudio_http_${res.status}` };
+    }
+
+    const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+      };
+      if (!data.audioBase64) {
+        return { result: null, reason: 'voicestudio_empty_audio' };
+      }
+      return {
+        result: {
+          audioBase64: data.audioBase64,
+          mimeType: data.mimeType || 'audio/wav',
+          provider: 'local',
+        },
+      };
+    }
+
+    if (!contentType.startsWith('audio/')) {
+      return { result: null, reason: 'voicestudio_invalid_content_type' };
+    }
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      return { result: null, reason: 'voicestudio_empty_audio' };
+    }
+
+    const mimeType = contentType.split(';')[0] || 'audio/wav';
+    return {
+      result: {
+        audioBase64: buf.toString('base64'),
+        mimeType,
+        provider: 'local',
+      },
+    };
+  } catch (error) {
+    localTtsCooldownUntil = Date.now() + LOCAL_TTS_COOLDOWN_MS;
+    console.warn('[iVoice TTS] VoiceStudio unavailable, falling back:', error);
+    return { result: null, reason: 'voicestudio_unavailable' };
+  }
+}
+
 async function synthesizeWithLocalTts(
   req: TtsRequest,
   gender: 'male' | 'female'
 ): Promise<{ result: TtsResult | null; reason?: string }> {
+  const voiceStudioUrl = process.env.VOICESTUDIO_BASE_URL?.trim();
   const baseUrl = process.env.IVOICE_LOCAL_TTS_URL?.trim().replace(/\/+$/, '');
-  if (!baseUrl) {
+  if (!voiceStudioUrl && !baseUrl) {
     return { result: null, reason: 'missing_local_tts_url' };
   }
   if (Date.now() < localTtsCooldownUntil) {
     return { result: null, reason: 'local_tts_cooldown' };
+  }
+
+  if (voiceStudioUrl) {
+    return synthesizeWithVoiceStudio(req, gender, voiceStudioUrl);
   }
 
   const text = normalizeThaiForTts(req.text, {
@@ -814,7 +1148,7 @@ async function synthesizeWithLocalTts(
       headers: {
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
+      signal: AbortSignal.timeout(getLocalTtsTimeoutMs()),
       body: JSON.stringify({
         text,
         spokenText: req.spokenText,
@@ -885,11 +1219,13 @@ async function synthesizeWithEdgeTts(
 ): Promise<{ result: TtsResult | null; reason?: string }> {
   const voice =
     gender === 'female' ? 'th-TH-PremwadeeNeural' : 'th-TH-NiwatNeural';
+  const themeProfile = resolveThemeVoiceProfile(req);
   const prosody = getNeuralProsody(
     req.speaker,
     gender,
     req.mood,
-    isCompanionPlayfulNarrator(req)
+    isCompanionPlayfulNarrator(req),
+    themeProfile.energy
   );
   // PremwadeeNeural drops WS on long Thai utterances; <=70-char chunks + 3 retries keep it stable.
   const chunks =
@@ -1005,6 +1341,11 @@ type ProviderStep = {
   run: () => Promise<{ result: TtsResult | null; reason?: string }>;
 };
 
+export interface TtsByokOptions {
+  byokElevenLabsKey?: string;
+  byokGeminiKey?: string;
+}
+
 /**
  * Provider-agnostic speech synthesis with L1 RAM + L2 Vercel Blob cache,
  * server-side singleflight deduplication, Smart Routing, ElevenLabs multi-key failover,
@@ -1013,13 +1354,25 @@ type ProviderStep = {
  *   Male narration (balanced): Gemini -> OpenAI -> Azure -> ElevenLabs -> Edge (M/F) -> gTTS
  */
 export async function synthesizeSpeech(
-  req: TtsRequest
+  req: TtsRequest,
+  opts?: TtsByokOptions
 ): Promise<TtsResult | null> {
+  if (opts?.byokElevenLabsKey || opts?.byokGeminiKey) {
+    return runWithByokElevenLabsKey(opts.byokElevenLabsKey, () =>
+      runWithByokGeminiKey(opts.byokGeminiKey, () => synthesizeSpeechCore(req))
+    );
+  }
+  return synthesizeSpeechCore(req);
+}
+
+async function synthesizeSpeechCore(req: TtsRequest): Promise<TtsResult | null> {
   const startedAt = Date.now();
   const routingMode = getTtsRoutingMode();
+  const voiceStudioPriority = getVoiceStudioPriority();
   const { gender, voiceName } = resolveCastMetadata(req);
-  const useLocalFirst =
-    isLocalTtsConfigured() && routingMode !== 'cloud_only';
+  const localEnabled = isLocalTtsConfigured() && routingMode !== 'cloud_only';
+  const useLocalFirst = localEnabled && voiceStudioPriority === 'primary';
+  const useLocalFallback = localEnabled && voiceStudioPriority === 'fallback';
   const prioritizeElevenLabs = shouldPrioritizeElevenLabs(
     req,
     gender,
@@ -1031,6 +1384,12 @@ export async function synthesizeSpeech(
       ? 'elevenlabs_primary'
       : 'tier2_primary';
   const cacheKey = getTtsCacheKey(req, voiceName, gender, providerTier);
+
+  // Fast-path singleflight check before async L2 cache lookup (e.g. turn pre-warm already running)
+  const earlyInFlight = inFlightTts.get(cacheKey);
+  if (earlyInFlight) {
+    return earlyInFlight;
+  }
 
   const cached = await getCachedTtsAudio(cacheKey);
   if (cached) {
@@ -1045,7 +1404,7 @@ export async function synthesizeSpeech(
     return cached.result;
   }
 
-  // Server-side singleflight: deduplicate concurrent identical requests (e.g. 4 Co-op players)
+  // Re-check singleflight after cache await to collapse concurrent identical requests
   const existingInFlight = inFlightTts.get(cacheKey);
   if (existingInFlight) {
     return existingInFlight;
@@ -1071,8 +1430,12 @@ export async function synthesizeSpeech(
     ];
 
     const cloudPipeline: ProviderStep[] = prioritizeElevenLabs
-      ? [elevenStep, ...tier2Steps, ...freeSteps]
-      : [...tier2Steps, elevenStep, ...freeSteps];
+      ? useLocalFallback
+        ? [elevenStep, localStep, ...tier2Steps, ...freeSteps]
+        : [elevenStep, ...tier2Steps, ...freeSteps]
+      : useLocalFallback
+        ? [...tier2Steps, elevenStep, localStep, ...freeSteps]
+        : [...tier2Steps, elevenStep, ...freeSteps];
     const pipeline: ProviderStep[] = useLocalFirst
       ? [localStep, ...cloudPipeline]
       : cloudPipeline;
@@ -1120,4 +1483,66 @@ export async function synthesizeSpeech(
   });
   inFlightTts.set(cacheKey, promise);
   return promise;
+}
+
+/**
+ * Non-blocking, detached pre-warm for a single narration segment (e.g. segment 0
+ * extracted mid-stream from Gemini Director before the full JSON finishes).
+ * Shares the server-side singleflight map (`inFlightTts`) so when the client
+ * immediately calls `/api/voice/tts` for segment 0, it joins the in-flight
+ * synthesis with zero duplicate provider burn and zero delay to `/api/story/turn`.
+ */
+export function prewarmSegmentTts(
+  blueprint: StoryBlueprint,
+  segment: NarrationSegment | undefined,
+  opts?: TtsByokOptions,
+  nextText?: string
+): void {
+  try {
+    if (!segment || !segment.text?.trim() || segment.audioUrl) {
+      return;
+    }
+
+    const hasServerOrByokProvider =
+      isLocalTtsConfigured() ||
+      getElevenLabsKeyCount() > 0 ||
+      getGeminiKeyCount() > 0 ||
+      isOpenAiTtsConfigured() ||
+      isAzureTtsConfigured() ||
+      Boolean(opts?.byokElevenLabsKey?.trim()) ||
+      Boolean(opts?.byokGeminiKey?.trim());
+    if (!hasServerOrByokProvider) {
+      return;
+    }
+
+    const castMember = blueprint.cast?.[segment.speaker];
+    const req: TtsRequest = {
+      storyId: blueprint.id,
+      theme: blueprint.theme,
+      customTheme: blueprint.customTheme,
+      speaker: segment.speaker,
+      mood: segment.mood,
+      deliveryNote: segment.deliveryNote ?? '',
+      text: segment.text,
+      spokenText: segment.spokenText,
+      voiceName: castMember?.voiceName,
+      gender: castMember?.gender,
+      nextText,
+    };
+
+    void synthesizeSpeech(req, opts).catch(() => {});
+  } catch {
+    // Strictly best-effort: never throw or delay the story turn response
+  }
+}
+
+/**
+ * Non-blocking, detached pre-warm for the first narration segment of a newly generated turn.
+ */
+export function prewarmFirstSegmentTts(
+  blueprint: StoryBlueprint,
+  turn: DirectorTurnResponse,
+  opts?: TtsByokOptions
+): void {
+  prewarmSegmentTts(blueprint, turn.segments?.[0], opts, turn.segments?.[1]?.text);
 }

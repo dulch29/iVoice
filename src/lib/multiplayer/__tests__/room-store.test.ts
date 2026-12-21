@@ -5,15 +5,40 @@ vi.mock('@/lib/ai/director', () => ({
   generateNextTurn: vi.fn(),
 }));
 
+vi.mock('@/lib/ai/showrunner', () => ({
+  generateShowrunnerNote: vi.fn().mockResolvedValue(null),
+}));
+
+const { mockBlobPut, mockBlobGet, mockBlobHead, mockBlobDel } = vi.hoisted(
+  () => ({
+    mockBlobPut: vi.fn(),
+    mockBlobGet: vi.fn(),
+    mockBlobHead: vi.fn(),
+    mockBlobDel: vi.fn(),
+  })
+);
+
+vi.mock('@vercel/blob', () => ({
+  BlobNotFoundError: class BlobNotFoundError extends Error {},
+  BlobPreconditionFailedError: class BlobPreconditionFailedError extends Error {},
+  put: mockBlobPut,
+  get: mockBlobGet,
+  head: mockBlobHead,
+  del: mockBlobDel,
+}));
+
 import { generateNextTurn } from '@/lib/ai/director';
+import { generateShowrunnerNote } from '@/lib/ai/showrunner';
 import {
   castSuspectVote,
   createRoom,
   formatSpeakerLabel,
   getRoom,
+  getRoomStorageMode,
   joinRoom,
   leaveRoom,
   normalizeRoomCode,
+  rematchRoom,
   resetRoomStoreForTests,
   resolveRoomTurn,
   RoomError,
@@ -22,6 +47,7 @@ import {
   setRoomStorageAdapterForTests,
   startRoom,
   submitRoomAction,
+  toggleRoomReady,
 } from '../room-store';
 import type { MultiplayerRoom } from '../types';
 
@@ -439,6 +465,269 @@ describe('multiplayer/room-store', () => {
         (entry) => entry.speakerLabel === 'ไพม่อน'
       );
       expect(hasCompanionTranscript).toBe(true);
+    });
+  });
+
+  describe('Vercel Blob suspended fallback', () => {
+    it('falls back to in-memory room store when Vercel Blob throws a suspended error', async () => {
+      const prevBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
+      const prevRedisUrl = process.env.UPSTASH_REDIS_REST_URL;
+      const prevKvUrl = process.env.KV_REST_API_URL;
+      process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_test_token';
+      delete process.env.UPSTASH_REDIS_REST_URL;
+      delete process.env.KV_REST_API_URL;
+
+      mockBlobPut.mockRejectedValueOnce(
+        new Error('Vercel Blob: This store has been suspended.')
+      );
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        expect(getRoomStorageMode()).toBe('blob');
+        const created = await createRoom({
+          hostName: 'โฮสต์',
+          storyId: 'rubber-plantation',
+        });
+        expect(created.code).toHaveLength(4);
+        expect(getRoomStorageMode()).toBe('memory');
+
+        const joined = await joinRoom(created.code, 'เพื่อน');
+        expect(joined.room.players).toHaveLength(2);
+
+        const fetched = await getRoom(created.code, joined.playerId);
+        expect(fetched?.players).toHaveLength(2);
+        expect(mockBlobPut).toHaveBeenCalledTimes(1);
+        expect(mockBlobGet).not.toHaveBeenCalled();
+      } finally {
+        warnSpy.mockRestore();
+        if (prevBlobToken === undefined) {
+          delete process.env.BLOB_READ_WRITE_TOKEN;
+        } else {
+          process.env.BLOB_READ_WRITE_TOKEN = prevBlobToken;
+        }
+        if (prevRedisUrl !== undefined) {
+          process.env.UPSTASH_REDIS_REST_URL = prevRedisUrl;
+        }
+        if (prevKvUrl !== undefined) {
+          process.env.KV_REST_API_URL = prevKvUrl;
+        }
+      }
+    });
+  });
+
+  describe('12-player cap & secret-role toggle', () => {
+    it('allows up to 12 players and rejects the 13th with 409 ROOM_FULL', async () => {
+      const created = await createRoom({
+        hostName: 'P1',
+        storyId: 'clubroom-404',
+      });
+      expect(created.room.maxPlayers).toBe(12);
+
+      for (let i = 2; i <= 12; i += 1) {
+        const joined = await joinRoom(created.code, `P${i}`);
+        expect(joined.room.players).toHaveLength(i);
+      }
+
+      await expect(joinRoom(created.code, 'P13')).rejects.toMatchObject({
+        status: 409,
+        code: 'ROOM_FULL',
+      });
+    });
+
+    it('skips secret role assignment when enableSecretRoles is false', async () => {
+      const created = await createRoom({
+        hostName: 'Host',
+        storyId: 'clubroom-404',
+        enableSecretRoles: false,
+      });
+      expect(created.room.enableSecretRoles).toBe(false);
+
+      const p2 = await joinRoom(created.code, 'Friend');
+      const started = await startRoom(created.code, created.playerId);
+      expect(started.selfSecretRole).toBeNull();
+
+      const viewP2 = await getRoom(created.code, p2.playerId);
+      expect(viewP2?.selfSecretRole).toBeNull();
+    });
+  });
+
+  describe('partySkills, playerPositions & showrunnerNote', () => {
+    it('assigns partySkills and initializes sceneMap.playerPositions on startRoom, passes partyContext to generateNextTurn, and updates showrunnerNote async', async () => {
+      vi.mocked(generateShowrunnerNote).mockClear();
+      vi.mocked(generateShowrunnerNote).mockResolvedValueOnce(
+        'นัดต่อไปให้เพื่อนซุ่มดูห้องเก็บของ'
+      );
+      mockedGenerateNextTurn.mockResolvedValueOnce({
+        clockTime: '00:05',
+        currentBeat: 1,
+        tensionDelta: 5,
+        segments: [
+          {
+            speaker: 'narrator',
+            text: 'เสียงประตูดังขึ้น',
+            mood: 'tense',
+            deliveryNote: 'กระซิบตึงเครียด',
+            pauseMs: 200,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'เดินต่อ' }],
+        ended: false,
+        mode: 'demo',
+      });
+
+      const created = await createRoom({
+        hostName: 'นัท',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'พิม');
+
+      const started = await startRoom(created.code, created.playerId);
+      expect(started.selfPartySkill).toBeTruthy();
+      expect(started.players.every((p) => Boolean(p.partySkill))).toBe(true);
+      const startNodeId = started.gameState.worldState.sceneMap?.currentNodeId;
+      if (startNodeId) {
+        expect(started.gameState.worldState.sceneMap?.playerPositions).toEqual({
+          นัท: startNodeId,
+          พิม: startNodeId,
+        });
+      }
+
+      await submitRoomAction(created.code, created.playerId, 'ส่องไฟฉายดูรอบห้อง');
+      await submitRoomAction(created.code, p2.playerId, 'เปิดประตูตรวจดู');
+
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      const callArgs = mockedGenerateNextTurn.mock.calls[0];
+      expect(callArgs[7]).toEqual(
+        expect.objectContaining({
+          partyContext: expect.objectContaining({
+            actions: [
+              { playerName: 'นัท', text: 'ส่องไฟฉายดูรอบห้อง' },
+              { playerName: 'พิม', text: 'เปิดประตูตรวจดู' },
+            ],
+            playerSkills: expect.objectContaining({
+              นัท: expect.any(Object),
+              พิม: expect.any(Object),
+            }),
+          }),
+        })
+      );
+
+      // Allow fire-and-forget showrunner note promise to flush
+      await new Promise((r) => setTimeout(r, 20));
+      expect(generateShowrunnerNote).toHaveBeenCalledTimes(1);
+
+      // Next turn should receive the stored showrunnerNote in partyContext
+      mockedGenerateNextTurn.mockResolvedValueOnce({
+        clockTime: '00:10',
+        currentBeat: 2,
+        tensionDelta: 5,
+        segments: [
+          {
+            speaker: 'narrator',
+            text: 'เดินเข้าห้องเก็บของ',
+            mood: 'tense',
+            deliveryNote: 'เสียงต่ำระวังตัว',
+            pauseMs: 200,
+          },
+        ],
+        choices: [{ id: 'c1', label: 'สำรวจต่อ' }],
+        ended: false,
+        mode: 'demo',
+      });
+      await submitRoomAction(created.code, created.playerId, 'เดินไปห้องเก็บของ');
+      await submitRoomAction(created.code, p2.playerId, 'ตามไปติดๆ');
+      const secondCallArgs = mockedGenerateNextTurn.mock.calls[1];
+      expect(secondCallArgs[7]?.partyContext?.showrunnerNote).toBe(
+        'นัดต่อไปให้เพื่อนซุ่มดูห้องเก็บของ'
+      );
+    });
+  });
+
+  describe('hostless equal room controls', () => {
+    it('allows any room member to start, force-resolve while creator is active, and rematch', async () => {
+      const created = await createRoom({
+        hostName: 'ผู้สร้าง',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'เพื่อนร่วมทีม');
+
+      const started = await startRoom(created.code, p2.playerId);
+      expect(started.status).toBe('playing');
+
+      await submitRoomAction(created.code, p2.playerId, 'เปิดไฟฉายดูโต๊ะ');
+      const resolved = await resolveRoomTurn(created.code, p2.playerId, {
+        force: true,
+      });
+      expect(resolved.turnVersion).toBe(2);
+
+      const rematched = await rematchRoom(created.code, p2.playerId);
+      expect(rematched.turnVersion).toBe(3);
+      expect(rematched.status).toBe('playing');
+    });
+
+    it('rejects non-members with 403 NOT_IN_ROOM on start, force-resolve, and rematch', async () => {
+      const created = await createRoom({
+        hostName: 'ผู้สร้าง',
+        storyId: 'clubroom-404',
+      });
+      const outsiderId = 'outsider-player-id';
+
+      for (const action of [
+        () => startRoom(created.code, outsiderId),
+        () => resolveRoomTurn(created.code, outsiderId, { force: true }),
+        () => rematchRoom(created.code, outsiderId),
+      ]) {
+        await expect(action()).rejects.toMatchObject({
+          status: 403,
+          code: 'NOT_IN_ROOM',
+        });
+      }
+
+      // Ensure rematchRoom is imported and used cleanly
+      const p2 = await joinRoom(created.code, 'สมาชิก');
+      await startRoom(created.code, p2.playerId);
+      await expect(rematchRoom(created.code, outsiderId)).rejects.toMatchObject({
+        status: 403,
+        code: 'NOT_IN_ROOM',
+      });
+    });
+  });
+
+  describe('lobby ready check', () => {
+    it('toggles ready state without auto-starting in a 1-player room', async () => {
+      const created = await createRoom({
+        hostName: 'ผู้สร้าง',
+        storyId: 'clubroom-404',
+      });
+
+      const ready1 = await toggleRoomReady(created.code, created.playerId);
+      expect(ready1.status).toBe('lobby');
+      expect(ready1.lobbyReadyCount).toBe(1);
+      expect(ready1.selfLobbyReady).toBe(true);
+      expect(ready1.players[0]?.isLobbyReady).toBe(true);
+
+      const unready1 = await toggleRoomReady(created.code, created.playerId);
+      expect(unready1.status).toBe('lobby');
+      expect(unready1.lobbyReadyCount).toBe(0);
+      expect(unready1.selfLobbyReady).toBe(false);
+      expect(unready1.players[0]?.isLobbyReady).toBe(false);
+    });
+
+    it('auto-starts the room once all players in a 2+ player room are ready', async () => {
+      const created = await createRoom({
+        hostName: 'นัท',
+        storyId: 'clubroom-404',
+      });
+      const p2 = await joinRoom(created.code, 'พิม');
+
+      const afterP1 = await toggleRoomReady(created.code, created.playerId);
+      expect(afterP1.status).toBe('lobby');
+      expect(afterP1.lobbyReadyCount).toBe(1);
+
+      const afterP2 = await toggleRoomReady(created.code, p2.playerId);
+      expect(afterP2.status).toBe('playing');
+      expect(afterP2.turnVersion).toBe(1);
+      expect(afterP2.lobbyReadyCount).toBe(0);
     });
   });
 });

@@ -2256,7 +2256,13 @@ export async function generateNextTurn(
       ? `\n- ความจำข้ามรอบจากครั้งก่อน (หยอดเดจาวูสั้นๆ แบบแนบเนียนได้ 1 จังหวะ ห้ามสปอยล์เฉลย): ${cleanMemory}`
       : '';
 
-    const preTurnQuestGate = evaluateQuestGate(currentWorld.sceneMap, undefined, false);
+    // Rubber plantation has optional items (flashlight OR lantern) and its own win rules
+    const usesQuestGate = blueprint.id !== 'rubber-plantation';
+    const preTurnQuestGate = evaluateQuestGate(
+      usesQuestGate ? currentWorld.sceneMap : undefined,
+      undefined,
+      false
+    );
     const mechanicsPromptBlock = formatMechanicsPromptBlock(
       actionOutcomes,
       preTurnQuestGate.missingItems
@@ -2476,7 +2482,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
 
     const isForcedFinalTurn = nextWorld.minutesLeft <= 0 || isFinalTurn;
     const questGate = evaluateQuestGate(
-      nextWorld.sceneMap,
+      usesQuestGate ? nextWorld.sceneMap : undefined,
       parsed.endingOutcome,
       isForcedFinalTurn
     );

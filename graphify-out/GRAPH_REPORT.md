@@ -1,17 +1,17 @@
 # Graph Report - iVoice  (2026-12-21)
 
 ## Corpus Check
-- 178 files · ~185,192 words
+- 178 files · ~185,407 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 7 file(s) not represented in the graph (top: (none) 3, .example 1, .webmanifest 1)
 
 ## Summary
-- 1754 nodes · 4462 edges · 91 communities (83 shown, 8 thin omitted)
+- 1754 nodes · 4464 edges · 92 communities (84 shown, 8 thin omitted)
 - Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 141 edges (avg confidence: 0.87)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `76c0734c`
+- Built from commit: `b31acfa9`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -77,13 +77,13 @@
 - createGameState
 - createBlobAdapter
 - health/route.ts
-- share.ts
+- MultiplayerLobby
 - SdkPlayground.tsx
 - sessions/turn/route.ts
 - registry.ts
 - guardApiRequest
 - PITCH_SCRIPT_90S.md
-- blueprints.test.ts
+- ink-engine.ts
 - pcm16ToWavBase64
 - stories/types.ts
 - Local F5-TTS-Thai / ThonburianTTS Server
@@ -96,14 +96,15 @@
 - Sub-Agent: `developer`
 - Sub-Agent: `researcher`
 - Project Status
-- MultiplayerRoom
+- room-store.test.ts
 - GameState
 - createRedisAdapter
 - v1/tts/route.ts
-- rematchRoom
+- GameOptionsPanel.tsx
 - Rules.md
 - Sub-Agent: `qa`
 - @elevenlabs/elevenlabs-js
+- TypewriterSubtitle.tsx
 
 ## God Nodes (most connected - your core abstractions)
 1. `HorrorAudioEngine` - 77 edges
@@ -112,22 +113,22 @@
 4. `MultiplayerStage()` - 40 edges
 5. `StartScreen()` - 38 edges
 6. `Button` - 35 edges
-7. `vitest` - 33 edges
-8. `guardApiRequest()` - 33 edges
-9. `getEnvLimit()` - 32 edges
-10. `StoryBlueprint` - 32 edges
+7. `guardApiRequest()` - 33 edges
+8. `vitest` - 33 edges
+9. `StoryBlueprint` - 32 edges
+10. `getEnvLimit()` - 32 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `2. AI Game Master & Narrative Engine` --references--> `generateNextTurn()`  [INFERRED]
   docs/PROJECT_CONTEXT.md → src/lib/ai/director.ts
-- `Edit Log` --references--> `GameStage()`  [INFERRED]
-  Context/Edit-Log.md → src/components/GameStage.tsx
-- `Edit Log` --references--> `MultiplayerLobby()`  [INFERRED]
-  Context/Edit-Log.md → src/components/MultiplayerLobby.tsx
-- `Edit Log` --references--> `MultiplayerStage()`  [INFERRED]
-  Context/Edit-Log.md → src/components/MultiplayerStage.tsx
-- `Edit Log` --references--> `StartScreen()`  [INFERRED]
-  Context/Edit-Log.md → src/components/StartScreen.tsx
+- `Edit Log` --references--> `extractFirstSegmentFromPartialJson()`  [INFERRED]
+  Context/Edit-Log.md → src/lib/ai/director.ts
+- `3. เทียบจุดต่อจุด: *3AM Stories* vs Project iVoice` --references--> `HorrorAudioEngine`  [INFERRED]
+  docs/research/3am-stories-deep-research.md → src/lib/audio/soundscape.ts
+- `Feature 1: Instant Diegetic Audio Filler (`<100ms` Feedback)` --references--> `HorrorAudioEngine`  [INFERRED]
+  docs/superpowers/specs/2026-12-16-improv-voice-immersion-spec.md → src/lib/audio/soundscape.ts
+- `Feature 3: Player Voice Echo (RAM-Only Replay ผ่าน Horror DSP)` --references--> `HorrorAudioEngine`  [INFERRED]
+  docs/superpowers/specs/2026-12-16-improv-voice-immersion-spec.md → src/lib/audio/soundscape.ts
 
 ## Import Cycles
 - None detected.
@@ -140,19 +141,19 @@
 - **Co-op Asymmetric Drama & Latency Masking Loop** — tasks_plan_phase3_multiplayer_coop_room_architecture, tasks_plan_phase4_game_feel_turn_processing_beat, tasks_plan_phase4_game_feel_secret_whisper, docs_claude_brainstorm_brief_asymmetric_audio [INFERRED 0.85]
 - **Bounded Sandbox Narrative Contract** — docs_story_design_rules_bounded_sandbox, docs_story_design_rules_anti_godmoding, docs_story_authoring_truth_sheet, docs_superpowers_specs_2026_12_11_ivoice_gameplay_overhaul_design_two_frame_engine [INFERRED 0.95]
 
-## Communities (91 total, 8 thin omitted)
+## Communities (92 total, 8 thin omitted)
 
 ### Community 0 - "rate-limit.ts"
 Cohesion: 0.13
 Nodes (21): transcribeSpeechMock, GET(), checkPasscodeGate(), checkPluginLicenseGate(), checkRateLimit(), decodeHeaderValue(), enforceBucketCap(), extractPluginApiKey() (+13 more)
 
 ### Community 1 - "stories/types.ts"
-Cohesion: 0.20
-Nodes (16): MinimalMinimapProps, StageNotesDrawerProps, applyMapDelta(), cloneSceneMap(), ensureEdge(), getAdjacentNodes(), getSpottedItemsAtNode(), hasEdge() (+8 more)
+Cohesion: 0.18
+Nodes (16): MinimalMinimapProps, StageNotesDrawerProps, applyMapDelta(), ensureEdge(), getAdjacentNodes(), getSpottedItemsAtNode(), hasEdge(), isEdgeBlocked() (+8 more)
 
 ### Community 2 - "room-store.test.ts"
-Cohesion: 0.12
-Nodes (26): extractPlayerId(), POST(), ROOM_POLL_HEADERS, RoomControlSchema, buildVoteVerdict(), castSuspectVote(), computeSuspectTally(), formatCombinedMultiplayerInput() (+18 more)
+Cohesion: 0.15
+Nodes (29): extractPlayerId(), POST(), ROOM_POLL_HEADERS, RoomControlSchema, applyStartRoom(), assignSecretRoles(), buildVoteVerdict(), castSuspectVote() (+21 more)
 
 ### Community 3 - "Audio Engine & TTS Types"
 Cohesion: 0.06
@@ -171,12 +172,12 @@ Cohesion: 0.05
 Nodes (41): 10. ลำดับการทำ, 11. ตัวเลขที่ต้องเช็กตอนเทส, 12. ความเสี่ยง, 1. ภาพรวม, 2.1 ของติดตัว (ทุกคนพกเหมือนกัน), 2.2 สายถนัด (เลือกตอนเริ่ม คนละ 1 สาย ซ้ำกันได้), 2.3 พลังหมอผี, 2. หมอผี (+33 more)
 
 ### Community 7 - "Rubber Plantation Map Rules"
-Cohesion: 0.08
-Nodes (37): addZone(), applyRubberSceneRules(), BEDROOM_NODE, BOAT_ENDING_IDS, CANAL_RETURN_NODE, capPaimonLine(), cleanRubberText(), DANGER_ZONES (+29 more)
+Cohesion: 0.07
+Nodes (38): placeNodeOnGrid(), addZone(), applyRubberSceneRules(), BEDROOM_NODE, BOAT_ENDING_IDS, CANAL_RETURN_NODE, capPaimonLine(), cleanRubberText() (+30 more)
 
 ### Community 8 - "GameStage.tsx"
-Cohesion: 0.09
-Nodes (46): Home(), CaseTapePlayer, CaseTapeSummary(), handleGenerateRecap(), CaseTapeTrustItem, countKeyCluesFound(), normalizeClue(), resolveEndingTier() (+38 more)
+Cohesion: 0.10
+Nodes (41): Home(), CaseTapeSummary(), handleGenerateRecap(), countKeyCluesFound(), resolveEndingTier(), handleGenerate(), GameStage(), handleResumeGame() (+33 more)
 
 ### Community 9 - "Custom Episode Generator & Schema"
 Cohesion: 0.07
@@ -195,8 +196,8 @@ Cohesion: 0.06
 Nodes (10): _get_device(), health(), _load_tts_engine(), _resolve_reference(), synthesize(), _synthesize_sync(), SynthesizeRequest, OmniVoiceServer (+2 more)
 
 ### Community 13 - "stages.test.tsx"
-Cohesion: 0.09
-Nodes (25): @testing-library/jest-dom, @testing-library/react, InventoryPanel(), InventoryPanelProps, ITEM_ICON_RULES, resolveInventoryIcon(), formatCompactLocation(), StageHeader() (+17 more)
+Cohesion: 0.11
+Nodes (20): @testing-library/jest-dom, @testing-library/react, MultiplayerLobbyProps, InventoryPanel(), InventoryPanelProps, ITEM_ICON_RULES, resolveInventoryIcon(), formatCompactLocation() (+12 more)
 
 ### Community 14 - "devDependencies"
 Cohesion: 0.11
@@ -208,7 +209,7 @@ Nodes (18): byokGeminiStorage, DEFAULT_FALLBACK_LLM_MODELS, getByokGeminiKey(), 
 
 ### Community 16 - "StartScreen.tsx"
 Cohesion: 0.10
-Nodes (39): EndingsProgress(), BUILTIN_SUMMARIES, getSelectedStoryServerSnapshot(), getSelectedStorySnapshot(), MenuPanel, notifySelectedStoryListeners(), PANEL_TITLES, selectedStoryListeners (+31 more)
+Nodes (39): BUILTIN_SUMMARIES, getSelectedStoryServerSnapshot(), getSelectedStorySnapshot(), MenuPanel, notifySelectedStoryListeners(), PANEL_TITLES, selectedStoryListeners, setStoredSelectedStory() (+31 more)
 
 ### Community 17 - "recap-generator.ts"
 Cohesion: 0.06
@@ -239,8 +240,8 @@ Cohesion: 0.20
 Nodes (16): buildDemoStoryRecap(), buildFallbackMvpTag(), buildRecapPrompt(), buildRecapThinkingConfig(), cleanSnippet(), formatRecapShareText(), GeminiRecapPayloadSchema, generateStoryRecap() (+8 more)
 
 ### Community 24 - "MultiplayerLobby.tsx"
-Cohesion: 0.11
-Nodes (30): class-variance-authority, lucide-react, react, CustomEpisodeStudio(), CustomEpisodeStudioProps, DURATION_OPTIONS, GeneratedPreview, STARTER_IDEA_CHIPS (+22 more)
+Cohesion: 0.12
+Nodes (28): class-variance-authority, lucide-react, react, CaseTapePlayer, CaseTapeTrustItem, normalizeClue(), CustomEpisodeStudio(), DURATION_OPTIONS (+20 more)
 
 ### Community 25 - "tts-cache.ts"
 Cohesion: 0.25
@@ -321,8 +322,8 @@ Cohesion: 0.09
 Nodes (31): maxDuration, maxDuration, maxDuration, maxDuration, mockedGenerateNextTurn, mockedPrewarmFirstSegmentTts, mockedSynthesizeSpeech, maxDuration (+23 more)
 
 ### Community 43 - "room-store.ts"
-Cohesion: 0.14
-Nodes (19): CaseTapeSummaryProps, SecretRoleRevealProps, StageHeaderProps, globalForRooms, MAX_PLAYERS_PER_ROOM, RoomStorageMode, ActionTimelineEntry, PendingAction (+11 more)
+Cohesion: 0.16
+Nodes (17): CaseTapeSummaryProps, SecretRoleRevealProps, globalForRooms, MAX_PLAYERS_PER_ROOM, RoomStorageMode, ActionTimelineEntry, PendingAction, PlayerSecretRole (+9 more)
 
 ### Community 45 - "Menu School Horror Backdrop"
 Cohesion: 0.48
@@ -357,8 +358,8 @@ Cohesion: 0.60
 Nodes (5): Lit Flashlight on Muddy Riverbank, Misty Nocturnal Rubber Plantation, Riverbank Scene (Rubber House), Tapped Rubber Trees with Latex Cups, Dark Muddy Riverbank and Water Edge
 
 ### Community 53 - "vitest"
-Cohesion: 0.07
-Nodes (27): @playwright/test@^1.65.2, @playwright/test, vitest, makeRoom(), makeTurn(), makeRoom(), makeTurn(), CLUBROOM_404_BLUEPRINT (+19 more)
+Cohesion: 0.08
+Nodes (26): @playwright/test@^1.65.2, @playwright/test, vitest, cloneSceneMap(), CLUBROOM_404_BLUEPRINT, createInitialGameState(), INITIAL_CLUBROOM_WORLD_STATE, applyTurnToGameState() (+18 more)
 
 ### Community 54 - "getStorageAdapter"
 Cohesion: 0.24
@@ -388,9 +389,9 @@ Nodes (5): blobPathForRoom(), createBlobAdapter(), getRoomTtlMs(), isBlobUnavail
 Cohesion: 0.40
 Nodes (3): alt, contentType, size
 
-### Community 64 - "share.ts"
-Cohesion: 0.36
-Nodes (7): handleCopyShare(), handleCopyCode(), handleCopyInviteLink(), handleCopyShare(), buildShareText(), copyText(), stripEndingTag()
+### Community 64 - "MultiplayerLobby"
+Cohesion: 0.16
+Nodes (18): handleCopyShare(), cleanNickname(), getSavedNickname(), MultiplayerLobby(), handleCopyCode(), handleCopyInviteLink(), handleCreateRoom(), handleForceStartClick() (+10 more)
 
 ### Community 65 - "SdkPlayground.tsx"
 Cohesion: 0.10
@@ -401,16 +402,16 @@ Cohesion: 0.13
 Nodes (33): mockedGenerateCustomEpisode, mockedGenerateNextTurn, mockedGenerateStoryRecap, maxDuration, OPTIONS(), POST(), OPTIONS(), POST() (+25 more)
 
 ### Community 67 - "registry.ts"
-Cohesion: 0.16
-Nodes (20): handleResumeGame(), cleanNickname(), getSavedNickname(), MultiplayerLobby(), handleCreateRoom(), handleForceStartClick(), handleJoinRoom(), handleLeaveLobby() (+12 more)
+Cohesion: 0.13
+Nodes (21): CustomEpisodeStudioProps, GeneratedPreview, handleOpenPanel(), StorySelectorProps, CustomEpisodeOptions, APARTMENT_904_BLUEPRINT, INITIAL_APARTMENT_WORLD_STATE, HIGHWAY_2AM_BLUEPRINT (+13 more)
 
 ### Community 68 - "guardApiRequest"
 Cohesion: 0.16
 Nodes (31): nextConfig, next, zod, ActionSchema, POST(), JoinRoomSchema, POST(), GET() (+23 more)
 
-### Community 70 - "blueprints.test.ts"
-Cohesion: 0.13
-Nodes (17): TieredStoryChoice, advanceInkStory(), createStoryInstance(), getCompiledStoryJson(), getCurrentInkChoices(), InkAdvanceResult, matchChoiceIndexFromText(), APARTMENT_904_BLUEPRINT (+9 more)
+### Community 70 - "ink-engine.ts"
+Cohesion: 0.29
+Nodes (9): TieredStoryChoice, advanceInkStory(), createStoryInstance(), getCompiledStoryJson(), getCurrentInkChoices(), InkAdvanceResult, matchChoiceIndexFromText(), CLUBROOM_404_INK_SOURCE (+1 more)
 
 ### Community 71 - "pcm16ToWavBase64"
 Cohesion: 0.22
@@ -418,15 +419,15 @@ Nodes (4): API_KEY, ASSETS, FORCE, RULES_PATH
 
 ### Community 72 - "stories/types.ts"
 Cohesion: 0.08
-Nodes (35): PlayQueueOptions, DirectorTurnOptions, assignPartySkills(), CASUAL_PARTY_SKILLS, detectForbiddenRuleBreak(), evaluateQuestGate(), extractForbiddenPhrases(), formatMechanicsPromptBlock() (+27 more)
+Nodes (34): PlayQueueOptions, DirectorTurnOptions, assignPartySkills(), CASUAL_PARTY_SKILLS, detectForbiddenRuleBreak(), evaluateQuestGate(), extractForbiddenPhrases(), formatMechanicsPromptBlock() (+26 more)
 
 ### Community 73 - "Local F5-TTS-Thai / ThonburianTTS Server"
 Cohesion: 0.20
 Nodes (7): Story Cartridge Format (.ivoice.json), Structured Turn Events (events[]), Headless Plug-in Engine API (/api/v1/*), Local F5-TTS-Thai / ThonburianTTS Server, Local TTS Python Stack (f5-tts-th + FastAPI), Official Quest 4-Checkpoint Roadmap, Checkpoint 4 Kids Classroom Workshop & BYOK
 
 ### Community 74 - "Button"
-Cohesion: 0.11
-Nodes (39): Edit Log, DEFAULT_KEY_BY_TAB, GameOptionsPanel(), rowClasses(), GameOptionsPanelProps, InlineStepper(), OPTIONS_TABS, OptionsTab (+31 more)
+Cohesion: 0.19
+Nodes (20): Edit Log, PasscodePrompt(), handleSubmit(), SecretRoleReveal(), OverlayTab, resolveInitialOverlayTab(), StageNotesDrawer(), StageTranscriptEntry (+12 more)
 
 ### Community 75 - "Architecture & Core Modules"
 Cohesion: 0.22
@@ -441,8 +442,8 @@ Cohesion: 0.29
 Nodes (7): 1. แชทเดียวจบ (`PM` Single Chat), 2. การแตกงานคุม Context, 3. แนวคิดการทำงาน, 4. Verification Gate, 5. ข้อห้ามเด็ดขาด, 6. การติดตามงาน (Repo-First), Rules — Single-PM + Sub-Agent Hybrid
 
 ### Community 78 - "RoomError"
-Cohesion: 0.39
-Nodes (7): createRoom(), generatePublicPlayerId(), generateSecretPlayerId(), joinRoom(), randomRoomCode(), RoomError, sanitizePlayerName()
+Cohesion: 0.47
+Nodes (6): createRoom(), generatePublicPlayerId(), generateSecretPlayerId(), joinRoom(), randomRoomCode(), sanitizePlayerName()
 
 ### Community 79 - "WaveformVisualizer.tsx"
 Cohesion: 0.53
@@ -460,9 +461,9 @@ Nodes (4): Sub-Agent: `researcher`, ขั้นตอนทำงาน, ข้
 Cohesion: 0.33
 Nodes (6): Pointer เอกสารหลัก (Single Source of Truth), Project Status, ข้อจำกัดและข้อควรระวัง, คำสั่งตรวจที่มีอยู่จริง (`package.json`), งานค้าง / Next Action, ผล Baseline Check ล่าสุด (2026-12-16)
 
-### Community 83 - "MultiplayerRoom"
-Cohesion: 0.29
-Nodes (3): RoomStorageAdapter, RoomStorageRecord, MultiplayerRoom
+### Community 83 - "room-store.test.ts"
+Cohesion: 0.13
+Nodes (7): resetRoomStoreForTests(), RoomStorageAdapter, RoomStorageRecord, setRoomStorageAdapterForTests(), { mockBlobPut, mockBlobGet, mockBlobHead, mockBlobDel }, mockedGenerateNextTurn, MultiplayerRoom
 
 ### Community 84 - "GameState"
 Cohesion: 0.48
@@ -472,13 +473,17 @@ Nodes (6): buildThinkingConfig(), cleanShowrunnerNote(), generateShowrunnerNote(
 Cohesion: 0.33
 Nodes (5): ALLOWED_VOICE_NAMES, maxDuration, V1TtsBodySchema, MoodTypeSchema, SpeakerIdSchema
 
-### Community 87 - "rematchRoom"
-Cohesion: 0.47
-Nodes (6): applyStartRoom(), assignSecretRoles(), formatSpeakerLabel(), initSceneMapPlayerPositions(), rematchRoom(), segmentsToTranscript()
+### Community 87 - "GameOptionsPanel.tsx"
+Cohesion: 0.13
+Nodes (24): DEFAULT_KEY_BY_TAB, GameOptionsPanel(), rowClasses(), GameOptionsPanelProps, InlineStepper(), OPTIONS_TABS, OptionsTab, SETTING_INFO (+16 more)
 
 ### Community 89 - "Sub-Agent: `qa`"
 Cohesion: 0.40
 Nodes (4): Sub-Agent: `qa`, ขั้นตอนทำงาน, ข้อห้าม, รูปแบบรายงานกลับ `PM`
+
+### Community 91 - "TypewriterSubtitle.tsx"
+Cohesion: 0.52
+Nodes (6): getReducedMotionServerSnapshot(), getReducedMotionSnapshot(), segmentThaiFallback(), segmentWords(), subscribeReducedMotion(), TypewriterSubtitle()
 
 ## Knowledge Gaps
 - **37 isolated node(s):** `Room Store Adapter (In-Memory / KV)`, `VHS CaseTapeSummary Share Card`, `Health Endpoint & Structured Telemetry`, `Text Normalization & Language Selection`, `UI Skill Delivery Checklist` (+32 more)
@@ -488,17 +493,17 @@ Nodes (4): Sub-Agent: `qa`, ขั้นตอนทำงาน, ข้อห�
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `vitest` connect `vitest` to `rate-limit.ts`, `stories/types.ts`, `room-store.test.ts`, `AI Story Director Core`, `Soundscape Audio Unit Tests`, `Rubber Plantation Map Rules`, `Custom Episode Generator & Schema`, `tts.ts`, `stages.test.tsx`, `devDependencies`, `API Key Pool & Retry`, `ghost-bounty-combat.ts`, `MultiplayerLobby.tsx`, `ghost-bounty-combat.ts`, `room-store.ts`, `MultiplayerStage`, `CaseTapeSummary.tsx`, `sessions/turn/route.ts`, `registry.ts`, `blueprints.test.ts`, `stories/types.ts`?**
-  _High betweenness centrality (0.073) - this node is a cross-community bridge._
+- **Why does `HorrorAudioEngine` connect `Audio Engine & TTS Types` to `Soundscape Audio Unit Tests`, `GameStage.tsx`, `stages.test.tsx`, `MultiplayerLobby.tsx`, `MultiplayerStage`, `createGameState`?**
+  _High betweenness centrality (0.086) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `HorrorAudioEngine` (e.g. with `4. TTS Cascade & Spatial Audio` and `3. เทียบจุดต่อจุด: *3AM Stories* vs Project iVoice`) actually correct?**
   _`HorrorAudioEngine` has 4 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Room Store Adapter (In-Memory / KV)`, `VHS CaseTapeSummary Share Card`, `Health Endpoint & Structured Telemetry` to the rest of the system?**
   _37 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `rate-limit.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.13227513227513227 - nodes in this community are weakly interconnected._
-- **Why does `HorrorAudioEngine` connect `Audio Engine & TTS Types` to `Soundscape Audio Unit Tests`, `GameStage.tsx`, `stages.test.tsx`, `MultiplayerLobby.tsx`, `MultiplayerStage`, `createGameState`?**
-  _High betweenness centrality (0.056) - this node is a cross-community bridge._
+- **Why does `vitest` connect `vitest` to `rate-limit.ts`, `AI Story Director Core`, `Soundscape Audio Unit Tests`, `Rubber Plantation Map Rules`, `Custom Episode Generator & Schema`, `tts.ts`, `stages.test.tsx`, `devDependencies`, `API Key Pool & Retry`, `ghost-bounty-combat.ts`, `MultiplayerLobby.tsx`, `ghost-bounty-combat.ts`, `room-store.ts`, `MultiplayerStage`, `CaseTapeSummary.tsx`, `sessions/turn/route.ts`, `registry.ts`, `stories/types.ts`, `room-store.test.ts`?**
+  _High betweenness centrality (0.081) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `generateNextTurn()` (e.g. with `2. AI Game Master & Narrative Engine` and `routes.test.ts`) actually correct?**
   _`generateNextTurn()` has 4 INFERRED edges - model-reasoned connections that need verification._
-- **Should `room-store.test.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.12121212121212122 - nodes in this community are weakly interconnected._
+- **Should `Audio Engine & TTS Types` be split into smaller, more focused modules?**
+  _Cohesion score 0.061419753086419754 - nodes in this community are weakly interconnected._

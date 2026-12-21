@@ -18,6 +18,7 @@ import { resolveEndingSfx } from '@/components/stage/useVoicePlayback';
 import { APARTMENT_904_BLUEPRINT } from '@/stories/apartment-904';
 import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { HIGHWAY_2AM_BLUEPRINT } from '@/stories/highway-2am';
+import { RUBBER_PLANTATION_BLUEPRINT } from '@/stories/rubber-plantation';
 import { createGameState } from '@/stories/state';
 import type { SceneMapState, StoryBlueprint } from '@/stories/types';
 
@@ -769,6 +770,78 @@ describe('AI Director pure helpers and guardrails', () => {
     const fled = await generateNextTurn(rubberBlueprint, state, 'วิ่งลงบันไดกลับไปพลิกเรือแล้วพายหนี');
     expect(fled.ended).toBe(true);
     expect(fled.worldState?.sceneMap?.currentNodeId).toBe('canal_return');
+  });
+
+  it('banishes the widow even when the optional lantern was never picked up', async () => {
+    const base = createGameState(RUBBER_PLANTATION_BLUEPRINT);
+    const inventory = ['ไฟฉายกันน้ำ', 'แผ่นยันต์', 'ขันน้ำมนต์'];
+    const play = async (carried: string[]) => {
+      generateContentMock.mockResolvedValueOnce({
+        text: JSON.stringify({
+          worldStateUpdate: { minutesSpent: 1, tensionDelta: 5 },
+          segments: [
+            {
+              speaker: 'narrator',
+              mood: 'calm',
+              deliveryNote: 'โล่งอก',
+              text: 'ผีแม่ม่ายสงบลงแล้ว',
+              spokenText: 'ผีแม่ม่ายสงบลงแล้ว',
+              pauseMs: 300,
+            },
+          ],
+          choices: [],
+          ended: true,
+          endingId: 'banish_widow_true',
+          endingTitle: 'ปราบผีแม่ม่ายสำเร็จ',
+          endingSummary: 'คุณสะกดผีแม่ม่ายได้สำเร็จ',
+          endingOutcome: 'good',
+        }),
+      });
+      return generateNextTurn(
+        RUBBER_PLANTATION_BLUEPRINT,
+        {
+          ...base,
+          turnCount: 7,
+          worldState: {
+            ...base.worldState!,
+            minutesLeft: 6,
+            inventory: carried,
+            sceneMap: {
+              currentNodeId: 'floor2_widow',
+              nodes: ['latex_shed', 'floor2_hall', 'floor2_widow'].map((id, i) => ({
+                id,
+                label: id,
+                kind: 'room' as const,
+                status: 'visited' as const,
+                gridX: 0,
+                gridY: -i,
+              })),
+              edges: [],
+              items: [
+                {
+                  id: 'item_lantern',
+                  name: 'ตะเกียงเจ้าพายุ',
+                  nodeId: 'latex_shed',
+                  status: 'spotted' as const,
+                },
+              ],
+            },
+          },
+        },
+        'สาดน้ำมนต์แล้วแปะแผ่นยันต์ใส่ผีแม่ม่าย'
+      );
+    };
+
+    const won = await play(inventory);
+    expect(won.mode).toBe('gemini');
+    expect(won.ended).toBe(true);
+    expect(won.endingId).toBe('banish_widow_true');
+    const { contents } = generateContentMock.mock.calls.at(-1)![0] as { contents: string };
+    expect(contents).not.toContain('ไอเท็มภารกิจที่ยังขาดอยู่');
+
+    // The episode's own rule still applies: both holy items are required
+    const missingHolyWater = await play(['ไฟฉายกันน้ำ', 'แผ่นยันต์']);
+    expect(missingHolyWater.ended).toBe(false);
   });
 
   it('fallback route: lantern from the shed, holy water from the back, then banish', async () => {

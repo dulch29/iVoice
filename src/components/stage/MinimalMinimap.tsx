@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -35,12 +35,12 @@ export interface MinimalMinimapProps {
   embeddedInOverlay?: boolean;
 }
 
-const STEP_X = 212;
-const STEP_Y = 104;
-const PAD_X = 98;
-const PAD_Y = 52;
-const TILE_W = 168;
-const TILE_H = 72;
+const STEP_X = 196;
+const STEP_Y = 98;
+const PAD_X = 94;
+const PAD_Y = 44;
+const NODE_W = 158;
+const NODE_H = 64;
 
 const KIND_LABELS: Record<MapNodeKind, string> = {
   room: 'ห้อง',
@@ -68,29 +68,17 @@ function getTileColors(
   isAdjacentReachable: boolean,
   isThreat: boolean
 ): { fill: string; stroke: string } {
-  if (isCurrent) return { fill: '#1c120a', stroke: '#f97316' };
+  if (isCurrent) return { fill: '#1a130d', stroke: '#f97316' };
   if (isThreat || kind === 'danger') {
-    return { fill: '#140a0b', stroke: '#991b1b' };
-  }
-  if (kind === 'outdoor') {
-    return {
-      fill: '#0b1410',
-      stroke: isAdjacentReachable ? '#4ade80' : '#2f5a44',
-    };
-  }
-  if (kind === 'landmark') {
-    return {
-      fill: '#16120a',
-      stroke: isAdjacentReachable ? '#fbbf24' : '#785a28',
-    };
+    return { fill: '#180b0c', stroke: '#dc2626' };
   }
   return {
-    fill: isVisited ? '#111114' : '#09090b',
+    fill: isAdjacentReachable ? '#141418' : isVisited ? '#101014' : '#0c0c0f',
     stroke: isAdjacentReachable
-      ? '#a1a1aa'
+      ? '#71717a'
       : isVisited
-        ? '#52525b'
-        : '#3f3f46',
+        ? '#3f3f46'
+        : '#2e2e36',
   };
 }
 
@@ -217,19 +205,13 @@ export function MinimalMinimap({
       className={
         embeddedInOverlay
           ? 'flex flex-col gap-3'
-          : 'rounded-lg border border-border bg-card/95'
+          : 'rounded-[4px] border border-border/50 bg-zinc-950/65 px-4 py-1'
       }
     >
       {embeddedInOverlay ? (
         <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
-            />
-            <span className="truncate text-sm font-medium text-foreground">
-              {currentNode?.label ?? sceneMap.currentNodeId}
-            </span>
+          <span className="truncate text-sm font-medium text-foreground">
+            {currentNode?.label ?? sceneMap.currentNodeId}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             {totalItemCount > 0 && (
@@ -254,16 +236,10 @@ export function MinimalMinimap({
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
           aria-label="เปิดหรือปิดแผนที่ย่อ"
-          className="flex h-auto min-h-[44px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-foreground hover:bg-zinc-900"
+          className="flex h-auto min-h-[44px] w-full items-center justify-between rounded-none px-0 py-2 text-left text-xs text-foreground hover:bg-transparent"
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-600"
-            />
-            <span className="truncate text-sm font-medium text-foreground">
-              {currentNode?.label ?? sceneMap.currentNodeId}
-            </span>
+          <span className="truncate text-sm font-medium text-foreground">
+            {currentNode?.label ?? sceneMap.currentNodeId}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             {totalItemCount > 0 && (
@@ -298,7 +274,7 @@ export function MinimalMinimap({
           className={
             embeddedInOverlay
               ? 'flex flex-col gap-3'
-              : 'flex flex-col gap-3 border-t border-border p-3'
+              : 'flex flex-col gap-3 border-t border-border/40 pt-3 pb-3'
           }
         >
           {questText && (
@@ -323,12 +299,7 @@ export function MinimalMinimap({
 
           <div
             data-testid="minimap-zone-canvas"
-            className="overflow-hidden rounded-[2px] border border-border bg-[#070709] p-3"
-            style={{
-              backgroundImage:
-                'linear-gradient(to right, rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.035) 1px, transparent 1px)',
-              backgroundSize: '24px 24px',
-            }}
+            className="overflow-hidden bg-transparent py-2"
           >
             <svg
               data-testid="minimap-svg"
@@ -337,11 +308,11 @@ export function MinimalMinimap({
               viewBox={`${viewBoxX} ${viewBoxY} ${viewBoxWidth} ${viewBoxHeight}`}
               className={
                 embeddedInOverlay
-                  ? 'h-64 w-full select-none sm:h-80 lg:h-[380px]'
-                  : 'h-48 w-full select-none sm:h-60'
+                  ? 'h-72 w-full select-none sm:h-80 lg:h-[400px]'
+                  : 'h-60 w-full select-none sm:h-72 lg:h-[310px]'
               }
             >
-              {/* Edges */}
+              {/* Route Vectors */}
               {sceneMap.edges.map((edge) => {
                 const fromNode = nodeById.get(edge.from);
                 const toNode = nodeById.get(edge.to);
@@ -355,33 +326,43 @@ export function MinimalMinimap({
                 const y1 = fromNode.gridY * STEP_Y;
                 const x2 = toNode.gridX * STEP_X;
                 const y2 = toNode.gridY * STEP_Y;
+                const mx = (x1 + x2) / 2;
+                const my = (y1 + y2) / 2;
 
                 return (
-                  <line
-                    key={`${edge.from}-${edge.to}`}
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
-                    stroke={connectsThreat ? '#991b1b' : '#52525b'}
-                    strokeWidth={2.5}
-                    strokeLinecap="round"
-                    strokeDasharray={edge.blocked ? '5 4' : undefined}
-                  />
+                  <Fragment key={`${edge.from}-${edge.to}`}>
+                    <line
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke={connectsThreat ? '#991b1b' : '#3f3f46'}
+                      strokeWidth={1.75}
+                      strokeLinecap="round"
+                      strokeDasharray={edge.blocked ? '4 4' : undefined}
+                    />
+                    {!edge.blocked && (
+                      <circle
+                        cx={mx}
+                        cy={my}
+                        r={2}
+                        fill={connectsThreat ? '#dc2626' : '#71717a'}
+                      />
+                    )}
+                  </Fragment>
                 );
               })}
 
-              {/* Dynamic Zone-Tile Nodes */}
+              {/* Tactical Coordinate Beacons */}
               {sceneMap.nodes.map((node, index) => {
                 const nodeNumber = index + 1;
                 const cx = node.gridX * STEP_X;
                 const cy = node.gridY * STEP_Y;
-                const x = cx - TILE_W / 2;
-                const y = cy - TILE_H / 2;
                 const isCurrent = node.id === sceneMap.currentNodeId;
                 const isVisited = node.status === 'visited';
                 const isThreat = node.id === sceneMap.threatNodeId;
                 const isScout = node.id === sceneMap.scoutNodeId;
+                const isDanger = isThreat || node.kind === 'danger';
                 const hasSpottedItem = spottedNodeIds.has(node.id);
                 const npcsHere = npcsByNodeId.get(node.id) ?? [];
                 const ownTrapsHere = ownTrapsByNodeId.get(node.id) ?? [];
@@ -392,25 +373,41 @@ export function MinimalMinimap({
                 const statusMarkers: Array<{
                   key: string;
                   fill: string;
+                  stroke?: string;
+                  strokeWidth?: number;
                   r: number;
                 }> = [];
                 if (isThreat) {
                   statusMarkers.push({ key: 'threat', fill: '#dc2626', r: 3.75 });
                 }
                 if (isScout) {
-                  statusMarkers.push({ key: 'scout', fill: '#f59e0b', r: 3.75 });
+                  statusMarkers.push({ key: 'scout', fill: '#fde68a', r: 3.75 });
                 }
                 if (hasSpottedItem) {
-                  statusMarkers.push({ key: 'item', fill: '#10b981', r: 3.5 });
+                  statusMarkers.push({ key: 'item', fill: '#e4e4e7', r: 3.5 });
                 }
                 if (npcsHere.length > 0) {
-                  statusMarkers.push({ key: 'npc', fill: '#38bdf8', r: 3.5 });
+                  statusMarkers.push({
+                    key: 'npc',
+                    fill: 'none',
+                    stroke: '#d4d4d8',
+                    strokeWidth: 1.6,
+                    r: 3.5,
+                  });
                 }
                 if (ownTrapsHere.length > 0) {
-                  statusMarkers.push({ key: 'own-trap', fill: '#a855f7', r: 3.5 });
+                  statusMarkers.push({
+                    key: 'own-trap',
+                    fill: 'none',
+                    stroke: '#ef4444',
+                    strokeWidth: 1.75,
+                    r: 3.5,
+                  });
                 }
 
-                const titleParts = [`${nodeNumber}. ${node.label}`];
+                const titleParts = [
+                  `${nodeNumber}. ${node.label} (${KIND_LABELS[node.kind]})`,
+                ];
                 if (npcsHere.length > 0) {
                   titleParts.push(
                     `NPC: ${npcsHere.map((n) => `${n.name} (${NPC_ARCHETYPE_LABELS[n.archetype]})`).join(', ')}`
@@ -430,6 +427,9 @@ export function MinimalMinimap({
                   isThreat
                 );
 
+                const x = cx - NODE_W / 2;
+                const y = cy - NODE_H / 2;
+
                 return (
                   <g
                     key={node.id}
@@ -439,92 +439,94 @@ export function MinimalMinimap({
                         : undefined
                     }
                     className={
-                      isAdjacentReachable ? 'cursor-pointer' : undefined
+                      isAdjacentReachable
+                        ? 'cursor-pointer transition-opacity hover:opacity-90'
+                        : undefined
                     }
                   >
                     <title>{titleParts.join(' · ')}</title>
+
+                    {/* Clean Interactive Zone Card */}
                     <rect
                       x={x}
                       y={y}
-                      width={TILE_W}
-                      height={TILE_H}
-                      rx={5}
+                      width={NODE_W}
+                      height={NODE_H}
+                      rx={4}
                       fill={fill}
                       stroke={stroke}
-                      strokeWidth={isCurrent ? 2.25 : 1.5}
-                      strokeDasharray={isCurrent || isVisited ? undefined : '5 3'}
+                      strokeWidth={isCurrent ? 2 : isAdjacentReachable || isDanger ? 1.5 : 1.25}
+                      strokeDasharray={isCurrent || isVisited || isAdjacentReachable || isDanger ? undefined : '4 3'}
                     />
-                    {/* Top-left numbered badge */}
+
+                    {/* Top-left Number Pill */}
                     <rect
-                      x={x + 8}
-                      y={y + 8}
-                      width={22}
-                      height={20}
-                      rx={3}
-                      fill={isCurrent ? '#f97316' : '#27272a'}
+                      x={x + 10}
+                      y={y + 9}
+                      width={20}
+                      height={18}
+                      rx={2}
+                      fill={isCurrent ? '#f97316' : isDanger ? '#7f1d1d' : '#27272a'}
                     />
                     <text
-                      x={x + 19}
+                      x={x + 20}
                       y={y + 22}
                       textAnchor="middle"
-                      fontSize={12}
+                      fontSize={11}
                       fontWeight={700}
-                      fill={isCurrent ? '#09090b' : '#ffffff'}
+                      fill={isCurrent ? '#09090b' : isDanger ? '#fecaca' : '#e4e4e7'}
                     >
                       {nodeNumber}
                     </text>
-                    {/* Zone kind label */}
-                    <text
-                      x={x + 36}
-                      y={y + 21.5}
-                      textAnchor="start"
-                      fontSize={10.5}
-                      fill="#a1a1aa"
-                    >
-                      {KIND_LABELS[node.kind]}
-                    </text>
-                    {/* Status indicators at top-right */}
+
+                    {/* Top-right Status Indicators */}
                     {statusMarkers.map((marker, idx) => (
                       <circle
                         key={marker.key}
                         data-marker={marker.key}
-                        cx={x + TILE_W - 12 - idx * 11}
+                        cx={x + NODE_W - 13 - idx * 13}
                         cy={y + 18}
-                        r={marker.r}
+                        r={4}
                         fill={marker.fill}
+                        stroke={marker.stroke}
+                        strokeWidth={marker.strokeWidth}
                       />
                     ))}
-                    {/* Location name */}
+
+                    {/* Large, Scannable Location Name */}
                     <text
-                      x={cx}
-                      y={y + 44}
-                      textAnchor="middle"
-                      fontSize={13.5}
+                      x={x + 12}
+                      y={y + 47}
+                      textAnchor="start"
+                      fontSize={14}
                       fontWeight={isCurrent ? 600 : 500}
-                      fill={isCurrent ? '#ffffff' : '#e4e4e7'}
+                      fill={isCurrent ? '#f5f4f0' : isAdjacentReachable ? '#e4e4e7' : '#a1a1aa'}
                     >
-                      {truncateLabel(node.label, 20)}
+                      {truncateLabel(node.label, playersHere.length > 0 ? 12 : 17)}
                     </text>
-                    {/* Per-player initial pins (no nested <g> to preserve node group indexing) */}
-                    {playersHere.slice(0, 6).map((playerName, pIdx) => {
-                      const pinX = x + 16 + pIdx * 18;
-                      const pinY = y + 59;
+
+                    {/* Bottom-right Player Initial Chips */}
+                    {playersHere.slice(0, 3).map((playerName, pIdx) => {
+                      const pinX = x + NODE_W - 14 - pIdx * 17;
+                      const pinY = y + NODE_H - 15;
                       return (
                         <circle
                           key={`pin-bg-${playerName}-${pIdx}`}
                           cx={pinX}
                           cy={pinY}
-                          r={7}
-                          fill="#121216"
+                          r={7.5}
+                          fill="#09090b"
                           stroke="#f97316"
-                          strokeWidth={1.25}
+                          strokeWidth={1.3}
                         />
                       );
                     })}
-                    {playersHere.slice(0, 6).map((playerName, pIdx) => {
-                      const pinX = x + 16 + pIdx * 18;
-                      const pinY = y + 62.5;
-                      const initial = playerName.slice(0, 1).toUpperCase();
+                    {playersHere.slice(0, 3).map((playerName, pIdx) => {
+                      const pinX = x + NODE_W - 14 - pIdx * 17;
+                      const pinY = y + NODE_H - 11.5;
+                      const initial =
+                        playerName.replace(/^[เแโใไ]+/, '').slice(0, 1).toUpperCase() ||
+                        playerName.slice(0, 1).toUpperCase();
                       return (
                         <text
                           key={`pin-txt-${playerName}-${pIdx}`}
@@ -533,7 +535,7 @@ export function MinimalMinimap({
                           textAnchor="middle"
                           fontSize={9.5}
                           fontWeight={700}
-                          fill="#f97316"
+                          fill="#f5f4f0"
                         >
                           {initial}
                         </text>
@@ -561,30 +563,34 @@ export function MinimalMinimap({
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-amber-500"
+                  className="h-2 w-2 rounded-full bg-amber-200"
                 />
                 {companionName?.trim() || 'ไพม่อน'}
               </span>
             )}
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-red-600"
-              />
-              อันตราย
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-emerald-500"
-              />
-              ของที่พบ
-            </span>
+            {Boolean(sceneMap.threatNodeId) && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-red-600"
+                />
+                อันตราย
+              </span>
+            )}
+            {spottedNodeIds.size > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-zinc-200"
+                />
+                ของที่พบ
+              </span>
+            )}
             {hasNpcs && (
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-sky-400"
+                  className="h-2 w-2 rounded-full border border-zinc-300"
                 />
                 NPC
               </span>
@@ -593,7 +599,7 @@ export function MinimalMinimap({
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-purple-500"
+                  className="h-2 w-2 rounded-full border border-red-500"
                 />
                 กับดักของคุณ
               </span>
@@ -603,7 +609,7 @@ export function MinimalMinimap({
           {scoutNoteText && (
             <p
               title={`${companionName ?? 'ไพม่อน'}: ${scoutNoteText}`}
-              className={`line-clamp-2 rounded-md border border-border bg-zinc-950 px-2.5 py-2 leading-relaxed text-muted-foreground ${
+              className={`line-clamp-2 rounded-[2px] border border-border bg-zinc-950 px-2.5 py-2 leading-relaxed text-muted-foreground ${
                 embeddedInOverlay ? 'text-sm' : 'text-xs'
               }`}
             >
@@ -612,40 +618,36 @@ export function MinimalMinimap({
           )}
 
           {hasQuickActions && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/40 pt-2">
               {adjacentNodes.map((node) => {
                 const nodeNum = nodeNumberById.get(node.id);
                 return (
-                  <Button
+                  <button
                     key={node.id}
                     type="button"
-                    variant="secondary"
-                    size="sm"
                     disabled={disabled}
                     data-testid={`minimap-move-${node.id}`}
                     aria-label={`เดินไป${node.label}`}
                     onClick={() => onSelectNode?.(node)}
-                    className={`min-h-[44px] ${
+                    className={`min-h-[44px] border-b border-border/70 bg-transparent px-1 text-zinc-200 transition-colors hover:border-accent hover:bg-white/[0.03] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45 ${
                       embeddedInOverlay ? 'text-sm' : 'text-xs'
                     }`}
                   >
                     {nodeNum ? `จุด ${nodeNum} · ${node.label}` : node.label}
-                  </Button>
+                  </button>
                 );
               })}
               {spottedItemsAtCurrent.map((item) => (
-                <Button
+                <button
                   key={item.id}
                   type="button"
-                  variant="secondary"
-                  size="sm"
                   disabled={disabled}
                   data-testid={`minimap-item-${item.id}`}
                   onClick={() => onSelectItem?.(item)}
-                  className="min-h-[44px] border-red-900/50 text-xs text-zinc-200 hover:border-red-700"
+                  className="min-h-[44px] border-b border-accent/60 bg-transparent px-1 text-xs text-accent transition-colors hover:border-accent hover:bg-accent/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {`เก็บ: ${item.name}`}
-                </Button>
+                </button>
               ))}
             </div>
           )}

@@ -249,7 +249,7 @@ describe('PvpClashBar', () => {
     fireEvent.click(itemBtn);
     expect(itemBtn).toHaveAttribute('aria-pressed', 'true');
 
-    // Enforce 120-char limit
+    // Enforce 120-char limit directly on dedicated note row
     const input = screen.getByLabelText(
       'ความตั้งใจในท่าปะทะ PvP'
     ) as HTMLInputElement;

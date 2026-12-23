@@ -1612,7 +1612,7 @@ export class HorrorAudioEngine {
     this.playTone(now + 0.006, 0.052, 'triangle', 280, 145, 0.04, 0.003, 900);
   }
 
-  /** Instant (<100ms) tactile cue when locking in a PvP blind-action stance. */
+  /** Instant multi-layered procedural foley when locking in a PvP blind-action stance. */
   public playPvpStanceCue(stance: PvpStance): void {
     const ctx = this.ctx;
     const sfxGain = this.sfxGain;
@@ -1622,21 +1622,36 @@ export class HorrorAudioEngine {
       void ctx.resume().catch(() => {});
     }
 
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + 0.01;
     if (stance === 'rush') {
-      // Percussive low thud
-      this.playNoiseBurst(now, 0.045, 'lowpass', 620, 1.2, 0.075, 'pink', 0.002);
-      this.playTone(now, 0.075, 'triangle', 165, 62, 0.085, 0.002, 420);
+      // Rapid heavy sprint steps -> door/body collision slam
+      this.playTone(now, 0.065, 'triangle', 125, 55, 0.24, 0.002, 520);
+      this.playNoiseBurst(now, 0.04, 'lowpass', 480, 1.0, 0.16, 'pink', 0.002);
+      this.playTone(now + 0.08, 0.065, 'triangle', 130, 52, 0.26, 0.002, 560);
+      this.playNoiseBurst(now + 0.08, 0.045, 'lowpass', 520, 1.0, 0.18, 'pink', 0.002);
+      // Impact slam
+      this.playTone(now + 0.15, 0.16, 'triangle', 180, 42, 0.36, 0.002, 720);
+      this.playNoiseBurst(now + 0.15, 0.14, 'bandpass', 820, 0.9, 0.3, 'pink', 0.002);
+      this.playNoiseBurst(now + 0.17, 0.11, 'bandpass', 1600, 1.4, 0.16, 'white', 0.004);
       return;
     }
     if (stance === 'stealth') {
-      // Soft filtered air hush
-      this.playNoiseBurst(now, 0.085, 'bandpass', 980, 1.1, 0.045, 'pink', 0.012);
+      // Soft cloak/air glide + two quiet tiptoe steps
+      this.playNoiseBurst(now, 0.24, 'bandpass', 1100, 0.9, 0.18, 'pink', 0.05);
+      // Tiptoe step 1
+      this.playNoiseBurst(now + 0.08, 0.045, 'lowpass', 340, 0.9, 0.14, 'pink', 0.008);
+      this.playTone(now + 0.08, 0.04, 'sine', 95, 60, 0.12, 0.006, 260);
+      // Tiptoe step 2
+      this.playNoiseBurst(now + 0.2, 0.045, 'lowpass', 340, 0.9, 0.14, 'pink', 0.008);
+      this.playTone(now + 0.2, 0.04, 'sine', 95, 60, 0.12, 0.006, 260);
       return;
     }
-    // trap: crisp metallic latch click
-    this.playNoiseBurst(now, 0.018, 'bandpass', 2950, 3.2, 0.068, 'white', 0.001);
-    this.playTone(now + 0.012, 0.042, 'sine', 1240, 860, 0.044, 0.002, 2600);
+    // trap: spring ratchet clicks -> sharp metallic bear-trap latch snap
+    this.playNoiseBurst(now, 0.022, 'bandpass', 2400, 2.8, 0.22, 'white', 0.001);
+    this.playNoiseBurst(now + 0.055, 0.022, 'bandpass', 3100, 3.0, 0.22, 'white', 0.001);
+    this.playNoiseBurst(now + 0.12, 0.035, 'bandpass', 3800, 2.2, 0.3, 'white', 0.001);
+    this.playTone(now + 0.12, 0.13, 'triangle', 1720, 1580, 0.18, 0.001, 4200);
+    this.playTone(now + 0.12, 0.095, 'sine', 2690, 2480, 0.12, 0.001, 5200);
   }
 
   /** Crisp analog VHS/tape-deck mechanical UI click for menu navigation. */

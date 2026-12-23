@@ -1524,8 +1524,8 @@ export function MultiplayerStage({
 
   return (
     <main
-      className={`mx-auto flex min-h-dvh flex-col justify-between px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8 sm:py-4 ${
-        isVisualMinimap && !gameState.ended ? 'max-w-7xl' : 'max-w-3xl'
+      className={`mx-auto flex min-h-dvh w-full flex-col justify-between px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-10 sm:py-4 ${
+        isVisualMinimap && !gameState.ended ? 'max-w-6xl' : 'max-w-3xl'
       } ${impactFlash ? 'ivoice-shake' : ''}`}
     >
       {/* Living Cinema Scene Backdrop */}
@@ -1888,7 +1888,7 @@ export function MultiplayerStage({
             <section
               className={`relative z-20 mx-auto my-auto w-full py-4 ${
                 hasSidebar
-                  ? 'grid max-w-7xl grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start lg:gap-8'
+                  ? 'grid max-w-6xl grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start lg:gap-10'
                   : 'flex max-w-3xl flex-col gap-5'
               }`}
             >

@@ -1083,4 +1083,39 @@ describe('HorrorAudioEngine', () => {
       }
     });
   });
+
+  describe('playPvpStanceCue', () => {
+    it('synthesizes distinct instant cues for rush, stealth, and trap and respects muted', async () => {
+      const engine = new HorrorAudioEngine();
+      await engine.init();
+
+      const beforeSources = activeCtx.bufferSources.length;
+      const beforeOsc = activeCtx.oscillators.length;
+
+      engine.playPvpStanceCue('rush');
+      expect(activeCtx.bufferSources.length).toBeGreaterThan(beforeSources);
+      expect(activeCtx.oscillators.length).toBeGreaterThan(beforeOsc);
+
+      const afterRushSources = activeCtx.bufferSources.length;
+      engine.playPvpStanceCue('stealth');
+      expect(activeCtx.bufferSources.length).toBeGreaterThan(afterRushSources);
+
+      const afterStealthSources = activeCtx.bufferSources.length;
+      const afterStealthOsc = activeCtx.oscillators.length;
+      engine.playPvpStanceCue('trap');
+      expect(activeCtx.bufferSources.length).toBeGreaterThan(afterStealthSources);
+      expect(activeCtx.oscillators.length).toBeGreaterThan(afterStealthOsc);
+
+      const mutedSources = activeCtx.bufferSources.length;
+      const mutedOsc = activeCtx.oscillators.length;
+      engine.setMuted(true);
+      engine.playPvpStanceCue('rush');
+      engine.playPvpStanceCue('stealth');
+      engine.playPvpStanceCue('trap');
+      expect(activeCtx.bufferSources.length).toBe(mutedSources);
+      expect(activeCtx.oscillators.length).toBe(mutedOsc);
+
+      engine.dispose();
+    });
+  });
 });

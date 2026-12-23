@@ -2,6 +2,7 @@ import { normalizeThaiForTts } from '@/lib/ai/thai-tts-normalize';
 import type {
   AmbientProfile,
   MoodType,
+  PvpStance,
   SfxCue,
   SpeakerId,
   VoiceDspProfile,
@@ -1609,6 +1610,33 @@ export class HorrorAudioEngine {
     // Default room: crisp analog tape-deck transport click
     this.playNoiseBurst(now, 0.024, 'bandpass', 1850, 2.2, 0.056, 'pink', 0.002);
     this.playTone(now + 0.006, 0.052, 'triangle', 280, 145, 0.04, 0.003, 900);
+  }
+
+  /** Instant (<100ms) tactile cue when locking in a PvP blind-action stance. */
+  public playPvpStanceCue(stance: PvpStance): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (this.muted || !ctx || !sfxGain) return;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    if (stance === 'rush') {
+      // Percussive low thud
+      this.playNoiseBurst(now, 0.045, 'lowpass', 620, 1.2, 0.075, 'pink', 0.002);
+      this.playTone(now, 0.075, 'triangle', 165, 62, 0.085, 0.002, 420);
+      return;
+    }
+    if (stance === 'stealth') {
+      // Soft filtered air hush
+      this.playNoiseBurst(now, 0.085, 'bandpass', 980, 1.1, 0.045, 'pink', 0.012);
+      return;
+    }
+    // trap: crisp metallic latch click
+    this.playNoiseBurst(now, 0.018, 'bandpass', 2950, 3.2, 0.068, 'white', 0.001);
+    this.playTone(now + 0.012, 0.042, 'sine', 1240, 860, 0.044, 0.002, 2600);
   }
 
   /** Crisp analog VHS/tape-deck mechanical UI click for menu navigation. */

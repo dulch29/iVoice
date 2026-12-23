@@ -10,10 +10,14 @@ import {
 } from '@/lib/story/scene-map';
 import type {
   MapNodeKind,
+  NpcArchetype,
   SceneMapItem,
   SceneMapNode,
   SceneMapState,
+  SceneMapTrap,
+  StoryNpc,
   StoryTheme,
+  TrapKind,
 } from '@/stories/types';
 
 export interface MinimalMinimapProps {
@@ -22,6 +26,8 @@ export interface MinimalMinimapProps {
   questText?: string;
   minutesLeft?: number;
   companionName?: string;
+  npcs?: StoryNpc[];
+  selfCastId?: string;
   onSelectNode?: (node: SceneMapNode) => void;
   onSelectItem?: (item: SceneMapItem) => void;
   disabled?: boolean;
@@ -41,6 +47,18 @@ const KIND_LABELS: Record<MapNodeKind, string> = {
   outdoor: 'กลางแจ้ง',
   landmark: 'จุดเด่น',
   danger: 'เขตอันตราย',
+};
+
+const NPC_ARCHETYPE_LABELS: Record<NpcArchetype, string> = {
+  trader: 'พ่อค้า',
+  informant: 'คนบอกใบ้',
+  trickster: 'ตัวหลอก',
+};
+
+const TRAP_KIND_LABELS: Record<TrapKind, string> = {
+  alarm: 'กับดักเสียง',
+  snare: 'กับดักขัง',
+  decoy: 'กับดักล่อ',
 };
 
 function getTileColors(
@@ -87,6 +105,8 @@ export function MinimalMinimap({
   questText,
   minutesLeft,
   companionName,
+  npcs,
+  selfCastId,
   onSelectNode,
   onSelectItem,
   disabled = false,
@@ -135,6 +155,31 @@ export function MinimalMinimap({
       const list = playersByNodeId.get(nodeId) ?? [];
       list.push(trimmed);
       playersByNodeId.set(nodeId, list);
+    }
+  }
+
+  const npcsByNodeId = new Map<string, StoryNpc[]>();
+  if (npcs) {
+    for (const npc of npcs) {
+      if (!npc.nodeId) continue;
+      const list = npcsByNodeId.get(npc.nodeId) ?? [];
+      list.push(npc);
+      npcsByNodeId.set(npc.nodeId, list);
+    }
+  }
+  const hasNpcs = Boolean(npcs && npcs.length > 0);
+
+  const ownTrapsByNodeId = new Map<string, SceneMapTrap[]>();
+  let hasOwnTraps = false;
+  if (selfCastId && sceneMap.traps) {
+    for (const trap of sceneMap.traps) {
+      if (!trap.armed || trap.ownerCastId !== selfCastId || !trap.nodeId) {
+        continue;
+      }
+      hasOwnTraps = true;
+      const list = ownTrapsByNodeId.get(trap.nodeId) ?? [];
+      list.push(trap);
+      ownTrapsByNodeId.set(trap.nodeId, list);
     }
   }
 
@@ -338,9 +383,44 @@ export function MinimalMinimap({
                 const isThreat = node.id === sceneMap.threatNodeId;
                 const isScout = node.id === sceneMap.scoutNodeId;
                 const hasSpottedItem = spottedNodeIds.has(node.id);
+                const npcsHere = npcsByNodeId.get(node.id) ?? [];
+                const ownTrapsHere = ownTrapsByNodeId.get(node.id) ?? [];
                 const playersHere = playersByNodeId.get(node.id) ?? [];
                 const isAdjacentReachable =
                   !disabled && adjacentNodeIds.has(node.id);
+
+                const statusMarkers: Array<{
+                  key: string;
+                  fill: string;
+                  r: number;
+                }> = [];
+                if (isThreat) {
+                  statusMarkers.push({ key: 'threat', fill: '#dc2626', r: 3.75 });
+                }
+                if (isScout) {
+                  statusMarkers.push({ key: 'scout', fill: '#f59e0b', r: 3.75 });
+                }
+                if (hasSpottedItem) {
+                  statusMarkers.push({ key: 'item', fill: '#10b981', r: 3.5 });
+                }
+                if (npcsHere.length > 0) {
+                  statusMarkers.push({ key: 'npc', fill: '#38bdf8', r: 3.5 });
+                }
+                if (ownTrapsHere.length > 0) {
+                  statusMarkers.push({ key: 'own-trap', fill: '#a855f7', r: 3.5 });
+                }
+
+                const titleParts = [`${nodeNumber}. ${node.label}`];
+                if (npcsHere.length > 0) {
+                  titleParts.push(
+                    `NPC: ${npcsHere.map((n) => `${n.name} (${NPC_ARCHETYPE_LABELS[n.archetype]})`).join(', ')}`
+                  );
+                }
+                if (ownTrapsHere.length > 0) {
+                  titleParts.push(
+                    `กับดักของคุณ: ${ownTrapsHere.map((t) => TRAP_KIND_LABELS[t.kind]).join(', ')}`
+                  );
+                }
 
                 const { fill, stroke } = getTileColors(
                   node.kind,
@@ -362,7 +442,7 @@ export function MinimalMinimap({
                       isAdjacentReachable ? 'cursor-pointer' : undefined
                     }
                   >
-                    <title>{`${nodeNumber}. ${node.label}`}</title>
+                    <title>{titleParts.join(' · ')}</title>
                     <rect
                       x={x}
                       y={y}
@@ -404,34 +484,16 @@ export function MinimalMinimap({
                       {KIND_LABELS[node.kind]}
                     </text>
                     {/* Status indicators at top-right */}
-                    {isThreat && (
+                    {statusMarkers.map((marker, idx) => (
                       <circle
-                        cx={x + TILE_W - 12}
+                        key={marker.key}
+                        data-marker={marker.key}
+                        cx={x + TILE_W - 12 - idx * 11}
                         cy={y + 18}
-                        r={3.75}
-                        fill="#dc2626"
+                        r={marker.r}
+                        fill={marker.fill}
                       />
-                    )}
-                    {isScout && (
-                      <circle
-                        cx={x + TILE_W - (isThreat ? 23 : 12)}
-                        cy={y + 18}
-                        r={3.75}
-                        fill="#f59e0b"
-                      />
-                    )}
-                    {hasSpottedItem && (
-                      <circle
-                        cx={
-                          x +
-                          TILE_W -
-                          (isThreat && isScout ? 34 : isThreat || isScout ? 23 : 12)
-                        }
-                        cy={y + 18}
-                        r={3.5}
-                        fill="#10b981"
-                      />
-                    )}
+                    ))}
                     {/* Location name */}
                     <text
                       x={cx}
@@ -518,6 +580,24 @@ export function MinimalMinimap({
               />
               ของที่พบ
             </span>
+            {hasNpcs && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-sky-400"
+                />
+                NPC
+              </span>
+            )}
+            {hasOwnTraps && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-purple-500"
+                />
+                กับดักของคุณ
+              </span>
+            )}
           </div>
 
           {scoutNoteText && (

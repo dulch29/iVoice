@@ -14,6 +14,7 @@ import {
 } from '@/components/CaseTapeSummary';
 import { PasscodePrompt } from '@/components/PasscodePrompt';
 import { MinimalMinimap } from '@/components/stage/MinimalMinimap';
+import { PvpClashBar } from '@/components/stage/PvpClashBar';
 import { SecretRoleReveal } from '@/components/stage/SecretRoleReveal';
 import { StageActionBar } from '@/components/stage/StageActionBar';
 import { StageHeader } from '@/components/stage/StageHeader';
@@ -47,7 +48,19 @@ import {
 } from '@/lib/storage/options';
 import { unlockEnding } from '@/lib/storage/progress';
 import { getSceneBackgroundImage, isCasualTheme } from '@/stories/registry';
-import type { StoryChoice } from '@/stories/types';
+import type {
+  CastAssignment,
+  PvpClashState,
+  PvpStance,
+  PvpSubmission,
+  StoryChoice,
+} from '@/stories/types';
+
+type RoomWithStageExtension = RoomPublicView & {
+  castAssignments?: CastAssignment[];
+  selfCastId?: string | null;
+  activeClashes?: Record<string, PvpClashState>;
+};
 
 const MAX_INPUT_LENGTH = 500;
 const BASE_POLL_INTERVAL_MS = 2000;
@@ -106,6 +119,10 @@ export function MultiplayerStage({
 }) {
   const [room, setRoom] = useState<RoomPublicView>(initialRoom);
   const [isSubmittingAction, setIsSubmittingAction] = useState(false);
+  const [isSubmittingClash, setIsSubmittingClash] = useState(false);
+  const [optimisticClashSubmissions, setOptimisticClashSubmissions] = useState<
+    Record<string, PvpSubmission>
+  >({});
   const [isForcingResolve, setIsForcingResolve] = useState(false);
   const [confirmForceResolveTurn, setConfirmForceResolveTurn] = useState<
     number | null
@@ -185,6 +202,35 @@ export function MultiplayerStage({
   const gameState = room.gameState;
   const currentTurn = room.currentTurn;
   const isResolving = room.status === 'resolving';
+  const roomExt = room as RoomWithStageExtension;
+  const selfPlayerName = room.players.find((p) => p.isSelf)?.name;
+  const selfCastId =
+    roomExt.selfCastId ??
+    roomExt.castAssignments?.find(
+      (a) =>
+        a.controller === 'human' &&
+        ((playerId && a.playerId === playerId) ||
+          (selfPlayerName && a.playerName === selfPlayerName))
+    )?.castId ??
+    null;
+  const rawActiveClash = selfCastId
+    ? Object.values(roomExt.activeClashes ?? {}).find((c) =>
+        c.participants.includes(selfCastId)
+      ) ?? null
+    : null;
+  const activeClash: PvpClashState | null =
+    rawActiveClash &&
+    selfCastId &&
+    !rawActiveClash.submissions[selfCastId] &&
+    optimisticClashSubmissions[rawActiveClash.clashId]
+      ? {
+          ...rawActiveClash,
+          submissions: {
+            ...rawActiveClash.submissions,
+            [selfCastId]: optimisticClashSubmissions[rawActiveClash.clashId],
+          },
+        }
+      : rawActiveClash;
   const activeRoleKey = room.selfSecretRole
     ? `${room.code}:${room.selfSecretRole.id}:${rematchEpoch}`
     : null;
@@ -538,6 +584,62 @@ export function MultiplayerStage({
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [room.code, room.status, playerId]);
+
+  const handleSubmitClash = useCallback(
+    async (payload: {
+      clashId: string;
+      stance: PvpStance;
+      actionText: string;
+      usedItem?: string;
+    }) => {
+      if (isSubmittingClash) return;
+      engineRef.current?.playPvpStanceCue(payload.stance);
+      setActionError('');
+      setIsSubmittingClash(true);
+      setOptimisticClashSubmissions((prev) => ({
+        ...prev,
+        [payload.clashId]: {
+          stance: payload.stance,
+          actionText: payload.actionText,
+          usedItem: payload.usedItem,
+          submittedAt: Date.now(),
+        },
+      }));
+
+      try {
+        const res = await fetch(
+          `/api/rooms/${encodeURIComponent(room.code)}/clash`,
+          {
+            method: 'POST',
+            headers: {
+              ...getApiHeaders(),
+              'x-ivoice-player': playerId,
+            },
+            body: JSON.stringify(payload),
+          }
+        );
+
+        if (res.status === 401) {
+          clearStoredPasscode();
+          setNeedsPasscode(true);
+          return;
+        }
+
+        if (res.ok) {
+          const data = (await res.json()) as { room?: RoomPublicView };
+          if (data.room) {
+            setRoom(data.room);
+          }
+        }
+        // Graceful fallback while backend Task 2.2 endpoint is pending.
+      } catch {
+        // Keep optimistic submission visible offline / before Task 2.2 lands.
+      } finally {
+        setIsSubmittingClash(false);
+      }
+    },
+    [engineRef, isSubmittingClash, playerId, room.code]
+  );
 
   const submitAction = useCallback(
     async (text: string) => {
@@ -1733,6 +1835,8 @@ export function MultiplayerStage({
                 sceneMap={gameState.worldState.sceneMap}
                 theme={blueprint.theme}
                 companionName={blueprint.companionMode?.name}
+                npcs={blueprint.npcs}
+                selfCastId={selfCastId ?? undefined}
                 defaultExpanded={false}
                 disabled={
                   isSubmittingAction || isResolving || room.selfHasSubmitted
@@ -1847,7 +1951,18 @@ export function MultiplayerStage({
                   </p>
                 )}
 
-                {room.selfHasSubmitted ? (
+                {activeClash && selfCastId && room.status === 'playing' ? (
+                  <PvpClashBar
+                    clash={activeClash}
+                    selfCastId={selfCastId}
+                    inventory={gameState.worldState.inventory}
+                    isSubmitting={isSubmittingClash}
+                    onSubmitClash={handleSubmitClash}
+                    onTickUrgent={(urgent) =>
+                      engineRef.current?.playCrisisTick(urgent)
+                    }
+                  />
+                ) : room.selfHasSubmitted ? (
                   <div className="flex flex-col gap-3 rounded-[2px] border border-border bg-card p-4">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="text-foreground">ส่งการกระทำของคุณแล้ว</span>
@@ -1976,6 +2091,8 @@ export function MultiplayerStage({
                         sceneMap={gameState.worldState.sceneMap}
                         theme={blueprint.theme}
                         companionName={blueprint.companionMode?.name}
+                        npcs={blueprint.npcs}
+                        selfCastId={selfCastId ?? undefined}
                         defaultExpanded
                         disabled={
                           isSubmittingAction || isResolving || room.selfHasSubmitted

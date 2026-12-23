@@ -37,6 +37,24 @@ import {
   STORY_THEME_LABELS,
   type StorySummary,
 } from '@/stories/registry';
+import type {
+  BotArchetype,
+  CastAssignment,
+  PlayableCastMember,
+} from '@/stories/types';
+
+type RoomWithCastView = RoomPublicView & {
+  castAssignments?: CastAssignment[];
+  selfCastId?: string | null;
+};
+
+const BOT_ARCHETYPE_LABELS: Record<BotArchetype, string> = {
+  bold: 'สายบวก',
+  cautious: 'สายระวัง',
+  planner: 'สายวางแผน',
+  schemer: 'สายกับดัก',
+  support: 'สายซัพพอร์ต',
+};
 
 const BUILTIN_SUMMARIES = listStorySummaries();
 const POLL_INTERVAL_MS = 2000;
@@ -73,6 +91,8 @@ function saveNickname(name: string): void {
 export interface MultiplayerLobbyProps {
   initialStoryId?: string;
   initialJoinCode?: string;
+  castAssignmentsOverride?: CastAssignment[];
+  onSelectCast?: (castId: string) => void | Promise<void>;
   onBack: () => void;
   onUnlockAudio: () => Promise<void>;
   onEnterStage: (room: RoomPublicView, playerId: string) => void;
@@ -81,6 +101,8 @@ export interface MultiplayerLobbyProps {
 export function MultiplayerLobby({
   initialStoryId,
   initialJoinCode = '',
+  castAssignmentsOverride,
+  onSelectCast,
   onBack,
   onUnlockAudio,
   onEnterStage,
@@ -99,6 +121,11 @@ export function MultiplayerLobby({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [isTogglingReady, setIsTogglingReady] = useState(false);
+  const [isSelectingCast, setIsSelectingCast] = useState(false);
+  const [optimisticCast, setOptimisticCast] = useState<{
+    roomCode: string;
+    castId: string;
+  } | null>(null);
   const [confirmForceStartCode, setConfirmForceStartCode] = useState<
     string | null
   >(null);
@@ -393,6 +420,50 @@ export function MultiplayerLobby({
     }
   };
 
+  const handleSelectCastMember = async (castId: string) => {
+    if (!room || isSelectingCast) return;
+    setError('');
+    setOptimisticCast({ roomCode: room.code, castId });
+    setIsSelectingCast(true);
+
+    try {
+      if (onSelectCast) {
+        await onSelectCast(castId);
+        return;
+      }
+
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(room.code)}/cast`,
+        {
+          method: 'POST',
+          headers: {
+            ...getApiHeaders(),
+            'x-ivoice-player': playerId,
+          },
+          body: JSON.stringify({ castId }),
+        }
+      );
+
+      if (res.status === 401) {
+        clearStoredPasscode();
+        setNeedsPasscode(true);
+        return;
+      }
+
+      if (res.ok) {
+        const data = (await res.json()) as { room?: RoomPublicView };
+        if (data.room) {
+          setRoom(data.room);
+        }
+      }
+      // Graceful fallback while backend Task 2.2 endpoint is pending: keep optimistic selection.
+    } catch {
+      // Keep optimistic selection usable offline / before Task 2.2 lands.
+    } finally {
+      setIsSelectingCast(false);
+    }
+  };
+
   const handleToggleReady = async () => {
     if (!room || !playerId || isTogglingReady || isStarting) return;
     setError('');
@@ -675,6 +746,142 @@ export function MultiplayerLobby({
                   </div>
                 </div>
               </div>
+
+              {(() => {
+                const playableCast: PlayableCastMember[] =
+                  room.blueprint.playableCast ?? [];
+                if (playableCast.length === 0) return null;
+
+                const roomWithCast = room as RoomWithCastView;
+                const selfPlayer = room.players.find((p) => p.isSelf);
+                const selfName = selfPlayer?.name ?? cleanNickname(nickname);
+                const baseAssignments: CastAssignment[] =
+                  castAssignmentsOverride ??
+                  roomWithCast.castAssignments ??
+                  playableCast.map((member) => ({
+                    castId: member.id,
+                    controller: 'bot' as const,
+                    playerName: member.name,
+                  }));
+
+                const optimisticCastId =
+                  optimisticCast?.roomCode === room.code
+                    ? optimisticCast.castId
+                    : null;
+
+                const serverSelfCastId =
+                  roomWithCast.selfCastId ??
+                  baseAssignments.find(
+                    (a) =>
+                      a.controller === 'human' &&
+                      ((playerId && a.playerId === playerId) ||
+                        (selfName && a.playerName === selfName))
+                  )?.castId ??
+                  null;
+
+                const activeSelfCastId = optimisticCastId ?? serverSelfCastId;
+
+                const nodeLabelById = new Map(
+                  (room.blueprint.initialWorldState.sceneMap?.nodes ?? []).map(
+                    (n) => [n.id, n.label]
+                  )
+                );
+
+                return (
+                  <section
+                    aria-label="เลือกตัวละคร"
+                    data-testid="cast-picker"
+                    className="flex flex-col gap-2.5 border-t border-border/60 pt-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-medium text-foreground">
+                        เลือกตัวละคร
+                      </h3>
+                      <span className="text-[11px] text-muted-foreground">
+                        ช่องที่ว่างบอทจะเล่นแทนอัตโนมัติ
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {playableCast.map((member) => {
+                        const assignment = baseAssignments.find(
+                          (a) => a.castId === member.id
+                        );
+                        const isSelfChoice = activeSelfCastId === member.id;
+                        const isAssignedToSelfOnServer =
+                          assignment?.controller === 'human' &&
+                          ((playerId && assignment.playerId === playerId) ||
+                            (selfName && assignment.playerName === selfName) ||
+                            roomWithCast.selfCastId === member.id);
+                        const isTakenByOther =
+                          !isSelfChoice &&
+                          assignment?.controller === 'human' &&
+                          !isAssignedToSelfOnServer;
+                        const startLabel =
+                          nodeLabelById.get(member.startingNodeId) ??
+                          member.startingNodeId;
+
+                        return (
+                          <button
+                            key={member.id}
+                            type="button"
+                            disabled={isTakenByOther || isSelectingCast}
+                            aria-pressed={isSelfChoice}
+                            data-testid={`cast-card-${member.id}`}
+                            onClick={() => void handleSelectCastMember(member.id)}
+                            className={`flex min-h-[44px] flex-col gap-1.5 rounded-[2px] border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                              isSelfChoice
+                                ? 'border-accent bg-accent/10'
+                                : isTakenByOther
+                                  ? 'cursor-not-allowed border-border/50 bg-zinc-950/60 opacity-70'
+                                  : 'border-border bg-card hover:border-zinc-500'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-sm font-semibold text-foreground">
+                                    {member.name}
+                                  </span>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {BOT_ARCHETYPE_LABELS[member.archetype]}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                  {member.title}
+                                </p>
+                              </div>
+                              {isSelfChoice ? (
+                                <Badge variant="crimson" className="shrink-0">
+                                  คุณ
+                                </Badge>
+                              ) : isTakenByOther ? (
+                                <Badge variant="spotlight" className="shrink-0">
+                                  คนเล่น · {assignment?.playerName}
+                                </Badge>
+                              ) : (
+                                <Badge variant="muted" className="shrink-0">
+                                  บอท
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                              {member.personality}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                              <span>จุดเกิด: {startLabel}</span>
+                              {member.startingItems.length > 0 && (
+                                <span>
+                                  ของ: {member.startingItems.join(', ')}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {!audioUnlocked && (
                 <Button

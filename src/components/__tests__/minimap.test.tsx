@@ -433,4 +433,65 @@ describe('MinimalMinimap, StageHeader visualMode toggle, and options persistence
     expect(svg.textContent).toContain('A');
     expect(svg.textContent).toContain('B');
   });
+
+  it('renders NPC and own armed trap markers while hiding other players traps', () => {
+    const mapWithTraps = makeSceneMap({
+      traps: [
+        {
+          id: 'trap_self',
+          nodeId: 'shack',
+          ownerCastId: 'cast_a',
+          kind: 'alarm',
+          armed: true,
+        },
+        {
+          id: 'trap_other',
+          nodeId: 'entrance',
+          ownerCastId: 'cast_b',
+          kind: 'snare',
+          armed: true,
+        },
+        {
+          id: 'trap_disarmed',
+          nodeId: 'stream',
+          ownerCastId: 'cast_a',
+          kind: 'decoy',
+          armed: false,
+        },
+      ],
+    });
+
+    const { container } = render(
+      <MinimalMinimap
+        sceneMap={mapWithTraps}
+        defaultExpanded
+        selfCastId="cast_a"
+        npcs={[
+          {
+            id: 'npc_trader',
+            name: 'ลุงร้านกาแฟ',
+            nodeId: 'stream',
+            archetype: 'trader',
+            maxTurns: 2,
+          },
+        ]}
+      />
+    );
+
+    const svg = container.querySelector('svg[data-testid="minimap-svg"]')!;
+    expect(svg.querySelectorAll('[data-marker="npc"]')).toHaveLength(1);
+    // Only own armed trap (trap_self) should render; trap_other and trap_disarmed must be hidden
+    expect(svg.querySelectorAll('[data-marker="own-trap"]')).toHaveLength(1);
+    expect(screen.getByText('NPC')).toBeInTheDocument();
+    expect(screen.getByText('กับดักของคุณ')).toBeInTheDocument();
+    expect(svg.textContent).toContain('ลุงร้านกาแฟ (พ่อค้า)');
+    expect(svg.textContent).toContain('กับดักของคุณ: กับดักเสียง');
+    expect(svg.textContent).not.toContain('กับดักขัง');
+  });
+
+  it('hides NPC and own-trap legend entries for legacy stories without npcs or traps', () => {
+    render(<MinimalMinimap sceneMap={makeSceneMap()} defaultExpanded />);
+    expect(screen.queryByText('NPC')).not.toBeInTheDocument();
+    expect(screen.queryByText('กับดักของคุณ')).not.toBeInTheDocument();
+  });
 });

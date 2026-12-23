@@ -37,6 +37,24 @@ import {
   STORY_THEME_LABELS,
   type StorySummary,
 } from '@/stories/registry';
+import type {
+  BotArchetype,
+  CastAssignment,
+  PlayableCastMember,
+} from '@/stories/types';
+
+type RoomWithCastView = RoomPublicView & {
+  castAssignments?: CastAssignment[];
+  selfCastId?: string | null;
+};
+
+const BOT_ARCHETYPE_LABELS: Record<BotArchetype, string> = {
+  bold: 'สายบวก',
+  cautious: 'สายระวัง',
+  planner: 'สายวางแผน',
+  schemer: 'สายกับดัก',
+  support: 'สายซัพพอร์ต',
+};
 
 const BUILTIN_SUMMARIES = listStorySummaries();
 const POLL_INTERVAL_MS = 2000;
@@ -73,6 +91,7 @@ function saveNickname(name: string): void {
 export interface MultiplayerLobbyProps {
   initialStoryId?: string;
   initialJoinCode?: string;
+  onSelectCast?: (castId: string) => void | Promise<void>;
   onBack: () => void;
   onUnlockAudio: () => Promise<void>;
   onEnterStage: (room: RoomPublicView, playerId: string) => void;
@@ -81,6 +100,7 @@ export interface MultiplayerLobbyProps {
 export function MultiplayerLobby({
   initialStoryId,
   initialJoinCode = '',
+  onSelectCast,
   onBack,
   onUnlockAudio,
   onEnterStage,
@@ -99,6 +119,11 @@ export function MultiplayerLobby({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [isTogglingReady, setIsTogglingReady] = useState(false);
+  const [isSelectingCast, setIsSelectingCast] = useState(false);
+  const [optimisticCast, setOptimisticCast] = useState<{
+    roomCode: string;
+    castId: string;
+  } | null>(null);
   const [confirmForceStartCode, setConfirmForceStartCode] = useState<
     string | null
   >(null);
@@ -393,6 +418,50 @@ export function MultiplayerLobby({
     }
   };
 
+  const handleSelectCastMember = async (castId: string) => {
+    if (!room || isSelectingCast) return;
+    setError('');
+    setOptimisticCast({ roomCode: room.code, castId });
+    setIsSelectingCast(true);
+
+    try {
+      if (onSelectCast) {
+        await onSelectCast(castId);
+        return;
+      }
+
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(room.code)}/cast`,
+        {
+          method: 'POST',
+          headers: {
+            ...getApiHeaders(),
+            'x-ivoice-player': playerId,
+          },
+          body: JSON.stringify({ castId }),
+        }
+      );
+
+      if (res.status === 401) {
+        clearStoredPasscode();
+        setNeedsPasscode(true);
+        return;
+      }
+
+      if (res.ok) {
+        const data = (await res.json()) as { room?: RoomPublicView };
+        if (data.room) {
+          setRoom(data.room);
+        }
+      }
+      // Graceful fallback while backend Task 2.2 endpoint is pending: keep optimistic selection.
+    } catch {
+      // Keep optimistic selection usable offline / before Task 2.2 lands.
+    } finally {
+      setIsSelectingCast(false);
+    }
+  };
+
   const handleToggleReady = async () => {
     if (!room || !playerId || isTogglingReady || isStarting) return;
     setError('');
@@ -563,7 +632,7 @@ export function MultiplayerLobby({
         />
       )}
 
-      <section className="relative z-20 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between gap-4 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-6 sm:px-10 sm:pt-6 sm:pb-10">
+      <section className="relative z-20 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-4 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-6 sm:px-10 sm:pt-6 sm:pb-10">
         <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 pb-3">
           <div className="flex items-center gap-2 sm:gap-3">
             <Button
@@ -602,7 +671,7 @@ export function MultiplayerLobby({
           /* Waiting Room View — Editorial 12-col Split */
           <div
             key="lobby-waiting"
-            className="ivoice-panel-enter grid grid-cols-1 gap-8 pb-2 md:grid-cols-12 md:items-end md:gap-10"
+            className="ivoice-panel-enter my-auto grid grid-cols-1 gap-8 py-4 md:grid-cols-12 md:items-start md:gap-10"
           >
             <div className="flex flex-col gap-5 md:col-span-7">
               <div className="flex flex-col gap-1.5">
@@ -675,6 +744,142 @@ export function MultiplayerLobby({
                   </div>
                 </div>
               </div>
+
+              {(() => {
+                const playableCast: PlayableCastMember[] =
+                  room.blueprint.playableCast ?? [];
+                if (playableCast.length === 0) return null;
+
+                const roomWithCast = room as RoomWithCastView;
+                const selfPlayer = room.players.find((p) => p.isSelf);
+                const selfName = selfPlayer?.name ?? cleanNickname(nickname);
+                const baseAssignments: CastAssignment[] =
+                  roomWithCast.castAssignments ??
+                  playableCast.map((member) => ({
+                    castId: member.id,
+                    controller: 'bot' as const,
+                    playerName: member.name,
+                  }));
+
+                const optimisticCastId =
+                  optimisticCast?.roomCode === room.code
+                    ? optimisticCast.castId
+                    : null;
+
+                const serverSelfCastId =
+                  roomWithCast.selfCastId ??
+                  baseAssignments.find(
+                    (a) =>
+                      a.controller === 'human' &&
+                      ((playerId && a.playerId === playerId) ||
+                        (selfName && a.playerName === selfName))
+                  )?.castId ??
+                  null;
+
+                const activeSelfCastId = optimisticCastId ?? serverSelfCastId;
+
+                const nodeLabelById = new Map(
+                  (room.blueprint.initialWorldState.sceneMap?.nodes ?? []).map(
+                    (n) => [n.id, n.label]
+                  )
+                );
+
+                return (
+                  <section
+                    aria-label="เลือกตัวละคร"
+                    data-testid="cast-picker"
+                    className="flex flex-col gap-2.5 border-t border-border/60 pt-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-medium text-foreground">
+                        เลือกตัวละคร
+                      </h3>
+                      <span className="text-[11px] text-muted-foreground">
+                        ว่าง = บอทเล่นแทน
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+                      {playableCast.map((member) => {
+                        const assignment = baseAssignments.find(
+                          (a) => a.castId === member.id
+                        );
+                        const isSelfChoice = activeSelfCastId === member.id;
+                        const isAssignedToSelfOnServer =
+                          assignment?.controller === 'human' &&
+                          ((playerId && assignment.playerId === playerId) ||
+                            (selfName && assignment.playerName === selfName) ||
+                            roomWithCast.selfCastId === member.id);
+                        const isTakenByOther =
+                          !isSelfChoice &&
+                          assignment?.controller === 'human' &&
+                          !isAssignedToSelfOnServer;
+                        const startLabel =
+                          nodeLabelById.get(member.startingNodeId) ??
+                          member.startingNodeId;
+
+                        return (
+                          <button
+                            key={member.id}
+                            type="button"
+                            disabled={isTakenByOther || isSelectingCast}
+                            aria-pressed={isSelfChoice}
+                            data-testid={`cast-card-${member.id}`}
+                            onClick={() => void handleSelectCastMember(member.id)}
+                            className={`flex min-h-[60px] flex-col justify-center gap-0.5 border-l-2 px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                              isSelfChoice
+                                ? 'border-accent bg-accent/12'
+                                : isTakenByOther
+                                  ? 'cursor-not-allowed border-transparent bg-zinc-950/40 opacity-45'
+                                  : 'border-border/60 bg-zinc-950/65 hover:border-zinc-400 hover:bg-zinc-900/75'
+                            }`}
+                          >
+                            <div className="flex items-baseline justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                                {isSelfChoice && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-xs text-accent"
+                                  >
+                                    ▸
+                                  </span>
+                                )}
+                                <span className="text-sm font-semibold text-foreground">
+                                  {member.name}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {BOT_ARCHETYPE_LABELS[member.archetype]}
+                                </span>
+                              </div>
+                              {isSelfChoice ? (
+                                <span className="shrink-0 text-xs font-medium text-accent">
+                                  คุณ
+                                </span>
+                              ) : isTakenByOther ? (
+                                <span className="shrink-0 text-[11px] text-muted-foreground">
+                                  คนเล่น · {assignment?.playerName}
+                                </span>
+                              ) : (
+                                <span className="shrink-0 text-xs text-zinc-500">
+                                  บอท
+                                </span>
+                              )}
+                            </div>
+                            <p className="line-clamp-1 text-xs text-zinc-300">
+                              {member.personality}
+                            </p>
+                            <p className="truncate text-[11px] text-muted-foreground">
+                              {startLabel}
+                              {member.startingItems.length > 0
+                                ? ` · ${member.startingItems.join(', ')}`
+                                : ''}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {!audioUnlocked && (
                 <Button

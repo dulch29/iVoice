@@ -70,6 +70,30 @@ export interface CastAssignment {
   2. Bot ทำ **Catalyst Event ข้ามโซน** (เช่น จุดพลุดึงความสนใจศัตรู, เปิดไฟให้ทางโล่ง)
 - **Auto-Fallback เมื่อคนหลุด (`HOST_STALE_MS = 45_000`):** ถ้า `lastHeartbeatAt` ของผู้เล่นคนขาดเกิน `45s` ใน `room-store.ts` ให้สลับ `controller` เป็น `'bot'` อัตโนมัติตาม `archetype` ของตัวละครนั้น เกมจึงเดินต่อได้ไม่ค้าง (และดึงคืนได้เมื่อผู้เล่น reconnect)
 
+### 1.4 NPC ประจำฉาก (`StoryNpc`)
+
+แยกจาก `playableCast` (3–4 ตัว) อย่างชัดเจน — แต่ละ Story กำหนด NPC ประจำจุดหรือโผล่ตามจังหวะประมาณ **2–4 ตัว** โดยไม่เดินมั่วเองทั่วแมพ:
+
+```ts
+export type NpcArchetype = 'trader' | 'informant' | 'trickster';
+
+export interface StoryNpc {
+  id: string;
+  name: string;
+  nodeId: string;                 // ประจำจุดบน sceneMap (ไม่ roam เอง)
+  archetype: NpcArchetype;        // trader = แลกของ, informant = บอกใบ้, trickster = ตัวหลอก
+  maxTurns: 1 | 2;                // คุยสั้นจบไว กันยืนคุยแช่เปลืองเวลา/Token
+  stockItems?: string[];          // ล็อกของที่มีจริง ห้าม AI เสกของนอกบท
+  knownClues?: string[];          // ล็อกข้อมูลที่รู้จริง
+  trapEffect?: 'snare' | 'alarm' | 'steal_1_item'; // สำหรับ trickster
+  voiceSpeakerId?: SpeakerId;
+}
+```
+
+- **Zero-LLM Idle Rule (`0 Token`):** เมื่อไม่มีผู้เล่นคนอยู่ใน `nodeId` เดียวกับ NPC ให้ NPC อยู่นิ่ง ไม่อัปเดตและไม่เรียก LLM
+- **Inline Director Narration:** เมื่อผู้เล่นเดินไปเจอและคุย ระบบส่งข้อมูล NPC (`stockItems`, `knownClues`, `trapEffect`) เข้าในเทิร์นเดียวกับ Director ปกติ ไม่ยิง LLM แยก
+- **Turn Cap & Locked Inventory:** จำกัดการคุย `1–2` รอบต่อการเจอ แล้วตัดจบให้เดินต่อ และโค้ดตรวจสิทธิ์ก่อนแจก/แลกของตาม `stockItems` ทุกครั้ง
+
 ---
 
 ## 2. PvP Counter-Play & Trap Rules (`0 Token` Rule Engine)
@@ -165,7 +189,7 @@ export interface PvpVerdict {
 
 | ไฟล์ / โมดูล | สถานะ | หน้าที่และการต่อยอด |
 | --- | --- | --- |
-| [src/stories/types.ts](../src/stories/types.ts) | มีฐานอยู่แล้ว | เพิ่ม `BotArchetype`, `PlayableCastMember`, `CastAssignment`, `SceneMapTrap`, `PvpClashState`, `PvpVerdict` (ใช้ `playerPositions`, `CrisisEvent`, `PartySkill` เดิม) |
+| [src/stories/types.ts](../src/stories/types.ts) | มีฐานอยู่แล้ว | เพิ่ม `BotArchetype`, `PlayableCastMember`, `CastAssignment`, `NpcArchetype`, `StoryNpc`, `SceneMapTrap`, `PvpClashState`, `PvpVerdict` (ใช้ `playerPositions`, `CrisisEvent`, `PartySkill` เดิม) |
 | [src/lib/story/scene-map.ts](../src/lib/story/scene-map.ts) | มีฐานอยู่แล้ว | เพิ่มการจัดการ `traps[]` และฟังก์ชัน `getZoneGroups(playerPositions)` จัดกลุ่มผู้เล่นตาม `nodeId` |
 | [src/lib/story/action-normalizer.ts](../src/lib/story/action-normalizer.ts) | มีฐานอยู่แล้ว | เพิ่ม length cap (`<= 120`), outcome-clause stripping, intent tagging (`<player_attempt>`) และ `classifyPvpStance()` |
 | [src/lib/story/game-mechanics.ts](../src/lib/story/game-mechanics.ts) | มีฐานอยู่แล้ว | นำ `PartySkill` + `rollPartyOutcomes()` มาใช้เป็น tie-breaker และออก `ENGINE_VERDICT` |
@@ -180,7 +204,7 @@ export interface PvpVerdict {
 ## 5. แผนลงมือพัฒนาแบบแบ่งเฟส (หลังอนุมัติ)
 
 1. **Phase 1 — Core Rule Engines (`0 Token` + Unit Tests):**
-   - เพิ่ม types ใน `src/stories/types.ts`
+   - เพิ่ม types ใน `src/stories/types.ts` (รวม `StoryNpc` และ `NpcArchetype`)
    - สร้าง `src/lib/story/bot-simulator.ts` และ `src/lib/story/pvp-engine.ts`
    - อัปเกรด `src/lib/story/action-normalizer.ts` (Layer 1 Anti-God-Modding) และ `src/lib/story/scene-map.ts` (`traps[]` + `getZoneGroups`)
    - เขียน unit test ครอบคลุม Counter-Play, Bot utility, Range/Inventory check และ Outcome stripping

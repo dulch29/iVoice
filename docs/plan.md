@@ -16,6 +16,27 @@
 
 ---
 
+## Team Assignment & Parallel Tracks (แบ่งงานทีม 3 คน)
+
+### Step 0 — Shared Contract (ทำก่อน ~30 นาทีแล้ว merge เข้า `master`)
+- **D.Fuhror:** เคลียร์ `stash@{0}` และทำ **Task 1.1 (`src/stories/types.ts`)** → merge เข้า `master` ก่อน เพื่อให้ทุกคนแตก branch จาก type ชุดเดียวกันโดยไม่ชนกัน
+
+### ตารางแบ่งสายงานขนาน (Branch & File Ownership — ไม่ชนไฟล์กัน)
+
+| คนรับผิดชอบ | Branch แนะนำ | งานในแผน | ไฟล์ที่ถือ (Ownership) |
+| --- | --- | --- | --- |
+| **D.Fuhror** *(Backend / AI / TTS)* | `feat/split-party-director` | Task 2.1, 2.2, 3.1, 3.2 | `src/lib/multiplayer/types.ts`, `src/lib/multiplayer/room-store.ts`, `src/app/api/rooms/**`, `src/lib/ai/director.ts`, `src/lib/ai/tts.ts` |
+| **phanawit** *(Rules / Combat / Story)* | `feat/cast-pvp-rules-story` | Task 1.2, 1.3, 1.4, 1.5, 4.1 | `src/lib/story/scene-map.ts`, `src/lib/story/action-normalizer.ts`, `src/lib/story/bot-simulator.ts`, `src/lib/story/pvp-engine.ts`, Pilot Story + `src/stories/registry.ts` + unit tests |
+| **dendill3** *(UI / HUD / Audio / E2E)* | `feat/cast-lobby-pvp-ui` | Task 2.3, 4.2 | `src/components/MultiplayerLobby.tsx`, `src/components/MultiplayerStage.tsx`, `src/components/stage/**` (`MinimalMinimap.tsx`), `src/lib/audio/soundscape.ts`, Playwright E2E |
+
+### ลำดับการ Merge กัน Conflict
+1. **D.Fuhror** merge `src/stories/types.ts` (Task 1.1) → ทั้ง 3 คน `git pull` แล้วแตก branch ทำขนานกันได้เลย *(dendill3 ใช้ mock จาก `types.ts` ปั้น UI รอได้ทันทีไม่ต้องรอ API)*
+2. **phanawit** merge Rule Engines (Task 1.2–1.5) → **D.Fuhror** ดึงไปเชื่อมต่อใน `room-store.ts` และ `director.ts`
+3. **D.Fuhror** merge Backend + Director + TTS (Task 2.1, 2.2, 3.1, 3.2) → **dendill3** เสียบ API จริงเข้า UI
+4. **phanawit** (Task 4.1 Pilot Story) + **dendill3** (Task 2.3 UI + Task 4.2 E2E) merge ปิดรอบ → รัน Full Verification Gate ครบทุกคำสั่ง
+
+---
+
 ## Phase 1 — Core Types & Zero-Token Rule Engines (Pure TS + Unit Tests)
 
 > เป้าหมาย: สร้างกฎเกมทั้งหมดที่ทำงานด้วยโค้ด (`0 Token`) และเทสต์ผ่าน 100% ก่อนแตะ API/UI

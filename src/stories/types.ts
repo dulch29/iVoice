@@ -145,12 +145,112 @@ export interface PlayerActionOutcome {
   comboWith?: string;
 }
 
+export type BotArchetype =
+  | 'bold'
+  | 'cautious'
+  | 'planner'
+  | 'schemer'
+  | 'support';
+
+export interface CastSecretGoal {
+  id: string;
+  title: string;
+  description: string;
+  /** รูปแบบเงื่อนไขที่โค้ดตรวจได้จริง (0 Token) เช่น "trigger_trap_at:exit_gate" */
+  winCondition: string;
+  allowsPvp: boolean;
+}
+
+export interface PlayableCastMember {
+  id: string;
+  name: string;
+  title: string;
+  personality: string;
+  archetype: BotArchetype;
+  startingNodeId: string;
+  startingItems: string[];
+  skill: PartySkill;
+  secretGoal?: CastSecretGoal;
+  voiceSpeakerId?: SpeakerId;
+}
+
+export interface CastAssignment {
+  castId: string;
+  controller: 'human' | 'bot';
+  playerId?: string;
+  playerName: string;
+  lastHeartbeatAt?: number;
+  switchedToBotAt?: number;
+}
+
+export type NpcArchetype = 'trader' | 'informant' | 'trickster';
+
+export type NpcTrapEffect = 'snare' | 'alarm' | 'steal_1_item';
+
+export interface StoryNpc {
+  id: string;
+  name: string;
+  nodeId: string;
+  archetype: NpcArchetype;
+  maxTurns: 1 | 2;
+  stockItems?: string[];
+  knownClues?: string[];
+  trapEffect?: NpcTrapEffect;
+  voiceSpeakerId?: SpeakerId;
+}
+
+export type TrapKind = 'alarm' | 'snare' | 'decoy';
+
+export type PvpStance = 'rush' | 'stealth' | 'trap';
+
+export type PvpPenalty =
+  | 'stun_1_turn'
+  | 'drop_1_item'
+  | 'noise_spike'
+  | 'pushed_back';
+
+export interface SceneMapTrap {
+  id: string;
+  nodeId: string;
+  ownerCastId: string;
+  kind: TrapKind;
+  armed: boolean;
+  counterItem?: string;
+}
+
+export interface PvpSubmission {
+  stance: PvpStance;
+  actionText: string;
+  usedItem?: string;
+  submittedAt: number;
+}
+
+export interface PvpClashState {
+  clashId: string;
+  nodeId: string;
+  participants: string[];
+  submissions: Record<string, PvpSubmission>;
+  deadlineAt: number;
+}
+
+export interface PvpVerdict {
+  clashId: string;
+  nodeId: string;
+  winnerCastId: string | 'draw';
+  loserCastId?: string;
+  loserPenalty?: PvpPenalty;
+  itemConsumed?: string[];
+  triggeredTrapId?: string;
+  facts: string[];
+}
+
 export interface SceneMapState {
   currentNodeId: string;
   nodes: SceneMapNode[];
   edges: SceneMapEdge[];
   items: SceneMapItem[];
   playerPositions?: Record<string, string>;
+  traps?: SceneMapTrap[];
   threatNodeId?: string;
   scoutNodeId?: string;
   scoutNote?: string;
@@ -332,6 +432,8 @@ export interface StoryBlueprint {
   truthSheet: string;
   initialWorldState: WorldState;
   cast: Record<SpeakerId, CastMember>;
+  playableCast?: PlayableCastMember[];
+  npcs?: StoryNpc[];
   beats: StoryBeat[];
   endings: StoryEnding[];
   openingTurn: DirectorTurnResponse;

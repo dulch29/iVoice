@@ -42,11 +42,11 @@
 > เป้าหมาย: สร้างกฎเกมทั้งหมดที่ทำงานด้วยโค้ด (`0 Token`) และเทสต์ผ่าน 100% ก่อนแตะ API/UI
 
 ### Task 1.1: เพิ่ม Types ใน [src/stories/types.ts](../src/stories/types.ts)
-- [ ] เพิ่ม `BotArchetype` (`'bold' | 'cautious' | 'planner' | 'schemer' | 'support'`)
-- [ ] เพิ่ม `CastSecretGoal`, `PlayableCastMember`, `CastAssignment`
-- [ ] เพิ่ม `NpcArchetype` (`'trader' | 'informant' | 'trickster'`), `StoryNpc` (`maxTurns: 1 | 2`, `stockItems`, `knownClues`, `trapEffect`, `voiceSpeakerId`)
-- [ ] เพิ่ม `TrapKind` (`'alarm' | 'snare' | 'decoy'`), `PvpStance` (`'rush' | 'stealth' | 'trap'`), `SceneMapTrap`, `PvpClashState`, `PvpVerdict`
-- [ ] ผูกเป็น **optional fields** บน `StoryBlueprint` (`playableCast?`, `npcs?`) และ `SceneMapState` (`traps?`) เพื่อให้ 5 เรื่องเดิมทำงานต่อได้ 100% โดยไม่พัง
+- [x] เพิ่ม `BotArchetype` (`'bold' | 'cautious' | 'planner' | 'schemer' | 'support'`)
+- [x] เพิ่ม `CastSecretGoal`, `PlayableCastMember`, `CastAssignment`
+- [x] เพิ่ม `NpcArchetype` (`'trader' | 'informant' | 'trickster'`), `StoryNpc` (`maxTurns: 1 | 2`, `stockItems`, `knownClues`, `trapEffect`, `voiceSpeakerId`)
+- [x] เพิ่ม `TrapKind` (`'alarm' | 'snare' | 'decoy'`), `PvpStance` (`'rush' | 'stealth' | 'trap'`), `SceneMapTrap`, `PvpClashState`, `PvpVerdict`
+- [x] ผูกเป็น **optional fields** บน `StoryBlueprint` (`playableCast?`, `npcs?`) และ `SceneMapState` (`traps?`) เพื่อให้ 5 เรื่องเดิมทำงานต่อได้ 100% โดยไม่พัง
 
 ### Task 1.2: ขยาย [src/lib/story/scene-map.ts](../src/lib/story/scene-map.ts) + Unit Tests
 - [ ] เพิ่ม `getZoneGroups(playerPositions)` จัดกลุ่มตัวละครตาม `nodeId` (ใช้ทำ Zone-Grouped Batching)

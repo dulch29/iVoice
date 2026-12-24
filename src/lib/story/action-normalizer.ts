@@ -1,3 +1,5 @@
+import type { BotArchetype, PvpStance } from '@/stories/types';
+
 const THAI_ACTION_VERBS = [
   'ต่อย',
   'ชก',
@@ -90,4 +92,105 @@ export function pickBestSpeechAlternative(alternatives: string[]): string {
   );
 
   return actionMatch ?? cleaned[0];
+}
+
+// ---------------------------------------------------------------------------
+// Anti-God-Modding Layer 1 (Task 1.3): players state intent, the engine rules
+// ---------------------------------------------------------------------------
+
+export const MAX_ACTION_LENGTH = 120;
+
+/** Keeps player input short so it cannot smuggle in an essay of instructions. */
+export function capActionLength(text: string, max = MAX_ACTION_LENGTH): string {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : chars.slice(0, max).join('').trimEnd();
+}
+
+/**
+ * Words that describe a result rather than an attempt. Matching starts a
+ * "claim" clause that is dropped from what the engine judges.
+ */
+const OUTCOME_CLAIM =
+  /โดนเข้า|โดนเต็ม|โดนจัง|เข้าเป้า|กระเด็น|สลบ|หมดสติ|ตายทันที|ตายคาที่|ตายเลย|ตายไป|ล้มลง|ล้มคว่ำ|ล้มหงาย|ชนะเลย|ชนะแล้ว|ชนะทันที|แพ้ไป|แพ้เลย|ยอมแพ้|ของ(?:หล่น|ร่วง)|ทำอะไรไม่ได้|ขยับไม่ได้|เจ็บหนัก|บาดเจ็บสาหัส|หนีไม่รอด|ไม่รอด|สำเร็จ(?:เลย|แล้ว|ทันที)/;
+/** Clause connectors that usually introduce the claimed result. */
+const CLAIM_CONNECTOR = /(?:แล้ว(?:ก็)?|จน(?:ทำให้)?|ทำให้|และ|ซึ่ง)/g;
+
+/**
+ * Splits off clauses that claim an outcome. "ต่อยหน้า A แล้วโดนเข้าอย่างจัง
+ * A กระเด็นไปเลย" keeps "ต่อยหน้า A" as the intent; the rest is returned as
+ * claims for logging. Intent is empty when the whole line was a claim.
+ */
+export function stripOutcomeClaims(text: string): { intent: string; claims: string[] } {
+  const trimmed = text.trim();
+  const match = OUTCOME_CLAIM.exec(trimmed);
+  if (!match) return { intent: trimmed, claims: [] };
+
+  // Back up to the start of the clause that holds the claim: the last
+  // connector before it, otherwise the last space, otherwise the whole line
+  const before = trimmed.slice(0, match.index);
+  const connectors = [...before.matchAll(CLAIM_CONNECTOR)];
+  const lastConnector = connectors.at(-1)?.index;
+  const lastSpace = before.search(/\s\S*$/);
+  let cut = lastConnector ?? (lastSpace >= 0 ? lastSpace : 0);
+  // "หยิบไม้แล้วตีหัวมันสลบ": the clause after the connector is still an
+  // action, so only the claim word itself is dropped
+  const clause = before.slice(cut);
+  if (THAI_ACTION_VERBS.some((verb) => clause.includes(verb)) || RUSH_WORDS.test(clause)) {
+    cut = match.index;
+  }
+
+  const intent = trimmed.slice(0, cut).trim();
+  return { intent, claims: [trimmed.slice(cut).trim()] };
+}
+
+const TRAP_WORDS = /กับดัก|วางดัก|ดักรอ|ดักไว้|ดักทาง|ซุ่ม|ล่อให้|ล่อมัน|วางเชือก|ขึงเชือก/;
+const STEALTH_WORDS = /ย่อง|อ้อม|แอบ|ลอบ|หลบ|ซ่อน|หมอบ|เงียบ|ถอย|หนี|เลี่ยง/;
+const RUSH_WORDS = /ต่อย|ชก|ถีบ|เตะ|ทุบ|ตี|ฟาด|บุก|พุ่ง|ชาร์จ|ทะลวง|กระแทก|ผลัก|ดัน|ปล้ำ|จู่โจม|โจมตี|วิ่งเข้า|ฝ่า/;
+
+/**
+ * Reads a PvP stance from what the player said. Trap words win over stealth
+ * ("แอบวางกับดัก" is a trap), stealth over rush. Null when nothing matches.
+ */
+export function classifyPvpStance(text: string): PvpStance | null {
+  if (TRAP_WORDS.test(text)) return 'trap';
+  if (STEALTH_WORDS.test(text)) return 'stealth';
+  if (RUSH_WORDS.test(text)) return 'rush';
+  return null;
+}
+
+/** Stance used when a character does not answer a clash in time. */
+export function defaultStanceFor(archetype?: BotArchetype): PvpStance {
+  if (archetype === 'bold') return 'rush';
+  if (archetype === 'schemer') return 'trap';
+  return 'stealth';
+}
+
+function escapeTagValue(value: string): string {
+  return value.replace(/[<>&"]/g, (ch) =>
+    ch === '<' ? '‹' : ch === '>' ? '›' : ch === '&' ? 'และ' : "'"
+  );
+}
+
+/**
+ * Wraps a player's intent for the director. Angle brackets are neutralised so
+ * a player cannot close the tag or forge an <engine_verdict>.
+ */
+export function formatPlayerAttemptTag(
+  actor: string,
+  stance: PvpStance | null,
+  intentText: string
+): string {
+  const stanceAttr = stance ? ` stance="${stance}"` : '';
+  return `<player_attempt actor="${escapeTagValue(actor)}"${stanceAttr}>${escapeTagValue(intentText)}</player_attempt>`;
+}
+
+/** Full Layer 1 pass: clean, cap, strip claims, classify and tag. */
+export function normalizePlayerIntent(
+  actor: string,
+  raw: string
+): { intent: string; claims: string[]; stance: PvpStance | null; tag: string } {
+  const cleaned = capActionLength(normalizeVoiceActionText(raw));
+  const { intent, claims } = stripOutcomeClaims(cleaned);
+  const stance = classifyPvpStance(intent);
+  return { intent, claims, stance, tag: formatPlayerAttemptTag(actor, stance, intent) };
 }

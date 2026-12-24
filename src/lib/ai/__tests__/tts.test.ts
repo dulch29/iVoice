@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
@@ -53,7 +54,9 @@ import {
 } from '../elevenlabs-keys';
 import { getOrderedGeminiKeys, resetGeminiKeysForTests } from '../gemini-keys';
 import {
+  getStaticTtsCacheKey,
   prewarmFirstSegmentTts,
+  prewarmStaticClip,
   resetTtsStateForTests,
   synthesizeSpeech,
 } from '../tts';
@@ -1018,6 +1021,74 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       const instructions = String(openAiBody.instructions ?? '');
       expect(instructions).toContain('comedy');
       expect(instructions).not.toContain('terrified');
+    });
+  });
+
+  describe('static clip pre-cache & free-first routing', () => {
+    it('generates deterministic static cache keys for zone enter, countdown, and NPC greetings', () => {
+      const k1 = getStaticTtsCacheKey({
+        kind: 'zone_enter',
+        storyId: 'signal-lockdown',
+        targetId: 'gate_a',
+        speaker: 'narrator',
+        text: 'คุณมาถึงประตูเมืองแล้ว',
+      });
+      const k2 = getStaticTtsCacheKey({
+        kind: 'zone_enter',
+        storyId: 'signal-lockdown',
+        targetId: 'gate_a',
+        speaker: 'narrator',
+        text: '  คุณมาถึงประตูเมืองแล้ว  ',
+      });
+      const k3 = getStaticTtsCacheKey({
+        kind: 'npc_greeting',
+        storyId: 'signal-lockdown',
+        targetId: 'npc_trader',
+        speaker: 'mint',
+        text: 'มีของมาแลกไหม',
+      });
+
+      expect(k1).toBe(k2);
+      expect(k1).toContain('static:v1:zone_enter:signal-lockdown:gate_a:narrator:');
+      expect(k3).not.toBe(k1);
+    });
+
+    it('routes preferFreeTts clips to Edge/free pipeline without burning ElevenLabs when no BYOK key is set', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-server-key';
+      process.env.GEMINI_API_KEY = 'gem-server-key';
+      mockEdgeToStream.mockImplementationOnce(() => ({
+        audioStream: Readable.from([Buffer.from([1, 2, 3, 4])]),
+      }));
+
+      const staticCacheKey = getStaticTtsCacheKey({
+        kind: 'clash_countdown',
+        storyId: 'signal-lockdown',
+        targetId: 'default',
+        text: 'เหลือเวลาสิบห้าวินาที!',
+      });
+
+      const res = await synthesizeSpeech({
+        storyId: 'signal-lockdown',
+        speaker: 'narrator',
+        mood: 'panic',
+        deliveryNote: 'เร่งด่วน',
+        text: 'เหลือเวลาสิบห้าวินาที!',
+        staticCacheKey,
+        preferFreeTts: true,
+      });
+
+      expect(res?.provider).toBe('edge');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(mockGenerateContent).not.toHaveBeenCalled();
+
+      // Returning key from prewarmStaticClip works safely even without local/BYOK keys
+      const returnedKey = prewarmStaticClip({
+        kind: 'npc_greeting',
+        storyId: 'signal-lockdown',
+        targetId: 'npc_1',
+        text: 'สวัสดีนักเดินทาง',
+      });
+      expect(returnedKey).toContain('static:v1:npc_greeting:signal-lockdown:npc_1:narrator:');
     });
   });
 });

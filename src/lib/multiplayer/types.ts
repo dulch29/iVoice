@@ -1,7 +1,10 @@
 import type {
+  CastAssignment,
   DirectorTurnResponse,
   GameState,
   PartySkill,
+  PvpClashState,
+  PvpVerdict,
   SecretWhisper,
   StoryBlueprint,
 } from '@/stories/types';
@@ -56,6 +59,7 @@ export interface PendingAction {
   playerName: string;
   text: string;
   submittedAt: number;
+  nodeId?: string;
 }
 
 export interface RoomTranscriptEntry {
@@ -101,6 +105,18 @@ export interface MultiplayerRoom {
   suspectVotes?: Record<string, string>;
   /** History of what each player secretly submitted per turn (revealed only when ended). */
   actionTimeline?: ActionTimelineEntry[];
+  /** Cast assignments for playableCast (human/bot + disconnect fallback). */
+  castAssignments?: CastAssignment[];
+  /** Zone-grouped pending actions keyed by nodeId for independent clock resolution. */
+  pendingActionsByZone?: Record<string, PendingAction[]>;
+  /** Active simultaneous 15s PvP clashes keyed by clashId. */
+  activeClashes?: Record<string, PvpClashState>;
+  /** Latest resolved PvP verdict for director narration/UI display. */
+  lastPvpVerdict?: PvpVerdict | null;
+  /** Number of dialogue turns consumed per NPC id. */
+  npcTurnsUsed?: Record<string, number>;
+  /** Per-zone turn version counters for split-party independent clocks. */
+  zoneTurnVersions?: Record<string, number>;
   turnVersion: number;
   pendingActions: Record<string, PendingAction>;
   lastTurnActions: RoomActionSummary[];
@@ -118,6 +134,7 @@ export interface RoomPublicPlayer {
   isSelf: boolean;
   suspectVotes?: number;
   partySkill?: PartySkill | null;
+  castId?: string | null;
 }
 
 export interface RoomPublicView {
@@ -152,5 +169,10 @@ export interface RoomPublicView {
   pendingActionSummaries: RoomActionSummary[];
   lastTurnActions: RoomActionSummary[];
   transcript: RoomTranscriptEntry[];
+  castAssignments?: CastAssignment[];
+  pendingActionsByZone?: Record<string, RoomActionSummary[]>;
+  activeClashes?: Record<string, PvpClashState>;
+  lastPvpVerdict?: PvpVerdict | null;
+  npcTurnsUsed?: Record<string, number>;
   updatedAt: number;
 }

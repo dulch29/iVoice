@@ -4,10 +4,13 @@ import {
   castSuspectVote,
   getRoom,
   leaveRoom,
+  openPvpClash,
   rematchRoom,
   resolveRoomTurn,
   RoomError,
+  selectCastMember,
   startRoom,
+  submitClashAction,
   toggleRoomReady,
 } from '@/lib/multiplayer/room-store';
 import {
@@ -24,10 +27,27 @@ const ROOM_POLL_HEADERS = {
 };
 
 const RoomControlSchema = z.object({
-  action: z.enum(['start', 'ready', 'resolve', 'rematch', 'leave', 'vote']),
+  action: z.enum([
+    'start',
+    'ready',
+    'resolve',
+    'rematch',
+    'leave',
+    'vote',
+    'select_cast',
+    'open_clash',
+    'clash_action',
+  ]),
   playerId: z.string().trim().min(8).max(64).optional(),
   timeoutAction: z.string().trim().max(300).optional(),
   targetPublicId: z.string().trim().max(32).nullable().optional(),
+  castId: z.string().trim().min(1).max(64).optional(),
+  nodeId: z.string().trim().min(1).max(64).optional(),
+  participants: z.array(z.string().trim().min(1).max(64)).min(2).max(6).optional(),
+  clashId: z.string().trim().min(1).max(80).optional(),
+  stance: z.enum(['rush', 'stealth', 'trap']).optional(),
+  actionText: z.string().trim().min(1).max(120).optional(),
+  usedItem: z.string().trim().min(1).max(80).optional(),
 });
 
 function extractPlayerId(request: Request, bodyPlayerId?: string): string {
@@ -117,6 +137,7 @@ export async function POST(
         const room = await resolveRoomTurn(code, playerId, {
           force: true,
           timeoutAction: parsed.data.timeoutAction,
+          zoneNodeId: parsed.data.nodeId,
         });
         return NextResponse.json({ room });
       }
@@ -135,6 +156,49 @@ export async function POST(
           parsed.data.targetPublicId ?? null
         );
         return NextResponse.json({ room });
+      }
+      case 'select_cast': {
+        if (!parsed.data.castId) {
+          return NextResponse.json(
+            { error: 'กรุณาระบุตัวละครที่ต้องการเลือก', code: 'MISSING_CAST_ID' },
+            { status: 400 }
+          );
+        }
+        const room = await selectCastMember(code, playerId, parsed.data.castId);
+        return NextResponse.json({ room });
+      }
+      case 'open_clash': {
+        if (!parsed.data.nodeId || !parsed.data.participants) {
+          return NextResponse.json(
+            { error: 'ต้องระบุโซนและผู้ปะทะอย่างน้อย 2 ตัวละคร', code: 'INVALID_CLASH' },
+            { status: 400 }
+          );
+        }
+        const result = await openPvpClash(code, playerId, {
+          nodeId: parsed.data.nodeId,
+          participants: parsed.data.participants,
+          clashId: parsed.data.clashId,
+        });
+        return NextResponse.json(result);
+      }
+      case 'clash_action': {
+        if (
+          !parsed.data.clashId ||
+          !parsed.data.stance ||
+          !parsed.data.actionText
+        ) {
+          return NextResponse.json(
+            { error: 'ข้อมูลการส่งท่าปะทะไม่ครบถ้วน', code: 'INVALID_CLASH_ACTION' },
+            { status: 400 }
+          );
+        }
+        const result = await submitClashAction(code, playerId, {
+          clashId: parsed.data.clashId,
+          stance: parsed.data.stance,
+          actionText: parsed.data.actionText,
+          usedItem: parsed.data.usedItem,
+        });
+        return NextResponse.json(result);
       }
     }
   } catch (error) {

@@ -93,15 +93,15 @@ npm test
 > เป้าหมาย: เล่น Solo / Partial Co-op / Full Co-op ได้จริงด้วยข้อมูลชุดเดียว, แยกสายไม่ต้องรอเทิร์นกัน, และมี UI มินิมอลแบบ Audio-First
 
 ### Task 2.1: อัปเกรด [src/lib/multiplayer/types.ts](../src/lib/multiplayer/types.ts) & [src/lib/multiplayer/room-store.ts](../src/lib/multiplayer/room-store.ts)
-- [ ] เพิ่ม `castAssignments: CastAssignment[]` (เลือกสวมบท, บอทเติมช่องว่างที่เหลืออัตโนมัติ)
-- [ ] เพิ่ม **Disconnect Auto-Fallback (`HOST_STALE_MS = 45_000`)**: `lastHeartbeatAt` ขาดเกิน 45 วิ → สลับเป็น `'bot'` และดึงคืนเป็น `'human'` ได้เมื่อ reconnect
-- [ ] แยก `pendingActions` เป็น **Zone-Grouped (`Record<string, PendingAction[]>`)** เพื่อทำ **Independent Clock** (โซนหนึ่งเดินเรื่องได้เลยไม่ต้องรออีกโซน)
-- [ ] เพิ่ม `activeClashes: Record<string, PvpClashState>` พร้อม timeout `15s` (หมดเวลาใช้ท่าเริ่มต้นตาม `archetype` หรือ `stealth`)
-- [ ] เพิ่ม `npcTurnsUsed: Record<string, number>` เพื่อคุม `maxTurns` ต่อการเจอ
+- [x] เพิ่ม `castAssignments: CastAssignment[]` (เลือกสวมบท, บอทเติมช่องว่างที่เหลืออัตโนมัติ)
+- [x] เพิ่ม **Disconnect Auto-Fallback (`HOST_STALE_MS = 45_000`)**: `lastHeartbeatAt` ขาดเกิน 45 วิ → สลับเป็น `'bot'` และดึงคืนเป็น `'human'` ได้เมื่อ reconnect
+- [x] แยก `pendingActions` เป็น **Zone-Grouped (`Record<string, PendingAction[]>`)** เพื่อทำ **Independent Clock** (โซนหนึ่งเดินเรื่องได้เลยไม่ต้องรออีกโซน)
+- [x] เพิ่ม `activeClashes: Record<string, PvpClashState>` พร้อม timeout `15s` (หมดเวลาใช้ท่าเริ่มต้นตาม `archetype` หรือ `stealth`)
+- [x] เพิ่ม `npcTurnsUsed: Record<string, number>` เพื่อคุม `maxTurns` ต่อการเจอ
 
 ### Task 2.2: Room API Routes (`src/app/api/rooms/...`)
-- [ ] เพิ่ม/ขยาย endpoint สำหรับ: เลือกตัวละคร (`castId`), ส่งแอคชั่นแบบระบุ `nodeId`, และส่ง Blind Action เข้า `activeClashes`
-- [ ] คง rate-limit, access code guard และ CAS update เดิมไว้ครบ
+- [x] เพิ่ม/ขยาย endpoint สำหรับ: เลือกตัวละคร (`castId`), ส่งแอคชั่นแบบระบุ `nodeId`, และส่ง Blind Action เข้า `activeClashes`
+- [x] คง rate-limit, access code guard และ CAS update เดิมไว้ครบ
 
 ### Task 2.3: Lean Audio-First UI & Instant SFX
 - [ ] ยึดแนวทางธีม Dark Zinc + crimson accent (`#B91C1C`) แบบ flat 1px border ตาม `.agent/rules/ivoice.md`
@@ -126,19 +126,19 @@ npm run build
 > เป้าหมาย: คุมต้นทุน LLM (`~0.2–0.8 บาท/เกม`) + TTS และป้องกัน AI เผลอคล้อยตามการพิมพ์โกง
 
 ### Task 3.1: อัปเกรด [src/lib/ai/director.ts](../src/lib/ai/director.ts)
-- [ ] เพิ่ม `generateZoneTurn()` รองรับ `zoneGroup`, `nearbyBotEvents`, `activeNpc` (Inline Narration — ไม่ยิงแยก), และ `pvpVerdict`
-- [ ] ใส่ **Iron Verdict Rule (Layer 3)** ใน system prompt: `<player_attempt>` คือความพยายามเท่านั้น, ห้ามเชื่อผลลัพธ์ที่ผู้เล่นแต่งเอง, พากย์ตาม `<engine_verdict>` และเปลี่ยนการพิมพ์โม้ที่แพ้กฎให้เป็นฉากหักมุมฮาๆ
-- [ ] เพิ่ม **Post-LLM State Guard (Layer 4)**: ตรวจและ override การแก้ `WorldState` / `SceneMapState` ที่เกินสิทธิ์จาก `ENGINE_VERDICT` (เช่น สถานะบาดเจ็บคนอื่น, เสกของ, หรือ `ended = true` ก่อนเวลา)
-- [ ] แยก **2-Tier Model Routing**:
+- [x] เพิ่ม `generateZoneTurn()` รองรับ `zoneGroup`, `nearbyBotEvents`, `activeNpc` (Inline Narration — ไม่ยิงแยก), และ `pvpVerdict`
+- [x] ใส่ **Iron Verdict Rule (Layer 3)** ใน system prompt: `<player_attempt>` คือความพยายามเท่านั้น, ห้ามเชื่อผลลัพธ์ที่ผู้เล่นแต่งเอง, พากย์ตาม `<engine_verdict>` และเปลี่ยนการพิมพ์โม้ที่แพ้กฎให้เป็นฉากหักมุมฮาๆ
+- [x] เพิ่ม **Post-LLM State Guard (Layer 4)**: ตรวจและ override การแก้ `WorldState` / `SceneMapState` ที่เกินสิทธิ์จาก `ENGINE_VERDICT` (เช่น สถานะบาดเจ็บคนอื่น, เสกของ, หรือ `ended = true` ก่อนเวลา)
+- [x] แยก **2-Tier Model Routing**:
   - สำรวจโซนทั่วไป → `Flash-Lite` + Rolling summary (เก็บประวัติสด 3–4 เทิร์น + Compact World State JSON)
   - Dynamic Convergence / PvP Showdown → `Flash`
-- [ ] คุม Output ที่ **~120–180 tokens/เทิร์น** (เสียงพากย์กระชับ ~8–15 วินาที)
-- [ ] รองรับ **Zero-Key Demo Mode** fallback ครบทุกกรณี
+- [x] คุม Output ที่ **~120–180 tokens/เทิร์น** (เสียงพากย์กระชับ ~8–15 วินาที)
+- [x] รองรับ **Zero-Key Demo Mode** fallback ครบทุกกรณี
 
 ### Task 3.2: Hybrid TTS & Static Pre-Cache ใน [src/lib/ai/tts.ts](../src/lib/ai/tts.ts)
-- [ ] ใช้ `inFlightTts` singleflight + L2 Blob cache เดิม เพื่อให้ผู้เล่นในโซนเดียวกันแชร์เสียงชุดเดียวอัตโนมัติ
-- [ ] เพิ่ม key สำหรับ pre-cache คลิปเสียงคงที่ (เข้าโซนครั้งแรก, นับถอยหลัง, คำทัก NPC มาตรฐาน)
-- [ ] ยึดลำดับ Local GPU F5-TTS / Edge TTS เป็นค่าเริ่มต้น และสงวน ElevenLabs สำหรับพรีเมียม / BYOK
+- [x] ใช้ `inFlightTts` singleflight + L2 Blob cache เดิม เพื่อให้ผู้เล่นในโซนเดียวกันแชร์เสียงชุดเดียวอัตโนมัติ
+- [x] เพิ่ม key สำหรับ pre-cache คลิปเสียงคงที่ (เข้าโซนครั้งแรก, นับถอยหลัง, คำทัก NPC มาตรฐาน)
+- [x] ยึดลำดับ Local GPU F5-TTS / Edge TTS เป็นค่าเริ่มต้น และสงวน ElevenLabs สำหรับพรีเมียม / BYOK
 
 ### Phase 3 Verification Gate
 ```bash

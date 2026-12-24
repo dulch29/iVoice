@@ -13,8 +13,14 @@ import { assignPartySkills } from '@/lib/story/game-mechanics';
 import { getStoryById, isCasualTheme } from '@/stories/registry';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
+  BotArchetype,
+  CastAssignment,
   DirectorTurnResponse,
   GameState,
+  PvpClashState,
+  PvpPenalty,
+  PvpStance,
+  PvpVerdict,
   SpeakerId,
   StoryBlueprint,
 } from '@/stories/types';
@@ -43,6 +49,7 @@ const BLOB_KEY_PREFIX = 'ivoice-rooms/';
 const BLOB_DEGRADED_COOLDOWN_MS = 10 * 60_000;
 const RESOLVING_STALE_MS = 45_000;
 const HOST_STALE_MS = 45_000;
+export const PVP_CLASH_TIMEOUT_MS = 15_000;
 const HEARTBEAT_THROTTLE_MS = 10_000;
 const MAX_CAS_RETRIES = 8;
 const MAX_HISTORY_ENTRIES = 50;
@@ -630,6 +637,164 @@ function getPendingActionSummaries(room: MultiplayerRoom): RoomActionSummary[] {
     }));
 }
 
+function getPendingActionSummariesByZone(
+  room: MultiplayerRoom
+): Record<string, RoomActionSummary[]> | undefined {
+  if (!room.pendingActionsByZone) return undefined;
+  const result: Record<string, RoomActionSummary[]> = {};
+  for (const [zoneId, actions] of Object.entries(room.pendingActionsByZone)) {
+    if (!actions || actions.length === 0) continue;
+    result[zoneId] = [...actions]
+      .sort((a, b) => a.submittedAt - b.submittedAt)
+      .map((a) => ({
+        playerName: a.playerName,
+        text: a.text,
+      }));
+  }
+  return result;
+}
+
+function resolveDefaultStanceForArchetype(archetype?: BotArchetype): PvpStance {
+  if (archetype === 'bold') return 'rush';
+  if (archetype === 'schemer') return 'trap';
+  return 'stealth';
+}
+
+function resolvePlayerZoneId(
+  room: MultiplayerRoom,
+  player: RoomPlayer,
+  explicitNodeId?: string
+): string {
+  const explicit = explicitNodeId?.trim();
+  if (explicit) return explicit;
+  const sceneMap = room.gameState.worldState.sceneMap;
+  if (sceneMap?.playerPositions?.[player.name]) {
+    return sceneMap.playerPositions[player.name];
+  }
+  if (sceneMap?.currentNodeId) {
+    return sceneMap.currentNodeId;
+  }
+  return 'global';
+}
+
+function buildCastAssignmentsForStart(
+  room: MultiplayerRoom,
+  now: number
+): CastAssignment[] {
+  const playableCast = room.blueprint.playableCast;
+  if (!playableCast || playableCast.length === 0) {
+    return [];
+  }
+
+  const validCastIds = new Set(playableCast.map((c) => c.id));
+  const selectedByPlayerId = new Map<string, string>();
+  const takenCastIds = new Set<string>();
+
+  for (const existing of room.castAssignments ?? []) {
+    if (
+      existing.controller === 'human' &&
+      existing.playerId &&
+      validCastIds.has(existing.castId) &&
+      !takenCastIds.has(existing.castId) &&
+      room.players.some((p) => p.id === existing.playerId)
+    ) {
+      selectedByPlayerId.set(existing.playerId, existing.castId);
+      takenCastIds.add(existing.castId);
+    }
+  }
+
+  for (const player of room.players) {
+    if (selectedByPlayerId.has(player.id)) continue;
+    const freeCast = playableCast.find((c) => !takenCastIds.has(c.id));
+    if (freeCast) {
+      selectedByPlayerId.set(player.id, freeCast.id);
+      takenCastIds.add(freeCast.id);
+    }
+  }
+
+  return playableCast.map((member) => {
+    const humanPlayer = room.players.find(
+      (p) => selectedByPlayerId.get(p.id) === member.id
+    );
+    if (humanPlayer) {
+      return {
+        castId: member.id,
+        controller: 'human' as const,
+        playerId: humanPlayer.id,
+        playerName: humanPlayer.name,
+        lastHeartbeatAt: humanPlayer.lastSeenAt || now,
+      };
+    }
+    return {
+      castId: member.id,
+      controller: 'bot' as const,
+      playerName: member.name,
+    };
+  });
+}
+
+/**
+ * Syncs cast assignment heartbeats:
+ * - Reclaims bot-controlled cast back to human when the assigned player reconnects.
+ * - Switches stale human assignments (> HOST_STALE_MS = 45s) to bot automatically.
+ */
+export function syncCastHeartbeats(
+  room: MultiplayerRoom,
+  now: number,
+  activePlayerId?: string | null
+): boolean {
+  const assignments = room.castAssignments;
+  if (!assignments || assignments.length === 0) return false;
+
+  let changed = false;
+
+  for (const assignment of assignments) {
+    if (activePlayerId && assignment.playerId === activePlayerId) {
+      if (assignment.lastHeartbeatAt !== now) {
+        assignment.lastHeartbeatAt = now;
+        changed = true;
+      }
+      if (assignment.controller === 'bot') {
+        assignment.controller = 'human';
+        delete assignment.switchedToBotAt;
+        changed = true;
+      }
+      continue;
+    }
+
+    if (assignment.controller === 'human' && assignment.playerId) {
+      const matchedPlayer = room.players.find(
+        (p) => p.id === assignment.playerId
+      );
+      const lastBeat =
+        assignment.lastHeartbeatAt ?? matchedPlayer?.lastSeenAt ?? 0;
+      if (now - lastBeat > HOST_STALE_MS) {
+        assignment.controller = 'bot';
+        assignment.switchedToBotAt = now;
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
+}
+
+export function recordNpcTurnUsage(
+  room: MultiplayerRoom,
+  npcId: string
+): { allowed: boolean; turnsUsed: number; maxTurns: number } {
+  const npc = room.blueprint.npcs?.find((n) => n.id === npcId);
+  const maxTurns = npc?.maxTurns ?? 1;
+  const usedMap = (room.npcTurnsUsed ??= {});
+  const current = usedMap[npcId] ?? 0;
+  if (current >= maxTurns) {
+    return { allowed: false, turnsUsed: current, maxTurns };
+  }
+  const next = current + 1;
+  usedMap[npcId] = next;
+  return { allowed: true, turnsUsed: next, maxTurns };
+}
+
 function transferHost(room: MultiplayerRoom, newHostId: string): void {
   room.hostId = newHostId;
   for (const player of room.players) {
@@ -881,16 +1046,22 @@ function toPublicView(
     storyTitle: room.blueprint.title,
     storySubtitle: room.blueprint.subtitle,
     blueprint: publicBlueprint,
-    players: room.players.map((p) => ({
-      publicId: p.publicId,
-      name: p.name,
-      isHost: p.isHost,
-      hasSubmitted: Boolean(room.pendingActions[p.id]),
-      isLobbyReady: Boolean(room.lobbyReadyIds?.[p.id]),
-      isSelf: Boolean(self && p.id === self.id),
-      suspectVotes: countsByPublicId[p.publicId] ?? 0,
-      partySkill: room.partySkills?.[p.name] ?? null,
-    })),
+    players: room.players.map((p) => {
+      const assignedCast = room.castAssignments?.find(
+        (a) => a.playerId === p.id
+      );
+      return {
+        publicId: p.publicId,
+        name: p.name,
+        isHost: p.isHost,
+        hasSubmitted: Boolean(room.pendingActions[p.id]),
+        isLobbyReady: Boolean(room.lobbyReadyIds?.[p.id]),
+        isSelf: Boolean(self && p.id === self.id),
+        suspectVotes: countsByPublicId[p.publicId] ?? 0,
+        partySkill: room.partySkills?.[p.name] ?? null,
+        ...(assignedCast ? { castId: assignedCast.castId } : {}),
+      };
+    }),
     maxPlayers: MAX_PLAYERS_PER_ROOM,
     enableSecretRoles:
       room.enableSecretRoles ?? !isCasualTheme(room.blueprint.theme),
@@ -921,6 +1092,15 @@ function toPublicView(
     pendingActionSummaries: getPendingActionSummaries(room),
     lastTurnActions: room.lastTurnActions,
     transcript: room.transcript,
+    ...(room.castAssignments ? { castAssignments: room.castAssignments } : {}),
+    ...(room.pendingActionsByZone
+      ? { pendingActionsByZone: getPendingActionSummariesByZone(room) }
+      : {}),
+    ...(room.activeClashes ? { activeClashes: room.activeClashes } : {}),
+    ...(room.lastPvpVerdict !== undefined
+      ? { lastPvpVerdict: room.lastPvpVerdict }
+      : {}),
+    ...(room.npcTurnsUsed ? { npcTurnsUsed: room.npcTurnsUsed } : {}),
     updatedAt: room.updatedAt,
   };
 }
@@ -975,6 +1155,12 @@ export async function createRoom(params: {
       actionTimeline: [],
       turnVersion: 0,
       pendingActions: {},
+      pendingActionsByZone: {},
+      castAssignments: [],
+      activeClashes: {},
+      lastPvpVerdict: null,
+      npcTurnsUsed: {},
+      zoneTurnVersions: {},
       lastTurnActions: [],
       transcript: [],
       createdAt: now,
@@ -1020,10 +1206,16 @@ export async function getRoom(
         room.status === 'playing' &&
         room.hostId !== self.id &&
         isHostStale(room, now);
+      const castChanged =
+        room.status === 'playing'
+          ? syncCastHeartbeats(room, now, self.id)
+          : false;
 
-      if (needsHeartbeat || shouldClaimStaleHost) {
+      if (needsHeartbeat || shouldClaimStaleHost || castChanged) {
         const expectedVersion = room.roomVersion;
-        self.lastSeenAt = now;
+        if (needsHeartbeat || shouldClaimStaleHost) {
+          self.lastSeenAt = now;
+        }
         if (shouldClaimStaleHost) {
           transferHost(room, self.id);
         }
@@ -1034,6 +1226,16 @@ export async function getRoom(
           .updateCas(room, expectedVersion, getRoomTtlMs(), record.etag)
           .catch(() => false);
       }
+    }
+  } else if (room.status === 'playing') {
+    const castChanged = syncCastHeartbeats(room, now, null);
+    if (castChanged) {
+      const expectedVersion = room.roomVersion;
+      room.updatedAt = now;
+      room.roomVersion = expectedVersion + 1;
+      await adapter
+        .updateCas(room, expectedVersion, getRoomTtlMs(), record.etag)
+        .catch(() => false);
     }
   }
 
@@ -1103,8 +1305,17 @@ function initSceneMapPlayerPositions(room: MultiplayerRoom): void {
   const sceneMap = room.gameState.worldState.sceneMap;
   if (!sceneMap) return;
   const positions: Record<string, string> = {};
-  for (const p of room.players) {
-    positions[p.name] = sceneMap.currentNodeId;
+  const playableCast = room.blueprint.playableCast;
+  if (playableCast && playableCast.length > 0 && room.castAssignments?.length) {
+    for (const assignment of room.castAssignments) {
+      const member = playableCast.find((c) => c.id === assignment.castId);
+      positions[assignment.playerName] =
+        member?.startingNodeId || sceneMap.currentNodeId;
+    }
+  } else {
+    for (const p of room.players) {
+      positions[p.name] = sceneMap.currentNodeId;
+    }
   }
   sceneMap.playerPositions = positions;
 }
@@ -1123,12 +1334,30 @@ function applyStartRoom(room: MultiplayerRoom, now: number): void {
     room.players.map((p) => p.name),
     room.blueprint.theme
   );
+  room.castAssignments = buildCastAssignmentsForStart(room, now);
+  if (room.blueprint.playableCast?.length && room.castAssignments.length > 0) {
+    const nextSkills = { ...(room.partySkills ?? {}) };
+    for (const assignment of room.castAssignments) {
+      const member = room.blueprint.playableCast.find(
+        (c) => c.id === assignment.castId
+      );
+      if (member) {
+        nextSkills[assignment.playerName] = member.skill;
+      }
+    }
+    room.partySkills = nextSkills;
+  }
   room.showrunnerNote = null;
   initSceneMapPlayerPositions(room);
   room.suspectVotes = {};
   room.actionTimeline = [];
   room.turnVersion = 1;
   room.pendingActions = {};
+  room.pendingActionsByZone = {};
+  room.activeClashes = {};
+  room.lastPvpVerdict = null;
+  room.npcTurnsUsed = {};
+  room.zoneTurnVersions = {};
   room.lastTurnActions = [];
   room.transcript = segmentsToTranscript(
     room.blueprint,
@@ -1136,6 +1365,70 @@ function applyStartRoom(room: MultiplayerRoom, now: number): void {
     1
   ).slice(-MAX_TRANSCRIPT_ENTRIES);
   room.updatedAt = now;
+}
+
+export async function selectCastMember(
+  rawCode: string,
+  playerId: string,
+  castId: string
+): Promise<RoomPublicView> {
+  const cleanedCastId = castId.trim();
+  return mutateRoom(rawCode, (room) => {
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
+    }
+    if (room.status !== 'lobby') {
+      throw new RoomError(
+        409,
+        'ROOM_ALREADY_STARTED',
+        'ไม่สามารถเปลี่ยนตัวละครได้หลังจากเริ่มเกมแล้ว'
+      );
+    }
+    const playableCast = room.blueprint.playableCast ?? [];
+    const targetMember = playableCast.find((c) => c.id === cleanedCastId);
+    if (!targetMember) {
+      throw new RoomError(
+        400,
+        'INVALID_CAST',
+        'ไม่พบตัวละครที่เลือกในตอนนี้'
+      );
+    }
+
+    const currentAssignments = [...(room.castAssignments ?? [])];
+    const takenByOther = currentAssignments.find(
+      (a) =>
+        a.castId === cleanedCastId &&
+        a.controller === 'human' &&
+        a.playerId &&
+        a.playerId !== player.id
+    );
+    if (takenByOther) {
+      throw new RoomError(
+        409,
+        'CAST_TAKEN',
+        `ตัวละคร “${targetMember.name}” มีผู้เล่นอื่นเลือกไปแล้ว`
+      );
+    }
+
+    const now = Date.now();
+    player.lastSeenAt = now;
+
+    const filtered = currentAssignments.filter(
+      (a) => a.playerId !== player.id && a.castId !== cleanedCastId
+    );
+    filtered.push({
+      castId: cleanedCastId,
+      controller: 'human',
+      playerId: player.id,
+      playerName: player.name,
+      lastHeartbeatAt: now,
+    });
+    room.castAssignments = filtered;
+    room.updatedAt = now;
+
+    return { save: true, result: toPublicView(room, playerId) };
+  });
 }
 
 export async function toggleRoomReady(
@@ -1223,6 +1516,19 @@ export async function rematchRoom(
       room.players.map((p) => p.name),
       room.blueprint.theme
     );
+    room.castAssignments = buildCastAssignmentsForStart(room, now);
+    if (room.blueprint.playableCast?.length && room.castAssignments.length > 0) {
+      const nextSkills = { ...(room.partySkills ?? {}) };
+      for (const assignment of room.castAssignments) {
+        const member = room.blueprint.playableCast.find(
+          (c) => c.id === assignment.castId
+        );
+        if (member) {
+          nextSkills[assignment.playerName] = member.skill;
+        }
+      }
+      room.partySkills = nextSkills;
+    }
     room.showrunnerNote = null;
     initSceneMapPlayerPositions(room);
     room.suspectVotes = {};
@@ -1230,6 +1536,11 @@ export async function rematchRoom(
     room.status = 'playing';
     room.turnVersion += 1;
     room.pendingActions = {};
+    room.pendingActionsByZone = {};
+    room.activeClashes = {};
+    room.lastPvpVerdict = null;
+    room.npcTurnsUsed = {};
+    room.zoneTurnVersions = {};
     room.lastTurnActions = [];
     room.transcript = segmentsToTranscript(
       room.blueprint,
@@ -1280,7 +1591,7 @@ export async function castSuspectVote(
 export async function resolveRoomTurn(
   rawCode: string,
   requesterId: string,
-  options?: { force?: boolean; timeoutAction?: string }
+  options?: { force?: boolean; timeoutAction?: string; zoneNodeId?: string }
 ): Promise<RoomPublicView> {
   type ClaimResult =
     | { alreadyResolving: true; view: RoomPublicView }
@@ -1290,6 +1601,7 @@ export async function resolveRoomTurn(
         blueprint: StoryBlueprint;
         gameState: GameState;
         playerNames: string[];
+        zoneNodeId?: string;
         secretRoleRoster?: Array<{
           playerName: string;
           roleId: 'survivor' | 'saboteur';
@@ -1310,6 +1622,8 @@ export async function resolveRoomTurn(
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
 
+    syncCastHeartbeats(room, now, requesterId);
+
     if (options?.force && room.hostId !== requesterId && isHostStale(room, now)) {
       transferHost(room, requesterId);
     }
@@ -1328,9 +1642,16 @@ export async function resolveRoomTurn(
       throw new RoomError(409, 'ROOM_NOT_PLAYING', 'ห้องไม่ได้อยู่ในสถานะกำลังเล่น');
     }
 
-    const submittedActions = Object.values(room.pendingActions).sort(
-      (a, b) => a.submittedAt - b.submittedAt
-    );
+    const zoneNodeId = options?.zoneNodeId?.trim() || undefined;
+    const zonePending = zoneNodeId
+      ? room.pendingActionsByZone?.[zoneNodeId]
+      : undefined;
+    const submittedActions =
+      zonePending && zonePending.length > 0
+        ? [...zonePending].sort((a, b) => a.submittedAt - b.submittedAt)
+        : Object.values(room.pendingActions).sort(
+            (a, b) => a.submittedAt - b.submittedAt
+          );
 
     const timeoutText = options?.timeoutAction?.trim();
     if (submittedActions.length === 0 && !timeoutText) {
@@ -1353,6 +1674,7 @@ export async function resolveRoomTurn(
         blueprint: room.blueprint,
         gameState: room.gameState,
         playerNames: room.players.map((p) => p.name),
+        zoneNodeId: zonePending && zonePending.length > 0 ? zoneNodeId : undefined,
         secretRoleRoster:
           room.secretRoles && Object.keys(room.secretRoles).length > 0
             ? room.players
@@ -1487,7 +1809,23 @@ export async function resolveRoomTurn(
       room.gameState = updatedState;
       room.currentTurn = sanitizedTurn;
       room.turnVersion = nextVersion;
-      room.pendingActions = {};
+      if (claimed.zoneNodeId) {
+        const resolvedIds = new Set(
+          claimed.submittedActions.map((a) => a.playerId)
+        );
+        for (const id of resolvedIds) {
+          delete room.pendingActions[id];
+        }
+        if (room.pendingActionsByZone) {
+          delete room.pendingActionsByZone[claimed.zoneNodeId];
+        }
+        const zoneVersions = (room.zoneTurnVersions ??= {});
+        zoneVersions[claimed.zoneNodeId] =
+          (zoneVersions[claimed.zoneNodeId] ?? 0) + 1;
+      } else {
+        room.pendingActions = {};
+        room.pendingActionsByZone = {};
+      }
       room.lastTurnActions = actionSummaries;
       room.actionTimeline = [
         ...(room.actionTimeline ?? []),
@@ -1557,7 +1895,8 @@ export async function resolveRoomTurn(
 export async function submitRoomAction(
   rawCode: string,
   playerId: string,
-  rawText: string
+  rawText: string,
+  options?: { nodeId?: string }
 ): Promise<{ room: RoomPublicView; autoResolved: boolean }> {
   const text = rawText.trim();
   if (!text) {
@@ -1580,6 +1919,9 @@ export async function submitRoomAction(
       throw new RoomError(409, 'ROOM_NOT_PLAYING', 'ห้องไม่ได้อยู่ในสถานะกำลังเล่น');
     }
 
+    const now = Date.now();
+    syncCastHeartbeats(room, now, player.id);
+
     // Idempotent: if player already submitted for this turn, return current state without overwriting
     if (room.pendingActions[player.id]) {
       return {
@@ -1587,42 +1929,310 @@ export async function submitRoomAction(
         result: {
           code: room.code,
           allSubmitted: false,
+          zoneNodeId: undefined as string | undefined,
           view: toPublicView(room, playerId),
         },
       };
     }
 
-    const now = Date.now();
-    player.lastSeenAt = now;
-    room.pendingActions[player.id] = {
+    const zoneId = resolvePlayerZoneId(room, player, options?.nodeId);
+    const pendingEntry: PendingAction = {
       playerId: player.id,
       playerPublicId: player.publicId,
       playerName: player.name,
       text,
       submittedAt: now,
+      nodeId: zoneId,
     };
+
+    player.lastSeenAt = now;
+    room.pendingActions[player.id] = pendingEntry;
+    const byZone = (room.pendingActionsByZone ??= {});
+    const existingZoneList = (byZone[zoneId] ?? []).filter(
+      (a) => a.playerId !== player.id
+    );
+    byZone[zoneId] = [...existingZoneList, pendingEntry];
     room.updatedAt = now;
 
-    const allSubmitted = room.players.every((p) =>
-      Boolean(room.pendingActions[p.id])
+    // Independent Clock: resolve as soon as all active human players in this zone have submitted
+    const botControlledPlayerIds = new Set(
+      (room.castAssignments ?? [])
+        .filter((a) => a.controller === 'bot' && a.playerId)
+        .map((a) => a.playerId as string)
     );
+    const activeHumansInZone = room.players.filter(
+      (p) =>
+        !botControlledPlayerIds.has(p.id) &&
+        resolvePlayerZoneId(
+          room,
+          p,
+          p.id === player.id ? options?.nodeId : room.pendingActions[p.id]?.nodeId
+        ) === zoneId
+    );
+    const zoneReady =
+      activeHumansInZone.length > 0 &&
+      activeHumansInZone.every((p) => Boolean(room.pendingActions[p.id]));
 
     return {
       save: true,
       result: {
         code: room.code,
-        allSubmitted,
+        allSubmitted: zoneReady,
+        zoneNodeId: zoneReady ? zoneId : undefined,
         view: toPublicView(room, playerId),
       },
     };
   });
 
   if (submitted.allSubmitted) {
-    const resolvedView = await resolveRoomTurn(submitted.code, playerId);
+    const resolvedView = await resolveRoomTurn(submitted.code, playerId, {
+      zoneNodeId: submitted.zoneNodeId,
+    });
     return { room: resolvedView, autoResolved: true };
   }
 
   return { room: submitted.view, autoResolved: false };
+}
+
+function resolveSimplePvpClash(
+  room: MultiplayerRoom,
+  clash: PvpClashState
+): PvpVerdict {
+  const [aId, bId] = clash.participants;
+  const subA = aId ? clash.submissions[aId] : undefined;
+  const subB = bId ? clash.submissions[bId] : undefined;
+
+  if (!aId || !bId || !subA || !subB) {
+    return {
+      clashId: clash.clashId,
+      nodeId: clash.nodeId,
+      winnerCastId: 'draw',
+      facts: ['การปะทะจบลงโดยไม่มีฝ่ายใดได้เปรียบชัดเจน'],
+    };
+  }
+
+  if (subA.stance === subB.stance) {
+    return {
+      clashId: clash.clashId,
+      nodeId: clash.nodeId,
+      winnerCastId: 'draw',
+      facts: [
+        `ทั้ง ${aId} และ ${bId} เลือกท่า ${subA.stance} เหมือนกัน จึงยังไม่มีใครชนะขาด`,
+      ],
+    };
+  }
+
+  const aWins =
+    (subA.stance === 'rush' && subB.stance === 'stealth') ||
+    (subA.stance === 'stealth' && subB.stance === 'trap') ||
+    (subA.stance === 'trap' && subB.stance === 'rush');
+
+  const winnerCastId = aWins ? aId : bId;
+  const loserCastId = aWins ? bId : aId;
+  const winStance = aWins ? subA.stance : subB.stance;
+  const loseStance = aWins ? subB.stance : subA.stance;
+
+  const penaltyByWinStance: Record<PvpStance, PvpPenalty> = {
+    rush: 'pushed_back',
+    stealth: 'drop_1_item',
+    trap: 'stun_1_turn',
+  };
+  const loserPenalty = penaltyByWinStance[winStance];
+  const consumed = [subA.usedItem, subB.usedItem].filter(
+    (item): item is string => Boolean(item && item.trim())
+  );
+
+  return {
+    clashId: clash.clashId,
+    nodeId: clash.nodeId,
+    winnerCastId,
+    loserCastId,
+    loserPenalty,
+    ...(consumed.length > 0 ? { itemConsumed: consumed } : {}),
+    facts: [
+      `${winnerCastId} ใช้ท่า ${winStance} ชนะทาง ${loseStance} ของ ${loserCastId} (ผลกระทบ: ${loserPenalty})`,
+    ],
+  };
+}
+
+export async function openPvpClash(
+  rawCode: string,
+  requesterId: string,
+  params: {
+    nodeId: string;
+    participants: string[];
+    clashId?: string;
+    timeoutMs?: number;
+  }
+): Promise<{ room: RoomPublicView; clash: PvpClashState }> {
+  const nodeId = params.nodeId.trim();
+  const participants = Array.from(
+    new Set(params.participants.map((p) => p.trim()).filter(Boolean))
+  );
+  if (!nodeId || participants.length < 2) {
+    throw new RoomError(
+      400,
+      'INVALID_CLASH',
+      'ต้องระบุโซนและผู้ปะทะอย่างน้อย 2 ตัวละคร'
+    );
+  }
+
+  return mutateRoom(rawCode, (room) => {
+    const player = room.players.find((p) => p.id === requesterId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
+    }
+    if (room.status !== 'playing' || room.gameState.ended) {
+      throw new RoomError(409, 'ROOM_NOT_PLAYING', 'ห้องไม่ได้อยู่ในสถานะกำลังเล่น');
+    }
+
+    const now = Date.now();
+    const timeoutMs =
+      typeof params.timeoutMs === 'number' && params.timeoutMs > 0
+        ? params.timeoutMs
+        : PVP_CLASH_TIMEOUT_MS;
+    const clashId =
+      params.clashId?.trim() || `clash-${now}-${randomBytes(3).toString('hex')}`;
+    const clash: PvpClashState = {
+      clashId,
+      nodeId,
+      participants,
+      submissions: {},
+      deadlineAt: now + timeoutMs,
+    };
+
+    const clashes = (room.activeClashes ??= {});
+    clashes[clashId] = clash;
+    player.lastSeenAt = now;
+    room.updatedAt = now;
+
+    return {
+      save: true,
+      result: {
+        clash,
+        room: toPublicView(room, requesterId),
+      },
+    };
+  });
+}
+
+export async function submitClashAction(
+  rawCode: string,
+  playerId: string,
+  params: {
+    clashId: string;
+    stance: PvpStance;
+    actionText: string;
+    usedItem?: string;
+  }
+): Promise<{ room: RoomPublicView; resolved: boolean; verdict?: PvpVerdict }> {
+  const clashId = params.clashId.trim();
+  const actionText = params.actionText.trim().slice(0, 120);
+  if (!clashId || !actionText) {
+    throw new RoomError(
+      400,
+      'INVALID_CLASH_ACTION',
+      'ข้อมูลการส่งท่าปะทะไม่ครบถ้วน'
+    );
+  }
+
+  return mutateRoom<{
+    room: RoomPublicView;
+    resolved: boolean;
+    verdict?: PvpVerdict;
+  }>(rawCode, (room) => {
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
+      throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
+    }
+    const clash = room.activeClashes?.[clashId];
+    if (!clash) {
+      throw new RoomError(404, 'CLASH_NOT_FOUND', 'ไม่พบการปะทะนี้ หรือตัดสินจบไปแล้ว');
+    }
+
+    const now = Date.now();
+    player.lastSeenAt = now;
+    syncCastHeartbeats(room, now, player.id);
+
+    const assignedCast = room.castAssignments?.find(
+      (a) => a.playerId === player.id
+    );
+    const actorId =
+      (assignedCast && clash.participants.includes(assignedCast.castId)
+        ? assignedCast.castId
+        : undefined) ??
+      (clash.participants.includes(player.publicId)
+        ? player.publicId
+        : undefined) ??
+      (clash.participants.includes(player.name) ? player.name : undefined);
+
+    if (!actorId) {
+      throw new RoomError(
+        403,
+        'NOT_IN_CLASH',
+        'คุณไม่ได้เป็นคู่กรณีในการปะทะนี้'
+      );
+    }
+
+    clash.submissions[actorId] = {
+      stance: params.stance,
+      actionText,
+      ...(params.usedItem?.trim() ? { usedItem: params.usedItem.trim() } : {}),
+      submittedAt: now,
+    };
+
+    const timedOut = now >= clash.deadlineAt;
+    for (const participantId of clash.participants) {
+      if (clash.submissions[participantId]) continue;
+      const assignment = room.castAssignments?.find(
+        (a) => a.castId === participantId
+      );
+      const isBot = assignment?.controller === 'bot';
+      if (isBot || timedOut) {
+        const castMember = room.blueprint.playableCast?.find(
+          (c) => c.id === participantId
+        );
+        const defaultStance = resolveDefaultStanceForArchetype(
+          castMember?.archetype
+        );
+        clash.submissions[participantId] = {
+          stance: defaultStance,
+          actionText: isBot ? `${participantId} ตอบสนองอัตโนมัติ` : 'หมดเวลาตัดสินใจ',
+          submittedAt: now,
+        };
+      }
+    }
+
+    const allSubmitted = clash.participants.every((id) =>
+      Boolean(clash.submissions[id])
+    );
+
+    room.updatedAt = now;
+    if (!allSubmitted) {
+      return {
+        save: true,
+        result: {
+          resolved: false,
+          room: toPublicView(room, playerId),
+        },
+      };
+    }
+
+    const verdict = resolveSimplePvpClash(room, clash);
+    room.lastPvpVerdict = verdict;
+    if (room.activeClashes) {
+      delete room.activeClashes[clashId];
+    }
+
+    return {
+      save: true,
+      result: {
+        resolved: true,
+        verdict,
+        room: toPublicView(room, playerId),
+      },
+    };
+  });
 }
 
 export async function leaveRoom(
@@ -1659,6 +2269,16 @@ export async function leaveRoom(
       const removedPlayer = room.players[idx];
       room.players.splice(idx, 1);
       delete room.pendingActions[playerId];
+      if (room.pendingActionsByZone) {
+        for (const [zoneId, list] of Object.entries(room.pendingActionsByZone)) {
+          const nextList = list.filter((a) => a.playerId !== playerId);
+          if (nextList.length === 0) {
+            delete room.pendingActionsByZone[zoneId];
+          } else {
+            room.pendingActionsByZone[zoneId] = nextList;
+          }
+        }
+      }
       if (room.suspectVotes) {
         delete room.suspectVotes[playerId];
         for (const [voterId, targetPub] of Object.entries(room.suspectVotes)) {

@@ -12,6 +12,7 @@ export const maxDuration = 60;
 const ActionSchema = z.object({
   text: z.string().trim().min(1).max(500),
   playerId: z.string().trim().min(8).max(64).optional(),
+  nodeId: z.string().trim().min(1).max(64).optional(),
 });
 
 export async function POST(
@@ -48,7 +49,9 @@ export async function POST(
       );
     }
 
-    const result = await submitRoomAction(code, playerId, parsed.data.text);
+    const result = await submitRoomAction(code, playerId, parsed.data.text, {
+      nodeId: parsed.data.nodeId,
+    });
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof RoomError) {

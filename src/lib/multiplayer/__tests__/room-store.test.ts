@@ -38,18 +38,25 @@ import {
   joinRoom,
   leaveRoom,
   normalizeRoomCode,
+  openPvpClash,
+  recordNpcTurnUsage,
   rematchRoom,
   resetRoomStoreForTests,
   resolveRoomTurn,
   RoomError,
   type RoomStorageAdapter,
   type RoomStorageRecord,
+  selectCastMember,
   setRoomStorageAdapterForTests,
   startRoom,
+  submitClashAction,
   submitRoomAction,
+  syncCastHeartbeats,
   toggleRoomReady,
 } from '../room-store';
 import type { MultiplayerRoom } from '../types';
+import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
+import type { StoryBlueprint } from '@/stories/types';
 
 const mockedGenerateNextTurn = vi.mocked(generateNextTurn);
 
@@ -728,6 +735,232 @@ describe('multiplayer/room-store', () => {
       expect(afterP2.status).toBe('playing');
       expect(afterP2.turnVersion).toBe(1);
       expect(afterP2.lobbyReadyCount).toBe(0);
+    });
+  });
+
+  describe('cast assignments, disconnect fallback, zone clocks, PvP clash & NPC cap', () => {
+    function makeCastBlueprint(): StoryBlueprint {
+      return {
+        ...CLUBROOM_404_BLUEPRINT,
+        id: 'test-cast-story',
+        playableCast: [
+          {
+            id: 'cast_bold',
+            name: 'บอส',
+            title: 'สายบวก',
+            personality: 'กล้าได้กล้าเสีย',
+            archetype: 'bold',
+            startingNodeId: 'zone_a',
+            startingItems: ['ไฟฉาย'],
+            skill: {
+              id: 's1',
+              title: 'บุกทะลวง',
+              bonusHint: '+2 เมื่อบุก',
+              keywords: ['บุก', 'พัง'],
+            },
+          },
+          {
+            id: 'cast_schemer',
+            name: 'ก้อง',
+            title: 'สายลับ',
+            personality: 'เจ้าเล่ห์',
+            archetype: 'schemer',
+            startingNodeId: 'zone_b',
+            startingItems: ['ลวด'],
+            skill: {
+              id: 's2',
+              title: 'วางกับดัก',
+              bonusHint: '+2 เมื่อวางกับดัก',
+              keywords: ['กับดัก', 'ล่อ'],
+            },
+          },
+          {
+            id: 'cast_support',
+            name: 'มิ้นท์',
+            title: 'สายซัพ',
+            personality: 'ใจเย็น',
+            archetype: 'support',
+            startingNodeId: 'zone_a',
+            startingItems: ['ผ้าพันแผล'],
+            skill: {
+              id: 's3',
+              title: 'ช่วยเหลือ',
+              bonusHint: '+2 เมื่อช่วยเพื่อน',
+              keywords: ['ช่วย', 'รักษา'],
+            },
+          },
+        ],
+        npcs: [
+          {
+            id: 'npc_trader',
+            name: 'ลุงร้านของ',
+            nodeId: 'zone_a',
+            archetype: 'trader',
+            maxTurns: 2,
+            stockItems: ['กุญแจสำรอง'],
+          },
+        ],
+        initialWorldState: {
+          ...CLUBROOM_404_BLUEPRINT.initialWorldState,
+          sceneMap: {
+            currentNodeId: 'zone_a',
+            nodes: [
+              { id: 'zone_a', label: 'โถงหน้า', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+              { id: 'zone_b', label: 'โกดังหลัง', kind: 'room', status: 'discovered', gridX: 1, gridY: 0 },
+            ],
+            edges: [{ from: 'zone_a', to: 'zone_b' }],
+            items: [],
+          },
+        },
+      };
+    }
+
+    it('supports cast selection in lobby and backfills remaining cast slots with bots on start', async () => {
+      const bp = makeCastBlueprint();
+      const created = await createRoom({
+        hostName: 'ผู้เล่น1',
+        storyId: bp.id,
+        customBlueprint: bp,
+      });
+      const p2 = await joinRoom(created.code, 'ผู้เล่น2');
+
+      const afterP1 = await selectCastMember(created.code, created.playerId, 'cast_bold');
+      expect(afterP1.players.find((p) => p.isSelf)?.castId).toBe('cast_bold');
+
+      await expect(
+        selectCastMember(created.code, p2.playerId, 'cast_bold')
+      ).rejects.toMatchObject({ status: 409, code: 'CAST_TAKEN' });
+
+      await selectCastMember(created.code, p2.playerId, 'cast_schemer');
+      const started = await startRoom(created.code, created.playerId);
+      expect(started.status).toBe('playing');
+      expect(started.castAssignments).toHaveLength(3);
+      expect(
+        started.castAssignments?.find((a) => a.castId === 'cast_bold')?.controller
+      ).toBe('human');
+      expect(
+        started.castAssignments?.find((a) => a.castId === 'cast_schemer')?.controller
+      ).toBe('human');
+      expect(
+        started.castAssignments?.find((a) => a.castId === 'cast_support')?.controller
+      ).toBe('bot');
+    });
+
+    it('switches stale human cast to bot after 45s and reclaims on heartbeat', () => {
+      const bp = makeCastBlueprint();
+      const room = {
+        blueprint: bp,
+        players: [
+          { id: 'p1', publicId: 'pub1', name: 'A', isHost: true, joinedAt: 0, lastSeenAt: 1000 },
+        ],
+        castAssignments: [
+          {
+            castId: 'cast_bold',
+            controller: 'human' as const,
+            playerId: 'p1',
+            playerName: 'A',
+            lastHeartbeatAt: 1000,
+          },
+        ],
+      } as unknown as MultiplayerRoom;
+
+      expect(syncCastHeartbeats(room, 46_001, null)).toBe(true);
+      expect(room.castAssignments?.[0]?.controller).toBe('bot');
+      expect(room.castAssignments?.[0]?.switchedToBotAt).toBe(46_001);
+
+      expect(syncCastHeartbeats(room, 50_000, 'p1')).toBe(true);
+      expect(room.castAssignments?.[0]?.controller).toBe('human');
+      expect(room.castAssignments?.[0]?.lastHeartbeatAt).toBe(50_000);
+    });
+
+    it('auto-resolves one zone independently without waiting for players in another zone', async () => {
+      const bp = makeCastBlueprint();
+      const created = await createRoom({
+        hostName: 'ผู้เล่น1',
+        storyId: bp.id,
+        customBlueprint: bp,
+      });
+      const p2 = await joinRoom(created.code, 'ผู้เล่น2');
+      await selectCastMember(created.code, created.playerId, 'cast_bold');
+      await selectCastMember(created.code, p2.playerId, 'cast_schemer');
+      await startRoom(created.code, created.playerId);
+
+      // Player 1 is in zone_a; Player 2 is in zone_b
+      const res = await submitRoomAction(created.code, created.playerId, 'เปิดประตูสำรวจ', {
+        nodeId: 'zone_a',
+      });
+      expect(res.autoResolved).toBe(true);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      expect(res.room.lastTurnActions).toEqual([
+        { playerName: 'ผู้เล่น1', text: 'เปิดประตูสำรวจ' },
+      ]);
+    });
+
+    it('resolves 3-Way Counter-Play PvP clashes and enforces 15s timeout fallback', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-24T00:00:00Z'));
+
+      const bp = makeCastBlueprint();
+      const created = await createRoom({
+        hostName: 'บอสคนจริง',
+        storyId: bp.id,
+        customBlueprint: bp,
+      });
+      const p2 = await joinRoom(created.code, 'ก้องคนจริง');
+      await selectCastMember(created.code, created.playerId, 'cast_bold');
+      await selectCastMember(created.code, p2.playerId, 'cast_schemer');
+      await startRoom(created.code, created.playerId);
+
+      const opened = await openPvpClash(created.code, created.playerId, {
+        nodeId: 'zone_a',
+        participants: ['cast_bold', 'cast_schemer'],
+        clashId: 'clash-1',
+      });
+      expect(opened.room.activeClashes?.['clash-1']).toBeDefined();
+
+      const afterA = await submitClashAction(created.code, created.playerId, {
+        clashId: 'clash-1',
+        stance: 'rush',
+        actionText: 'พุ่งเข้าใส่',
+      });
+      expect(afterA.resolved).toBe(false);
+
+      // Advance past 15s deadline -> cast_schemer defaults to archetype stance ('trap') which beats 'rush'
+      vi.advanceTimersByTime(16_000);
+      const afterTimeout = await submitClashAction(created.code, created.playerId, {
+        clashId: 'clash-1',
+        stance: 'rush',
+        actionText: 'พุ่งซ้ำ',
+      });
+      expect(afterTimeout.resolved).toBe(true);
+      expect(afterTimeout.verdict?.winnerCastId).toBe('cast_schemer');
+      expect(afterTimeout.verdict?.loserCastId).toBe('cast_bold');
+      expect(afterTimeout.verdict?.loserPenalty).toBe('stun_1_turn');
+      expect(afterTimeout.room.activeClashes?.['clash-1']).toBeUndefined();
+    });
+
+    it('enforces NPC maxTurns cap via recordNpcTurnUsage', () => {
+      const bp = makeCastBlueprint();
+      const room = {
+        blueprint: bp,
+        npcTurnsUsed: {},
+      } as unknown as MultiplayerRoom;
+
+      expect(recordNpcTurnUsage(room, 'npc_trader')).toEqual({
+        allowed: true,
+        turnsUsed: 1,
+        maxTurns: 2,
+      });
+      expect(recordNpcTurnUsage(room, 'npc_trader')).toEqual({
+        allowed: true,
+        turnsUsed: 2,
+        maxTurns: 2,
+      });
+      expect(recordNpcTurnUsage(room, 'npc_trader')).toEqual({
+        allowed: false,
+        turnsUsed: 2,
+        maxTurns: 2,
+      });
     });
   });
 });

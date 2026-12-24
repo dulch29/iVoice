@@ -111,6 +111,11 @@ function getLocalTtsTimeoutMs(): number {
     : DEFAULT_LOCAL_TTS_TIMEOUT_MS;
 }
 
+export type StaticTtsClipKind =
+  | 'zone_enter'
+  | 'clash_countdown'
+  | 'npc_greeting';
+
 export interface TtsRequest {
   storyId?: string;
   theme?: StoryTheme;
@@ -124,6 +129,24 @@ export interface TtsRequest {
   deliveryNote: string;
   voiceName?: string;
   gender?: 'male' | 'female';
+  /** Optional deterministic key for pre-cached static clips (zone enter, countdown, NPC greeting). */
+  staticCacheKey?: string;
+  /** Prefer free/local pipeline (Local GPU F5-TTS -> Edge TTS -> gTTS), reserving ElevenLabs for premium/BYOK. */
+  preferFreeTts?: boolean;
+}
+
+export function getStaticTtsCacheKey(params: {
+  kind: StaticTtsClipKind;
+  storyId: string;
+  targetId: string;
+  speaker?: SpeakerId;
+  text: string;
+}): string {
+  const digest = createHash('sha256')
+    .update(params.text.trim())
+    .digest('hex')
+    .slice(0, 16);
+  return `static:v1:${params.kind}:${params.storyId}:${params.targetId}:${params.speaker ?? 'narrator'}:${digest}`;
 }
 
 type ThemeVoiceEnergy =
@@ -1383,7 +1406,9 @@ async function synthesizeSpeechCore(req: TtsRequest): Promise<TtsResult | null> 
     : prioritizeElevenLabs
       ? 'elevenlabs_primary'
       : 'tier2_primary';
-  const cacheKey = getTtsCacheKey(req, voiceName, gender, providerTier);
+  const cacheKey = req.staticCacheKey
+    ? `${providerTier}:${req.staticCacheKey}`
+    : getTtsCacheKey(req, voiceName, gender, providerTier);
 
   // Fast-path singleflight check before async L2 cache lookup (e.g. turn pre-warm already running)
   const earlyInFlight = inFlightTts.get(cacheKey);
@@ -1429,16 +1454,24 @@ async function synthesizeSpeechCore(req: TtsRequest): Promise<TtsResult | null> 
       { name: 'gtts', run: () => synthesizeWithGoogleTranslateTts(req) },
     ];
 
-    const cloudPipeline: ProviderStep[] = prioritizeElevenLabs
-      ? useLocalFallback
-        ? [elevenStep, localStep, ...tier2Steps, ...freeSteps]
-        : [elevenStep, ...tier2Steps, ...freeSteps]
-      : useLocalFallback
-        ? [...tier2Steps, elevenStep, localStep, ...freeSteps]
-        : [...tier2Steps, elevenStep, ...freeSteps];
+    const preferFreeWithoutByok =
+      Boolean(req.preferFreeTts) &&
+      !getByokElevenLabsKey() &&
+      routingMode !== 'elevenlabs_first';
+    const cloudPipeline: ProviderStep[] = preferFreeWithoutByok
+      ? [...freeSteps]
+      : prioritizeElevenLabs
+        ? useLocalFallback
+          ? [elevenStep, localStep, ...tier2Steps, ...freeSteps]
+          : [elevenStep, ...tier2Steps, ...freeSteps]
+        : useLocalFallback
+          ? [...tier2Steps, elevenStep, localStep, ...freeSteps]
+          : [...tier2Steps, elevenStep, ...freeSteps];
     const pipeline: ProviderStep[] = useLocalFirst
       ? [localStep, ...cloudPipeline]
-      : cloudPipeline;
+      : localEnabled && preferFreeWithoutByok
+        ? [localStep, ...cloudPipeline]
+        : cloudPipeline;
 
     const failedReasons: string[] = [];
 
@@ -1545,4 +1578,63 @@ export function prewarmFirstSegmentTts(
   opts?: TtsByokOptions
 ): void {
   prewarmSegmentTts(blueprint, turn.segments?.[0], opts, turn.segments?.[1]?.text);
+}
+
+/**
+ * Computes a deterministic cache key for a static clip and triggers a best-effort
+ * non-blocking pre-warm using the Local GPU / Edge TTS free-first path.
+ */
+export function prewarmStaticClip(
+  params: {
+    kind: StaticTtsClipKind;
+    storyId: string;
+    targetId: string;
+    text: string;
+    speaker?: SpeakerId;
+    mood?: MoodType;
+    deliveryNote?: string;
+    voiceName?: string;
+    gender?: 'male' | 'female';
+  },
+  opts?: TtsByokOptions
+): string {
+  const staticCacheKey = getStaticTtsCacheKey({
+    kind: params.kind,
+    storyId: params.storyId,
+    targetId: params.targetId,
+    speaker: params.speaker,
+    text: params.text,
+  });
+
+  try {
+    const trimmed = params.text.trim();
+    if (!trimmed) return staticCacheKey;
+
+    const hasProvider =
+      isLocalTtsConfigured() ||
+      Boolean(opts?.byokElevenLabsKey?.trim()) ||
+      Boolean(opts?.byokGeminiKey?.trim());
+    if (!hasProvider) {
+      return staticCacheKey;
+    }
+
+    void synthesizeSpeech(
+      {
+        storyId: params.storyId,
+        speaker: params.speaker ?? 'narrator',
+        mood: params.mood ?? 'tense',
+        deliveryNote: params.deliveryNote ?? 'กระชับ ชัดเจน',
+        text: trimmed,
+        voiceName: params.voiceName,
+        gender: params.gender,
+        staticCacheKey,
+        preferFreeTts: true,
+      },
+      opts
+    ).catch(() => {});
+  } catch {
+    // Strictly best-effort: never throw during static clip pre-warm
+  }
+
+  return staticCacheKey;
 }

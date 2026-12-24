@@ -39,11 +39,28 @@ import {
   resetGeminiKeysForTests,
 } from '@/lib/ai/gemini-keys';
 import { DEFAULT_STORY_ID } from '@/stories/registry';
-import { resetRoomStoreForTests, createRoom } from '@/lib/multiplayer/room-store';
+import {
+  resetRoomStoreForTests,
+  createRoom,
+  openPvpClash,
+  startRoom,
+} from '@/lib/multiplayer/room-store';
+import { CLUBROOM_404_BLUEPRINT } from '@/stories/clubroom-404';
 import { resetRateLimitStoreForTests } from '@/lib/security/rate-limit';
 import { GET as healthGet } from '../health/route';
-import { GET as roomGet, maxDuration as roomMaxDuration } from '../rooms/[code]/route';
-import { maxDuration as actionMaxDuration } from '../rooms/[code]/action/route';
+import {
+  GET as roomGet,
+  POST as roomPost,
+  maxDuration as roomMaxDuration,
+} from '../rooms/[code]/route';
+import {
+  POST as actionPost,
+  maxDuration as actionMaxDuration,
+} from '../rooms/[code]/action/route';
+import {
+  POST as clashPost,
+  maxDuration as clashMaxDuration,
+} from '../rooms/[code]/clash/route';
 import { POST as turnPost, maxDuration as turnMaxDuration } from '../story/turn/route';
 import { maxDuration as generateMaxDuration } from '../story/generate/route';
 import { POST as ttsPost, maxDuration as ttsMaxDuration } from '../voice/tts/route';
@@ -101,6 +118,136 @@ describe('API route hardening', () => {
       expect(ttsMaxDuration).toBe(60);
       expect(roomMaxDuration).toBe(60);
       expect(actionMaxDuration).toBe(60);
+      expect(clashMaxDuration).toBe(60);
+    });
+  });
+
+  describe('/api/rooms cast, zone action, and clash routes', () => {
+    it('supports select_cast, action with nodeId, and POST /api/rooms/[code]/clash validation', async () => {
+      const castBp = {
+        ...CLUBROOM_404_BLUEPRINT,
+        id: 'api-cast-story',
+        playableCast: [
+          {
+            id: 'cast_a',
+            name: 'เอ',
+            title: 'สายบวก',
+            personality: 'กล้า',
+            archetype: 'bold' as const,
+            startingNodeId: 'z1',
+            startingItems: [],
+            skill: { id: 's1', title: 'ลุย', bonusHint: '+2', keywords: ['ลุย'] },
+          },
+          {
+            id: 'cast_b',
+            name: 'บี',
+            title: 'สายลับ',
+            personality: 'ระวัง',
+            archetype: 'schemer' as const,
+            startingNodeId: 'z1',
+            startingItems: [],
+            skill: { id: 's2', title: 'หลบ', bonusHint: '+2', keywords: ['หลบ'] },
+          },
+        ],
+      };
+
+      const created = await createRoom({
+        hostName: 'โฮสต์',
+        storyId: castBp.id,
+        customBlueprint: castBp,
+      });
+
+      const selectRes = await roomPost(
+        new Request(`http://localhost/api/rooms/${created.code}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ivoice-player': created.playerId,
+          },
+          body: JSON.stringify({ action: 'select_cast', castId: 'cast_a' }),
+        }),
+        { params: Promise.resolve({ code: created.code }) }
+      );
+      expect(selectRes.status).toBe(200);
+      const selectData = (await selectRes.json()) as {
+        room: { players: Array<{ castId?: string }> };
+      };
+      expect(selectData.room.players[0]?.castId).toBe('cast_a');
+
+      await startRoom(created.code, created.playerId);
+
+      // Action route with nodeId (and mocked generateNextTurn)
+      mockedGenerateNextTurn.mockResolvedValueOnce({
+        clockTime: '23:25',
+        currentBeat: 2,
+        tensionDelta: 5,
+        segments: [
+          { speaker: 'narrator', mood: 'tense', deliveryNote: 'low', text: 'ต่อ', pauseMs: 300 },
+        ],
+        choices: [],
+        ended: false,
+        mode: 'demo',
+      });
+      const actionRes = await actionPost(
+        new Request(`http://localhost/api/rooms/${created.code}/action`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ivoice-player': created.playerId,
+          },
+          body: JSON.stringify({ text: 'เดินหน้า', nodeId: 'z1' }),
+        }),
+        { params: Promise.resolve({ code: created.code }) }
+      );
+      expect(actionRes.status).toBe(200);
+
+      // Clash endpoint rejects oversized actionText (>120)
+      const badClashRes = await clashPost(
+        new Request(`http://localhost/api/rooms/${created.code}/clash`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ivoice-player': created.playerId,
+          },
+          body: JSON.stringify({
+            clashId: 'c1',
+            stance: 'rush',
+            actionText: 'ก'.repeat(121),
+          }),
+        }),
+        { params: Promise.resolve({ code: created.code }) }
+      );
+      expect(badClashRes.status).toBe(400);
+
+      await openPvpClash(created.code, created.playerId, {
+        nodeId: 'z1',
+        participants: ['cast_a', 'cast_b'],
+        clashId: 'clash-api-1',
+      });
+
+      const okClashRes = await clashPost(
+        new Request(`http://localhost/api/rooms/${created.code}/clash`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ivoice-player': created.playerId,
+          },
+          body: JSON.stringify({
+            clashId: 'clash-api-1',
+            stance: 'stealth',
+            actionText: 'ย่องหลบหลังตู้',
+          }),
+        }),
+        { params: Promise.resolve({ code: created.code }) }
+      );
+      expect(okClashRes.status).toBe(200);
+      const clashData = (await okClashRes.json()) as {
+        resolved: boolean;
+        verdict?: { winnerCastId: string };
+      };
+      // cast_b is a bot schemer -> defaults to 'trap'; stealth beats trap
+      expect(clashData.resolved).toBe(true);
+      expect(clashData.verdict?.winnerCastId).toBe('cast_a');
     });
   });
 

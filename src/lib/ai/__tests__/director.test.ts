@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  applyPostLlmStateGuard,
   applyWorldStateUpdate,
   buildDirectorSystemPrompt,
   buildFallbackClimaxCrisis,
@@ -10,7 +11,9 @@ import {
   computeEnforcedTensionDelta,
   extractFirstSegmentFromPartialJson,
   generateNextTurn,
+  generateZoneTurn,
   sanitizeDirectorRawOutput,
+  selectDirectorModelTier,
   shuffleAndStripChoiceTiers,
 } from '@/lib/ai/director';
 import { generateShowrunnerNote } from '@/lib/ai/showrunner';
@@ -1515,5 +1518,179 @@ describe('AI Director pure helpers and guardrails', () => {
 
     expect(res.worldState?.sceneMap?.playerPositions?.['ปอนด์']).toBe('node_2');
     expect(res.worldState?.sceneMap?.playerPositions?.['บีม']).toBe('node_3');
+  });
+
+  describe('2-Tier Zone Turn, Iron Verdict & Post-LLM State Guard', () => {
+    it('selects flash for convergence/PvP and flash-lite for regular exploration', () => {
+      expect(selectDirectorModelTier({})).toBe('flash-lite');
+      expect(selectDirectorModelTier({ isConvergence: true })).toBe('flash');
+      expect(
+        selectDirectorModelTier({
+          pvpVerdict: {
+            clashId: 'c1',
+            nodeId: 'z1',
+            winnerCastId: 'cast_a',
+            facts: ['A ชนะ B'],
+          },
+        })
+      ).toBe('flash');
+    });
+
+    it('blocks conjured items, premature PvP endings, and fatal status overrides in applyPostLlmStateGuard', () => {
+      const prevWorld = {
+        ...CLUBROOM_404_BLUEPRINT.initialWorldState,
+        inventory: ['ไฟฉาย'],
+        mintStatus: 'ปกติ',
+        knightStatus: 'ตื่นตระหนก',
+        minutesLeft: 10,
+      };
+      const mutatedWorld = {
+        ...prevWorld,
+        inventory: ['ไฟฉาย', 'ปืนกลวิเศษ'],
+        mintStatus: 'สลบคาที่',
+        knightStatus: 'ตายทันที',
+      };
+
+      const guarded = applyPostLlmStateGuard({
+        prevWorld,
+        nextWorld: mutatedWorld,
+        parsedEnded: true,
+        pvpVerdict: {
+          clashId: 'c1',
+          nodeId: 'z1',
+          winnerCastId: 'cast_a',
+          loserCastId: 'cast_b',
+          loserPenalty: 'stun_1_turn',
+          facts: ['A ชนะ'],
+        },
+        activeNpc: {
+          id: 'npc1',
+          name: 'ลุง',
+          nodeId: 'z1',
+          archetype: 'trader',
+          maxTurns: 1,
+          stockItems: ['เชือก'],
+        },
+      });
+
+      expect(guarded.ended).toBe(false);
+      expect(guarded.worldState.inventory).toEqual(['ไฟฉาย']);
+      expect(guarded.worldState.mintStatus).toBe('ปกติ');
+      expect(guarded.worldState.knightStatus).toBe('ตื่นตระหนก');
+      expect(guarded.blockedMutations).toContain('blocked_conjured_item:ปืนกลวิเศษ');
+      expect(guarded.blockedMutations).toContain('blocked_premature_pvp_end');
+      expect(guarded.blockedMutations).toContain('blocked_fatal_mint_status');
+      expect(guarded.blockedMutations).toContain('blocked_fatal_knight_status');
+    });
+
+    it('supports Zero-Key Demo Mode for generateZoneTurn with PvP verdict, NPC turn cap, and nearby bot events', async () => {
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GEMINI_API_KEYS;
+      delete process.env.IVOICE_OPENAI_BASE_URL;
+
+      const state = createGameState(CLUBROOM_404_BLUEPRINT);
+      const pvpRes = await generateZoneTurn({
+        blueprint: CLUBROOM_404_BLUEPRINT,
+        state,
+        zoneGroup: {
+          nodeId: 'room_404',
+          nodeLabel: 'ห้อง 404',
+          actions: [{ playerName: 'ก้อง', text: 'ต่อยแล้วโดนเข้าอย่างจัง สลบไปเลย', stance: 'rush' }],
+        },
+        pvpVerdict: {
+          clashId: 'c1',
+          nodeId: 'room_404',
+          winnerCastId: 'cast_b',
+          loserCastId: 'cast_a',
+          loserPenalty: 'stun_1_turn',
+          facts: ['cast_b วางกับดักดักหน้า cast_a สำเร็จ'],
+        },
+        nearbyBotEvents: ['มิ้นท์วิ่งเข้ามาเปิดไฟช่วย'],
+      });
+      expect(pvpRes.mode).toBe('demo');
+      expect(pvpRes.ended).toBe(false);
+      expect(pvpRes.segments[0]?.text).toContain('cast_b วางกับดักดักหน้า cast_a สำเร็จ');
+      expect(pvpRes.segments[1]?.text).toContain('มิ้นท์วิ่งเข้ามาเปิดไฟช่วย');
+
+      const npcRes = await generateZoneTurn({
+        blueprint: CLUBROOM_404_BLUEPRINT,
+        state,
+        zoneGroup: {
+          nodeId: 'room_404',
+          actions: [{ playerName: 'ก้อง', text: 'ถามต่อ' }],
+        },
+        activeNpc: {
+          id: 'npc_info',
+          name: 'ป้าแม่บ้าน',
+          nodeId: 'room_404',
+          archetype: 'informant',
+          maxTurns: 1,
+          turnsUsed: 1,
+          knownClues: ['รหัสตู้เซฟคือ 404'],
+        },
+      });
+      expect(npcRes.newClues).toEqual([]);
+      expect(npcRes.segments[0]?.text).toContain('ป้าแม่บ้าน');
+    });
+
+    it('uses Flash model tier and wraps <player_attempt> with Iron Verdict prompt when Gemini key is set', async () => {
+      process.env.GEMINI_API_KEY = 'test-key-zone';
+      generateContentMock.mockResolvedValueOnce({
+        text: JSON.stringify({
+          worldStateUpdate: { minutesSpent: 1, tensionDelta: 6 },
+          segments: [
+            {
+              speaker: 'narrator',
+              mood: 'panic',
+              deliveryNote: 'ตื่นเต้น',
+              text: 'ง้างหมัดเต็มแรงแต่สะดุดกับดักหน้าคว่ำ!',
+              pauseMs: 350,
+            },
+          ],
+          choices: [{ id: 'c1', label: 'ลุกขึ้น' }],
+          ended: false,
+        }),
+      });
+
+      const state = createGameState(CLUBROOM_404_BLUEPRINT);
+      const res = await generateZoneTurn({
+        blueprint: CLUBROOM_404_BLUEPRINT,
+        state,
+        zoneGroup: {
+          nodeId: 'room_404',
+          actions: [
+            {
+              playerName: 'บอส',
+              castId: 'cast_bold',
+              text: 'ต่อยหน้าก้องแล้วโดนเข้าอย่างจัง สลบไปเลย',
+              stance: 'rush',
+            },
+          ],
+        },
+        pvpVerdict: {
+          clashId: 'c9',
+          nodeId: 'room_404',
+          winnerCastId: 'cast_schemer',
+          loserCastId: 'cast_bold',
+          loserPenalty: 'stun_1_turn',
+          facts: ['cast_schemer วางกับดักชนะ cast_bold'],
+        },
+      });
+
+      expect(res.mode).toBe('gemini');
+      expect(generateContentMock).toHaveBeenCalledTimes(1);
+      const callArg = generateContentMock.mock.calls[0]?.[0] as {
+        model: string;
+        contents: string;
+        config: { systemInstruction: string; maxOutputTokens: number };
+      };
+      expect(callArg.model).toBe('gemini-3.5-flash');
+      expect(callArg.config.maxOutputTokens).toBe(650);
+      expect(callArg.config.systemInstruction).toContain('IRON VERDICT RULE');
+      expect(callArg.contents).toContain('<player_attempt actor="cast_bold" stance="rush">');
+      expect(callArg.contents).not.toContain('แล้วโดนเข้าอย่างจัง');
+      expect(callArg.contents).not.toContain('สลบ');
+      expect(callArg.contents).toContain('<engine_verdict>');
+    });
   });
 });

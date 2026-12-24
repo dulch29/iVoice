@@ -89,7 +89,7 @@ describe('signal-lockdown pilot story', () => {
     expect(Object.keys(getZoneGroups(world.positions)).length).toBeGreaterThan(0);
   });
 
-  it('is not registered until the split-party director exists', () => {
-    expect(getStoryById('signal-lockdown')).toBeUndefined();
+  it('is registered in registry.ts after split-party director integration', () => {
+    expect(getStoryById('signal-lockdown')?.id).toBe('signal-lockdown');
   });
 });

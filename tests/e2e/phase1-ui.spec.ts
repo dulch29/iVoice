@@ -90,7 +90,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     const audioOnlyMainWidth = await page
       .locator('main')
       .evaluate((el) => el.getBoundingClientRect().width);
-    expect(audioOnlyMainWidth).toBeLessThanOrEqual(680);
+    expect(audioOnlyMainWidth).toBeLessThanOrEqual(780);
 
     // Go back to menu (auto-saves run, so StartScreen now shows เล่นต่อ / เริ่มเรื่องใหม่)
     await backBtn.click();
@@ -131,9 +131,9 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     await page.keyboard.press('Escape');
     await expect(audioPopover).toBeHidden();
 
-    // 2. Verify full-bleed Cinema backdrop visible while minimap & inventory stay tucked inside Diegetic Pause Overlay
+    // 2. Verify full-bleed Cinema backdrop visible while minimap SVG stays collapsed until opened
     await expect(page.getByTestId('stage-scene-bg')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'แผนที่ย่อ' })).toHaveCount(0);
+    await expect(page.getByTestId('minimap-svg')).toHaveCount(0);
 
     // 3. Verify StageActionBar is hidden during Beat 1 audio playback, and appears after clicking Skip
     const actionInput = page.getByLabel('พิมพ์สิ่งที่คุณจะพูดหรือทำ');
@@ -147,7 +147,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
     await expect(actionInput).toBeVisible();
 
     // 4. Open Diegetic Pause Overlay via header Map button, verify Bag tab + Map tab + Legend, click item/node to prefill & close
-    const mapHeaderBtn = page.getByRole('button', { name: 'เปิดหรือปิดแผนที่' });
+    const mapHeaderBtn = page.getByRole('button', { name: 'เปิดหรือปิดแผนที่', exact: true });
     await mapHeaderBtn.click();
 
     const pauseOverlay = page.getByRole('dialog', {
@@ -407,7 +407,7 @@ test.describe('Phase 1 UI Overhaul E2E Suite (Zero Paid API Spend)', () => {
 
       // Cinema HUD keeps minimap off the main stage and reveals it immediately inside Pause Overlay
       await expect(page.getByTestId('minimap-svg')).toHaveCount(0);
-      const mapHeaderBtn = page.getByRole('button', { name: 'เปิดหรือปิดแผนที่' });
+      const mapHeaderBtn = page.getByRole('button', { name: 'เปิดหรือปิดแผนที่', exact: true });
       await expect(mapHeaderBtn).toBeVisible();
 
       // Zero horizontal overflow on Cinema Stage

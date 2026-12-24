@@ -23,7 +23,11 @@ import type {
   StoryNpc,
   WorldState,
 } from '@/stories/types';
-import { normalizeVoiceActionText } from '@/lib/story/action-normalizer';
+import {
+  formatPlayerAttemptTag,
+  normalizePlayerIntent,
+  normalizeVoiceActionText,
+} from '@/lib/story/action-normalizer';
 import {
   evaluateQuestGate,
   formatMechanicsPromptBlock,
@@ -2818,18 +2822,11 @@ export interface ZoneTurnParams {
   options?: DirectorTurnOptions;
 }
 
-const OUTCOME_CLAIM_REGEX =
-  /(?:แล้วโดนเข้าอย่างจัง|โดนเต็มๆ|กระเด็นไปเลย|กระเด็น|สลบคาที่|สลบทันที|สลบ|ตายทันที|ตายคาที่|ชนะเลย|ของหล่นหมด|บังคับให้|ล้มคว่ำทันที)/g;
-
 const FATAL_STATUS_REGEX = /ตาย|เสียชีวิต|สลบ|หมดสติ|หลุดเกม/;
 
 function stripZoneOutcomeClaims(rawText: string): string {
-  const capped = rawText.trim().slice(0, 120);
-  const stripped = capped
-    .replace(OUTCOME_CLAIM_REGEX, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return stripped || capped;
+  const normalized = normalizePlayerIntent('actor', rawText);
+  return normalized.intent || rawText.trim().slice(0, 120);
 }
 
 function formatAttemptTag(action: {
@@ -2838,10 +2835,14 @@ function formatAttemptTag(action: {
   text: string;
   stance?: PvpStance;
 }): string {
-  const actor = (action.castId || action.playerName).replace(/"/g, "'");
-  const stance = action.stance ?? 'stealth';
-  const intent = stripZoneOutcomeClaims(action.text);
-  return `<player_attempt actor="${actor}" stance="${stance}">${intent}</player_attempt>`;
+  const actor = action.castId || action.playerName;
+  const normalized = normalizePlayerIntent(actor, action.text);
+  const stance = action.stance ?? normalized.stance ?? 'stealth';
+  return formatPlayerAttemptTag(
+    actor,
+    stance,
+    normalized.intent || action.text.trim().slice(0, 120)
+  );
 }
 
 /**

@@ -817,6 +817,11 @@ describe('multiplayer/room-store', () => {
 
     it('supports cast selection in lobby and backfills remaining cast slots with bots on start', async () => {
       const bp = makeCastBlueprint();
+      // Place both fighters in the same zone so Layer 2 range check lets the clash resolve
+      bp.playableCast![1] = {
+        ...bp.playableCast![1],
+        startingNodeId: 'zone_a',
+      };
       const created = await createRoom({
         hostName: 'ผู้เล่น1',
         storyId: bp.id,
@@ -901,6 +906,11 @@ describe('multiplayer/room-store', () => {
       vi.setSystemTime(new Date('2026-12-24T00:00:00Z'));
 
       const bp = makeCastBlueprint();
+      // Place both fighters in the same zone so Layer 2 range check lets the clash resolve
+      bp.playableCast![1] = {
+        ...bp.playableCast![1],
+        startingNodeId: 'zone_a',
+      };
       const created = await createRoom({
         hostName: 'บอสคนจริง',
         storyId: bp.id,

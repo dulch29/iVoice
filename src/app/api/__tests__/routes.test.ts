@@ -58,6 +58,10 @@ import {
   maxDuration as actionMaxDuration,
 } from '../rooms/[code]/action/route';
 import {
+  POST as castPost,
+  maxDuration as castMaxDuration,
+} from '../rooms/[code]/cast/route';
+import {
   POST as clashPost,
   maxDuration as clashMaxDuration,
 } from '../rooms/[code]/clash/route';
@@ -118,6 +122,7 @@ describe('API route hardening', () => {
       expect(ttsMaxDuration).toBe(60);
       expect(roomMaxDuration).toBe(60);
       expect(actionMaxDuration).toBe(60);
+      expect(castMaxDuration).toBe(60);
       expect(clashMaxDuration).toBe(60);
     });
   });
@@ -173,6 +178,37 @@ describe('API route hardening', () => {
         room: { players: Array<{ castId?: string }> };
       };
       expect(selectData.room.players[0]?.castId).toBe('cast_a');
+
+      // Dedicated POST /api/rooms/[code]/cast route used by MultiplayerLobby
+      const castRouteRes = await castPost(
+        new Request(`http://localhost/api/rooms/${created.code}/cast`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ivoice-player': created.playerId,
+          },
+          body: JSON.stringify({ castId: 'cast_b' }),
+        }),
+        { params: Promise.resolve({ code: created.code }) }
+      );
+      expect(castRouteRes.status).toBe(200);
+      const castRouteData = (await castRouteRes.json()) as {
+        room: { selfCastId?: string | null };
+      };
+      expect(castRouteData.room.selfCastId).toBe('cast_b');
+
+      // Switch back to cast_a for the clash assertion below
+      await castPost(
+        new Request(`http://localhost/api/rooms/${created.code}/cast`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ivoice-player': created.playerId,
+          },
+          body: JSON.stringify({ castId: 'cast_a' }),
+        }),
+        { params: Promise.resolve({ code: created.code }) }
+      );
 
       await startRoom(created.code, created.playerId);
 

@@ -9,7 +9,10 @@ import {
 } from '@vercel/blob';
 import { generateNextTurn } from '@/lib/ai/director';
 import { generateShowrunnerNote } from '@/lib/ai/showrunner';
+import { defaultStanceFor } from '@/lib/story/action-normalizer';
+import { advanceBotCastMembers } from '@/lib/story/bot-simulator';
 import { assignPartySkills } from '@/lib/story/game-mechanics';
+import { resolvePvpClash } from '@/lib/story/pvp-engine';
 import { getStoryById, isCasualTheme } from '@/stories/registry';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
@@ -17,8 +20,8 @@ import type {
   CastAssignment,
   DirectorTurnResponse,
   GameState,
+  PartySkill,
   PvpClashState,
-  PvpPenalty,
   PvpStance,
   PvpVerdict,
   SpeakerId,
@@ -654,12 +657,6 @@ function getPendingActionSummariesByZone(
   return result;
 }
 
-function resolveDefaultStanceForArchetype(archetype?: BotArchetype): PvpStance {
-  if (archetype === 'bold') return 'rush';
-  if (archetype === 'schemer') return 'trap';
-  return 'stealth';
-}
-
 function resolvePlayerZoneId(
   room: MultiplayerRoom,
   player: RoomPlayer,
@@ -1067,6 +1064,10 @@ function toPublicView(
       room.enableSecretRoles ?? !isCasualTheme(room.blueprint.theme),
     isHost: Boolean(self && self.id === room.hostId),
     selfPublicId: self?.publicId ?? null,
+    selfCastId: self
+      ? room.castAssignments?.find((a) => a.playerId === self.id)?.castId ??
+        null
+      : null,
     selfHasSubmitted: Boolean(selfPending),
     selfSubmittedText: selfPending?.text ?? null,
     readyCount: Object.keys(room.pendingActions).length,
@@ -1843,6 +1844,57 @@ export async function resolveRoomTurn(
       room.status = turn.ended ? 'ended' : 'playing';
       room.updatedAt = Date.now();
 
+      // Zero-LLM bot backfill progression when playableCast + sceneMap are active
+      if (
+        !turn.ended &&
+        room.blueprint.playableCast?.length &&
+        room.castAssignments?.length &&
+        updatedState.worldState.sceneMap
+      ) {
+        const sceneMap = updatedState.worldState.sceneMap;
+        const positions: Record<string, string> = {};
+        const inventories: Record<string, string[]> = {};
+        for (const member of room.blueprint.playableCast) {
+          const assignment = room.castAssignments.find(
+            (a) => a.castId === member.id
+          );
+          const posByCast = sceneMap.playerPositions?.[member.id];
+          const posByName = assignment
+            ? sceneMap.playerPositions?.[assignment.playerName]
+            : undefined;
+          positions[member.id] =
+            posByCast ??
+            posByName ??
+            member.startingNodeId ??
+            sceneMap.currentNodeId;
+          inventories[member.id] = [...member.startingItems];
+        }
+        const botResult = advanceBotCastMembers({
+          sceneMap,
+          positions,
+          inventories,
+          cast: room.blueprint.playableCast,
+          assignments: room.castAssignments,
+        });
+        const nextPositions: Record<string, string> = {
+          ...(botResult.sceneMap.playerPositions ?? {}),
+        };
+        for (const [castId, nodeId] of Object.entries(botResult.positions)) {
+          nextPositions[castId] = nodeId;
+          const assignment = room.castAssignments.find(
+            (a) => a.castId === castId
+          );
+          if (assignment) {
+            nextPositions[assignment.playerName] = nodeId;
+          }
+        }
+        updatedState.worldState.sceneMap = {
+          ...botResult.sceneMap,
+          playerPositions: nextPositions,
+        };
+        room.gameState = updatedState;
+      }
+
       return {
         save: true,
         result: {
@@ -1994,65 +2046,50 @@ export async function submitRoomAction(
   return { room: submitted.view, autoResolved: false };
 }
 
-function resolveSimplePvpClash(
+function runRoomPvpClash(
   room: MultiplayerRoom,
-  clash: PvpClashState
+  clash: PvpClashState,
+  now: number
 ): PvpVerdict {
-  const [aId, bId] = clash.participants;
-  const subA = aId ? clash.submissions[aId] : undefined;
-  const subB = bId ? clash.submissions[bId] : undefined;
+  const playableCast = room.blueprint.playableCast ?? [];
+  const positions: Record<string, string> = {};
+  const inventories: Record<string, string[]> = {};
+  const skills: Record<string, PartySkill> = {};
+  const archetypes: Record<string, BotArchetype> = {};
+  const names: Record<string, string> = {};
+  const sharedInv = room.gameState.worldState.inventory ?? [];
+  const sceneMap = room.gameState.worldState.sceneMap;
 
-  if (!aId || !bId || !subA || !subB) {
-    return {
-      clashId: clash.clashId,
-      nodeId: clash.nodeId,
-      winnerCastId: 'draw',
-      facts: ['การปะทะจบลงโดยไม่มีฝ่ายใดได้เปรียบชัดเจน'],
-    };
+  for (const participantId of clash.participants) {
+    const member = playableCast.find((c) => c.id === participantId);
+    const assignment = room.castAssignments?.find(
+      (a) => a.castId === participantId
+    );
+    const pos =
+      sceneMap?.playerPositions?.[participantId] ??
+      (assignment ? sceneMap?.playerPositions?.[assignment.playerName] : undefined) ??
+      clash.nodeId;
+    positions[participantId] = pos;
+    inventories[participantId] = Array.from(
+      new Set([...(member?.startingItems ?? []), ...sharedInv])
+    );
+    if (member) {
+      skills[participantId] = member.skill;
+      archetypes[participantId] = member.archetype;
+    }
+    names[participantId] = assignment?.playerName ?? member?.name ?? participantId;
   }
 
-  if (subA.stance === subB.stance) {
-    return {
-      clashId: clash.clashId,
-      nodeId: clash.nodeId,
-      winnerCastId: 'draw',
-      facts: [
-        `ทั้ง ${aId} และ ${bId} เลือกท่า ${subA.stance} เหมือนกัน จึงยังไม่มีใครชนะขาด`,
-      ],
-    };
-  }
-
-  const aWins =
-    (subA.stance === 'rush' && subB.stance === 'stealth') ||
-    (subA.stance === 'stealth' && subB.stance === 'trap') ||
-    (subA.stance === 'trap' && subB.stance === 'rush');
-
-  const winnerCastId = aWins ? aId : bId;
-  const loserCastId = aWins ? bId : aId;
-  const winStance = aWins ? subA.stance : subB.stance;
-  const loseStance = aWins ? subB.stance : subA.stance;
-
-  const penaltyByWinStance: Record<PvpStance, PvpPenalty> = {
-    rush: 'pushed_back',
-    stealth: 'drop_1_item',
-    trap: 'stun_1_turn',
-  };
-  const loserPenalty = penaltyByWinStance[winStance];
-  const consumed = [subA.usedItem, subB.usedItem].filter(
-    (item): item is string => Boolean(item && item.trim())
-  );
-
-  return {
-    clashId: clash.clashId,
-    nodeId: clash.nodeId,
-    winnerCastId,
-    loserCastId,
-    loserPenalty,
-    ...(consumed.length > 0 ? { itemConsumed: consumed } : {}),
-    facts: [
-      `${winnerCastId} ใช้ท่า ${winStance} ชนะทาง ${loseStance} ของ ${loserCastId} (ผลกระทบ: ${loserPenalty})`,
-    ],
-  };
+  return resolvePvpClash({
+    clash,
+    positions,
+    inventories,
+    skills,
+    archetypes,
+    names,
+    traps: sceneMap?.traps,
+    now,
+  });
 }
 
 export async function openPvpClash(
@@ -2192,9 +2229,7 @@ export async function submitClashAction(
         const castMember = room.blueprint.playableCast?.find(
           (c) => c.id === participantId
         );
-        const defaultStance = resolveDefaultStanceForArchetype(
-          castMember?.archetype
-        );
+        const defaultStance = defaultStanceFor(castMember?.archetype);
         clash.submissions[participantId] = {
           stance: defaultStance,
           actionText: isBot ? `${participantId} ตอบสนองอัตโนมัติ` : 'หมดเวลาตัดสินใจ',
@@ -2218,7 +2253,7 @@ export async function submitClashAction(
       };
     }
 
-    const verdict = resolveSimplePvpClash(room, clash);
+    const verdict = runRoomPvpClash(room, clash, now);
     room.lastPvpVerdict = verdict;
     if (room.activeClashes) {
       delete room.activeClashes[clashId];

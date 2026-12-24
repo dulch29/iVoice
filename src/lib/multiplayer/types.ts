@@ -149,6 +149,7 @@ export interface RoomPublicView {
   enableSecretRoles?: boolean;
   isHost: boolean;
   selfPublicId: string | null;
+  selfCastId?: string | null;
   selfHasSubmitted: boolean;
   selfSubmittedText: string | null;
   readyCount: number;

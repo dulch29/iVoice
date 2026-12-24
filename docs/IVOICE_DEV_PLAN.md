@@ -156,14 +156,14 @@ npm run build
 > เป้าหมาย: พิสูจน์ลูปจริงตั้งแต่เลือกตัวละคร → แยกสาย → เจอ NPC → บอทช่วย → รวมสาย → PvP 15 วินาที
 
 ### Task 4.1: สร้าง 1 Pilot Story (ต้นแบบตาม Walkthrough 15 นาที)
-- [ ] *(รอ Task 2.1 / 3.1 ก่อน — ไฟล์เรื่องพร้อมแล้วที่ `src/stories/signal-lockdown.ts`)* ลงทะเบียนใน [src/stories/registry.ts](../src/stories/registry.ts) (เช่น `signal-lockdown` — *ชิงกล่องสัญญาณออกจากเมืองปิดตาย*)
+- [x] ลงทะเบียนใน [src/stories/registry.ts](../src/stories/registry.ts) (`signal-lockdown` — *ชิงกล่องสัญญาณออกจากเมืองปิดตาย*)
 - [x] แผนที่โซน 6–8 nodes, ตัวละครหลัก `playableCast` 4 ตัว (สายบวก, สายวางแผน, สายลับมีภารกิจลับ PvP, สายซัพพอร์ต)
 - [x] ตัวละครเสริม `npcs` 3 ตัว (พ่อค้า `trader`, คนบอกใบ้ `informant`, ตัวหลอก `trickster`)
 - [x] มีกับดักและ `counterItem` ชัดเจน ใช้เล่นได้ทั้ง Solo (คน 1 + บอท 3), Partial Co-op และ Full Co-op
 
 ### Task 4.2: E2E & ปิดรอบงาน
-- [ ] เขียน Playwright E2E test (Zero-Key Demo Mode) ครอบคลุม flow: เลือกตัวละคร → เริ่มเกม (บอทเติมช่องว่าง) → แยกโซน → คุย NPC (ติด turn cap) → PvP 15s (พร้อมทดสอบพิมพ์โกงแล้วโดน override)
-- [ ] รัน Full Verification Gate ครบทุกคำสั่ง:
+- [x] เขียน Playwright E2E test (Zero-Key Demo Mode) ครอบคลุม flow: เลือกตัวละคร → เริ่มเกม (บอทเติมช่องว่าง) → แยกโซน → คุย NPC (ติด turn cap) → PvP 15s (พร้อมทดสอบพิมพ์โกงแล้วโดน override)
+- [x] รัน Full Verification Gate ครบทุกคำสั่ง:
   ```bash
   npx tsc --noEmit
   npm run lint
@@ -172,14 +172,14 @@ npm run build
   npm run build
   npm run test:e2e
   ```
-- [ ] อัปเดต [Context/Status.md](../Context/Status.md) และ [Context/Edit-Log.md](../Context/Edit-Log.md)
+- [x] อัปเดต [Context/Status.md](../Context/Status.md) และ [Context/Edit-Log.md](../Context/Edit-Log.md)
 
 ---
 
 ## Definition of Done (เกณฑ์จบรอบ)
 
-- [ ] 1 Story เดียวเล่นได้ครบทั้ง **Solo**, **Partial Co-op**, และ **Full Co-op** พร้อมบอทเสียบแทนเมื่อคนหลุดเกิน 45 วิ
-- [ ] ผู้เล่นแยกโซนเดินเรื่องได้โดยไม่ต้องรอเทิร์นกัน และรวมโซนแล้วแชร์ 1 LLM call + 1 TTS ได้จริง
-- [ ] NPC อยู่นิ่งไม่เสีย Token ตอนไม่มีคนเจอ คุยจบใน 1–2 รอบ และเสกของนอก `stockItems` ไม่ได้
-- [ ] พิมพ์โกง/God-Modding ถูกกันครบทั้ง 4 ชั้น และ PvP ตัดสินตาม 3-Way Counter-Play อย่างยุติธรรม
-- [ ] Verification Gate ผ่านครบทุกคำสั่งในโหมด Zero-Key Demo Mode
+- [x] 1 Story เดียวเล่นได้ครบทั้ง **Solo**, **Partial Co-op**, และ **Full Co-op** พร้อมบอทเสียบแทนเมื่อคนหลุดเกิน 45 วิ
+- [x] ผู้เล่นแยกโซนเดินเรื่องได้โดยไม่ต้องรอเทิร์นกัน และรวมโซนแล้วแชร์ 1 LLM call + 1 TTS ได้จริง
+- [x] NPC อยู่นิ่งไม่เสีย Token ตอนไม่มีคนเจอ คุยจบใน 1–2 รอบ และเสกของนอก `stockItems` ไม่ได้
+- [x] พิมพ์โกง/God-Modding ถูกกันครบทั้ง 4 ชั้น และ PvP ตัดสินตาม 3-Way Counter-Play อย่างยุติธรรม
+- [x] Verification Gate ผ่านครบทุกคำสั่งในโหมด Zero-Key Demo Mode

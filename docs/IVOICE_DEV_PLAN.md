@@ -49,35 +49,35 @@
 - [x] ผูกเป็น **optional fields** บน `StoryBlueprint` (`playableCast?`, `npcs?`) และ `SceneMapState` (`traps?`) เพื่อให้ 5 เรื่องเดิมทำงานต่อได้ 100% โดยไม่พัง
 
 ### Task 1.2: ขยาย [src/lib/story/scene-map.ts](../src/lib/story/scene-map.ts) + Unit Tests
-- [ ] เพิ่ม `getZoneGroups(playerPositions)` จัดกลุ่มตัวละครตาม `nodeId` (ใช้ทำ Zone-Grouped Batching)
-- [ ] เพิ่ม helper จัดการกับดัก: `armTrap()`, `checkTrapTrigger(nodeId, castId)`, `disarmTrapWithItem(trapId, inventory)`
-- [ ] อัปเดต `cloneSceneMap()` ให้คัดลอก `traps[]` อย่างปลอดภัย
-- [ ] เขียน unit tests ครอบคลุมการแยกโซน, รวมโซน, วางกับดัก, เดินเหยียบ และแก้ทางด้วย `counterItem`
+- [x] เพิ่ม `getZoneGroups(playerPositions)` จัดกลุ่มตัวละครตาม `nodeId` (ใช้ทำ Zone-Grouped Batching)
+- [x] เพิ่ม helper จัดการกับดัก: `armTrap()`, `checkTrapTrigger(nodeId, castId)`, `disarmTrapWithItem(trapId, inventory)`
+- [x] อัปเดต `cloneSceneMap()` ให้คัดลอก `traps[]` อย่างปลอดภัย
+- [x] เขียน unit tests ครอบคลุมการแยกโซน, รวมโซน, วางกับดัก, เดินเหยียบ และแก้ทางด้วย `counterItem`
 
 ### Task 1.3: Anti-God-Modding Layer 1 ใน [src/lib/story/action-normalizer.ts](../src/lib/story/action-normalizer.ts) + Unit Tests
-- [ ] จำกัดความยาว input `<= 120` ตัวอักษร (กันยัดเรียงความ Prompt Injection)
-- [ ] เพิ่ม `stripOutcomeClaims(text)` ตัดท่อนบังคับผลลัพธ์ (เช่น `แล้วโดนเข้าอย่างจัง`, `กระเด็น`, `สลบ`, `ตายทันที`, `ชนะเลย`, `ของหล่นหมด`)
-- [ ] เพิ่ม `classifyPvpStance(text)` จับท่าเริ่มต้น (`rush` / `stealth` / `trap`)
-- [ ] เพิ่ม `formatPlayerAttemptTag(actor, stance, intentText)` คืน `<player_attempt actor="..." stance="...">...</player_attempt>`
-- [ ] เขียน unit tests ทดสอบประโยคโม้/บังคับผล, ข้อความยาวเกินลิมิต และคำไทยจาก ASR เดิมไม่พัง
+- [x] จำกัดความยาว input `<= 120` ตัวอักษร (กันยัดเรียงความ Prompt Injection)
+- [x] เพิ่ม `stripOutcomeClaims(text)` ตัดท่อนบังคับผลลัพธ์ (เช่น `แล้วโดนเข้าอย่างจัง`, `กระเด็น`, `สลบ`, `ตายทันที`, `ชนะเลย`, `ของหล่นหมด`)
+- [x] เพิ่ม `classifyPvpStance(text)` จับท่าเริ่มต้น (`rush` / `stealth` / `trap`)
+- [x] เพิ่ม `formatPlayerAttemptTag(actor, stance, intentText)` คืน `<player_attempt actor="..." stance="...">...</player_attempt>`
+- [x] เขียน unit tests ทดสอบประโยคโม้/บังคับผล, ข้อความยาวเกินลิมิต และคำไทยจาก ASR เดิมไม่พัง
 
 ### Task 1.4: สร้าง `src/lib/story/bot-simulator.ts` + Unit Tests
-- [ ] สร้าง `advanceBotCastMembers()` ใช้ **Utility Scoring** ตาม `BotArchetype` (`0 Token` — ห้ามเรียก LLM):
+- [x] สร้าง `advanceBotCastMembers()` ใช้ **Utility Scoring** ตาม `BotArchetype` (`0 Token` — ห้ามเรียก LLM):
   - `bold`: มุ่งเข้า `danger` / เป้าหมายหลัก / โซนเพื่อนที่ติดกับดัก
   - `cautious`: หลบ `threatNodeId` + ถอยเข้าโซนปลอดภัย
   - `planner`: เก็บ `spotted` items + ปลด `blocked` edge
   - `schemer`: หาไอเทมกับดักแล้วนำไปวางดักเส้นทางออก
   - `support`: วิ่งช่วยเพื่อนที่บาดเจ็บหรือติดสถานะ (Catalyst Rescue)
-- [ ] เพิ่ม **Spotlight Filter**: คืนเฉพาะ events ของบอทที่ (1) อยู่ `nodeId` เดียวกับผู้เล่นคน หรือ (2) ทำอีเวนต์ข้ามโซน (เช่น จุดพลุล่อศัตรู) นอกนั้นอัปเดตเงียบๆ (`0 TTS`)
-- [ ] เขียน unit tests ทดสอบพฤติกรรมครบทั้ง 5 archetypes และ Spotlight Filter
+- [x] เพิ่ม **Spotlight Filter**: คืนเฉพาะ events ของบอทที่ (1) อยู่ `nodeId` เดียวกับผู้เล่นคน หรือ (2) ทำอีเวนต์ข้ามโซน (เช่น จุดพลุล่อศัตรู) นอกนั้นอัปเดตเงียบๆ (`0 TTS`)
+- [x] เขียน unit tests ทดสอบพฤติกรรมครบทั้ง 5 archetypes และ Spotlight Filter
 
 ### Task 1.5: สร้าง `src/lib/story/pvp-engine.ts` + Unit Tests
-- [ ] ตรวจความจริงก่อนตัดสิน (**Layer 2**): Range Check (`nodeId` เดียวกันไหม → `out_of_range`) และ Inventory Check (`missing_item`)
-- [ ] สร้าง `resolvePvpClash()` ตามตาราง **3-Way Counter-Play** (`rush > stealth > trap > rush`)
-- [ ] Tie-breaker เมื่อเลือกท่าเดียวกัน: ใช้ `PartySkill` (`+2` เมื่อตรงคำหลัก) + `counterItem` + `rollPartyOutcomes()` จาก [src/lib/story/game-mechanics.ts](../src/lib/story/game-mechanics.ts)
-- [ ] ล็อก **Hard Impact Cap**: คืนได้แค่ `stun_1_turn`, `drop_1_item`, `noise_spike`, หรือ `pushed_back` (ห้าม one-shot ตายหรือวาร์ปข้ามแมพ)
-- [ ] เพิ่ม `evaluateNpcInteraction()` บังคับ **Turn Cap (`maxTurns: 1 | 2`)**, **Locked Stock/Clues** (ห้ามเสกของนอกบท) และผล `trapEffect` สำหรับ `trickster`
-- [ ] เขียน unit tests ครบทุกคู่ Counter-Play, tie-breaker, range/inventory fail, impact cap และ NPC stock lock
+- [x] ตรวจความจริงก่อนตัดสิน (**Layer 2**): Range Check (`nodeId` เดียวกันไหม → `out_of_range`) และ Inventory Check (`missing_item`)
+- [x] สร้าง `resolvePvpClash()` ตามตาราง **3-Way Counter-Play** (`rush > stealth > trap > rush`)
+- [x] Tie-breaker เมื่อเลือกท่าเดียวกัน: ใช้ `PartySkill` (`+2` เมื่อตรงคำหลัก) + `counterItem` + `rollPartyOutcomes()` จาก [src/lib/story/game-mechanics.ts](../src/lib/story/game-mechanics.ts)
+- [x] ล็อก **Hard Impact Cap**: คืนได้แค่ `stun_1_turn`, `drop_1_item`, `noise_spike`, หรือ `pushed_back` (ห้าม one-shot ตายหรือวาร์ปข้ามแมพ)
+- [x] เพิ่ม `evaluateNpcInteraction()` บังคับ **Turn Cap (`maxTurns: 1 | 2`)**, **Locked Stock/Clues** (ห้ามเสกของนอกบท) และผล `trapEffect` สำหรับ `trickster`
+- [x] เขียน unit tests ครบทุกคู่ Counter-Play, tie-breaker, range/inventory fail, impact cap และ NPC stock lock
 
 ### Phase 1 Verification Gate
 ```bash
@@ -156,10 +156,10 @@ npm run build
 > เป้าหมาย: พิสูจน์ลูปจริงตั้งแต่เลือกตัวละคร → แยกสาย → เจอ NPC → บอทช่วย → รวมสาย → PvP 15 วินาที
 
 ### Task 4.1: สร้าง 1 Pilot Story (ต้นแบบตาม Walkthrough 15 นาที)
-- [ ] ลงทะเบียนใน [src/stories/registry.ts](../src/stories/registry.ts) (เช่น `signal-lockdown` — *ชิงกล่องสัญญาณออกจากเมืองปิดตาย*)
-- [ ] แผนที่โซน 6–8 nodes, ตัวละครหลัก `playableCast` 4 ตัว (สายบวก, สายวางแผน, สายลับมีภารกิจลับ PvP, สายซัพพอร์ต)
-- [ ] ตัวละครเสริม `npcs` 3 ตัว (พ่อค้า `trader`, คนบอกใบ้ `informant`, ตัวหลอก `trickster`)
-- [ ] มีกับดักและ `counterItem` ชัดเจน ใช้เล่นได้ทั้ง Solo (คน 1 + บอท 3), Partial Co-op และ Full Co-op
+- [ ] *(รอ Task 2.1 / 3.1 ก่อน — ไฟล์เรื่องพร้อมแล้วที่ `src/stories/signal-lockdown.ts`)* ลงทะเบียนใน [src/stories/registry.ts](../src/stories/registry.ts) (เช่น `signal-lockdown` — *ชิงกล่องสัญญาณออกจากเมืองปิดตาย*)
+- [x] แผนที่โซน 6–8 nodes, ตัวละครหลัก `playableCast` 4 ตัว (สายบวก, สายวางแผน, สายลับมีภารกิจลับ PvP, สายซัพพอร์ต)
+- [x] ตัวละครเสริม `npcs` 3 ตัว (พ่อค้า `trader`, คนบอกใบ้ `informant`, ตัวหลอก `trickster`)
+- [x] มีกับดักและ `counterItem` ชัดเจน ใช้เล่นได้ทั้ง Solo (คน 1 + บอท 3), Partial Co-op และ Full Co-op
 
 ### Task 4.2: E2E & ปิดรอบงาน
 - [ ] เขียน Playwright E2E test (Zero-Key Demo Mode) ครอบคลุม flow: เลือกตัวละคร → เริ่มเกม (บอทเติมช่องว่าง) → แยกโซน → คุย NPC (ติด turn cap) → PvP 15s (พร้อมทดสอบพิมพ์โกงแล้วโดน override)

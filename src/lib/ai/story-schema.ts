@@ -147,6 +147,15 @@ export const PlayerActionOutcomeSchema = z.object({
   comboWith: z.string().min(1).max(80).optional(),
 });
 
+export const SceneMapTrapSchema = z.object({
+  id: z.string().min(1).max(80),
+  nodeId: z.string().min(1).max(80),
+  ownerCastId: z.string().min(1).max(80),
+  kind: z.enum(['alarm', 'snare', 'decoy']),
+  armed: z.boolean(),
+  counterItem: z.string().max(120).optional(),
+});
+
 export const SceneMapStateSchema = z.object({
   currentNodeId: z.string().min(1).max(80),
   nodes: z.array(SceneMapNodeSchema).max(16),
@@ -156,6 +165,7 @@ export const SceneMapStateSchema = z.object({
   threatNodeId: z.string().min(1).max(80).optional(),
   scoutNodeId: z.string().min(1).max(80).optional(),
   scoutNote: z.string().max(240).optional(),
+  traps: z.array(SceneMapTrapSchema).max(16).optional(),
 });
 
 export const SceneMapDeltaSchema = z.object({
@@ -290,6 +300,39 @@ export const StoryThemeSchema = z.enum([
   'custom',
 ]);
 
+export const PlayableCastMemberSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(80),
+  title: z.string().min(1).max(120),
+  personality: z.string().max(300),
+  archetype: z.enum(['bold', 'cautious', 'planner', 'schemer', 'support']),
+  startingNodeId: z.string().min(1).max(80),
+  startingItems: z.array(z.string().max(120)).max(8),
+  skill: PartySkillSchema,
+  secretGoal: z
+    .object({
+      id: z.string().min(1).max(80),
+      title: z.string().min(1).max(120),
+      description: z.string().max(300),
+      winCondition: z.string().max(160),
+      allowsPvp: z.boolean(),
+    })
+    .optional(),
+  voiceSpeakerId: SpeakerIdSchema.optional(),
+});
+
+export const StoryNpcSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(80),
+  nodeId: z.string().min(1).max(80),
+  archetype: z.enum(['trader', 'informant', 'trickster']),
+  maxTurns: z.union([z.literal(1), z.literal(2)]),
+  stockItems: z.array(z.string().max(120)).max(8).optional(),
+  knownClues: z.array(z.string().max(300)).max(6).optional(),
+  trapEffect: z.enum(['snare', 'alarm', 'steal_1_item']).optional(),
+  voiceSpeakerId: SpeakerIdSchema.optional(),
+});
+
 export const StoryBlueprintSchema = z.object({
   id: z.string().min(1).max(100),
   title: z.string().min(1).max(200),
@@ -310,6 +353,8 @@ export const StoryBlueprintSchema = z.object({
   locationImages: z.record(z.string(), z.string().regex(SAFE_IMAGE_URL_REGEX)).optional(),
   truthSheet: z.string().min(1).max(4000),
   initialWorldState: WorldStateSchema,
+  playableCast: z.array(PlayableCastMemberSchema).max(6).optional(),
+  npcs: z.array(StoryNpcSchema).max(6).optional(),
   cast: z.object({
     narrator: CastMemberSchema,
     mint: CastMemberSchema,

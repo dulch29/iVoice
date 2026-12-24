@@ -4,6 +4,7 @@ import type {
   SceneMapItem,
   SceneMapNode,
   SceneMapState,
+  SceneMapTrap,
 } from '@/stories/types';
 
 export const MAX_SCENE_MAP_NODES = 16;
@@ -57,6 +58,7 @@ export function cloneSceneMap(map: SceneMapState): SceneMapState {
     ...(map.threatNodeId !== undefined ? { threatNodeId: map.threatNodeId } : {}),
     ...(map.scoutNodeId !== undefined ? { scoutNodeId: map.scoutNodeId } : {}),
     ...(map.scoutNote !== undefined ? { scoutNote: map.scoutNote } : {}),
+    ...(map.traps !== undefined ? { traps: map.traps.map((trap) => ({ ...trap })) } : {}),
   };
 }
 
@@ -387,4 +389,78 @@ export function getSpottedItemsAtNode(
   return map.items.filter(
     (item) => item.status === 'spotted' && item.nodeId === targetId
   );
+}
+
+// ---------------------------------------------------------------------------
+// Split-party zones and traps (Task 1.2, 0 token)
+// ---------------------------------------------------------------------------
+
+/**
+ * Groups characters by the zone they stand in, so the director can run one
+ * turn per zone. Keys are node ids; values keep the input order of castIds.
+ */
+export function getZoneGroups(
+  playerPositions: Record<string, string> | undefined
+): Record<string, string[]> {
+  const groups: Record<string, string[]> = {};
+  for (const [castId, nodeId] of Object.entries(playerPositions ?? {})) {
+    const zone = nodeId?.trim();
+    if (!castId.trim() || !zone) continue;
+    (groups[zone] ??= []).push(castId);
+  }
+  return groups;
+}
+
+/** Places (or re-arms) a trap; a zone holds at most one trap per owner. */
+export function armTrap(map: SceneMapState, trap: SceneMapTrap): SceneMapState {
+  const next = cloneSceneMap(map);
+  const traps = (next.traps ?? []).filter(
+    (t) => t.id !== trap.id && !(t.nodeId === trap.nodeId && t.ownerCastId === trap.ownerCastId)
+  );
+  next.traps = [...traps, { ...trap, armed: true }];
+  return next;
+}
+
+/** The armed trap a character steps on in this zone, never their own. */
+export function checkTrapTrigger(
+  map: SceneMapState,
+  nodeId: string,
+  castId: string
+): SceneMapTrap | undefined {
+  return map.traps?.find(
+    (trap) => trap.armed && trap.nodeId === nodeId && trap.ownerCastId !== castId
+  );
+}
+
+/** Springs a trap: it stays on the map but is no longer armed. */
+export function springTrap(map: SceneMapState, trapId: string): SceneMapState {
+  const next = cloneSceneMap(map);
+  next.traps = (next.traps ?? []).map((trap) =>
+    trap.id === trapId ? { ...trap, armed: false } : trap
+  );
+  return next;
+}
+
+/**
+ * Disarms a trap when the character carries its counter item. The item is
+ * consumed. Traps without a counter item cannot be disarmed this way.
+ */
+export function disarmTrapWithItem(
+  map: SceneMapState,
+  trapId: string,
+  inventory: string[]
+): { sceneMap: SceneMapState; inventory: string[]; disarmed: boolean; usedItem?: string } {
+  const trap = map.traps?.find((t) => t.id === trapId);
+  const counter = trap?.counterItem ? normalizeName(trap.counterItem) : '';
+  const index = counter ? inventory.findIndex((item) => normalizeName(item) === counter) : -1;
+  if (!trap || !trap.armed || index < 0) {
+    return { sceneMap: map, inventory, disarmed: false };
+  }
+  const usedItem = inventory[index];
+  return {
+    sceneMap: springTrap(map, trapId),
+    inventory: inventory.filter((_, i) => i !== index),
+    disarmed: true,
+    usedItem,
+  };
 }

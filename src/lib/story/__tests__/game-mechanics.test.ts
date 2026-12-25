@@ -4,6 +4,7 @@ import {
   detectForbiddenRuleBreak,
   evaluateQuestGate,
   formatMechanicsPromptBlock,
+  isRiskyOrActionableInput,
   rollPartyOutcomes,
   sanitizeSceneSfx,
 } from '@/lib/story/game-mechanics';
@@ -168,5 +169,38 @@ describe('game-mechanics', () => {
     expect(sanitizeSceneSfx('door_lock', 'room', 'condo')).toBe('door_lock');
     expect(sanitizeSceneSfx('jungle_wind', 'outdoor', 'forest')).toBe('jungle_wind');
     expect(sanitizeSceneSfx(undefined, 'outdoor', 'forest')).toBeUndefined();
+  });
+
+  it('skips rolling low-stakes dialogue when skipLowStakesDialogue is enabled while keeping risky actions and rule breaks', () => {
+    expect(
+      isRiskyOrActionableInput('ฉันเดินไปที่ตู้แช่แล้วถามแมวแคชเชียร์ว่ามีข้าวกะเพราไหม')
+    ).toBe(false);
+    expect(isRiskyOrActionableInput('แอบหยิบปลาทูมาล่อแมวแคชเชียร์')).toBe(true);
+
+    const plainDialogue = rollPartyOutcomes({
+      actions: [
+        { playerName: 'คุณ', text: 'ฉันเดินไปที่ตู้แช่แล้วถามแมวแคชเชียร์ว่ามีข้าวกะเพราไหม' },
+      ],
+      skipLowStakesDialogue: true,
+      rng: () => 0.1, // would have been roll 3 / chaos_fail
+    });
+    expect(plainDialogue).toEqual([]);
+
+    const riskyAction = rollPartyOutcomes({
+      actions: [{ playerName: 'มิน', text: 'แอบหยิบปลาทูมาล่อแมวแคชเชียร์' }],
+      skipLowStakesDialogue: true,
+      rng: () => 0.1,
+    });
+    expect(riskyAction).toHaveLength(1);
+    expect(riskyAction[0]).toMatchObject({ playerName: 'มิน', tier: 'chaos_fail' });
+
+    const ruleBreak = rollPartyOutcomes({
+      actions: [{ playerName: 'คุณ', text: 'พูดคำว่า "ผี" เบาๆ' }],
+      specialRules: ['ห้ามพูดคำว่า "ผี"'],
+      skipLowStakesDialogue: true,
+      rng: () => 0.95,
+    });
+    expect(ruleBreak).toHaveLength(1);
+    expect(ruleBreak[0]).toMatchObject({ brokeRule: true, tag: 'หลุดคำต้องห้าม!' });
   });
 });

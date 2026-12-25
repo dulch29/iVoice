@@ -1,7 +1,7 @@
 # Project Status
 
 - **อัปเดตล่าสุด:** 2026-12-25
-- **Branch:** `master` (`0391467` — merge & push จาก `feat/split-party-director` แล้ว; มีงานใหม่ยังไม่ commit: True Streaming SSE + Voice Immersion Pack)
+- **Branch:** `master` (merge & push `feat/split-party-director` `0391467`, commit `16e6ff0` SSE + Voice Immersion Pack, และรวม `stash@{0}` เรียบร้อยแล้ว)
 - **โปรเจกต์:** Project iVoice (`ivoice` v0.1.0) — Next.js `16.4.6` (App Router), React `19.3.0`, TypeScript `5`, Tailwind CSS `4`
 - **ระบบติดตามงาน:** ไฟล์ใน repo ([Status.md](Status.md), [Edit-Log.md](Edit-Log.md), `Context/quests/` สำหรับงานใหญ่เท่านั้น; ไฟล์ใน `tasks/` เป็นประวัติเดิม ห้ามหยิบทำเองโดยไม่ได้รับอนุมัติ)
 

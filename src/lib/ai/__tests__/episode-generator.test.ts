@@ -723,4 +723,116 @@ describe('episode-generator', () => {
     expect(threadsText).toContain('ข้าวปั้น');
     expect(threadsText).toContain('พี่เอก');
   });
+
+  it('repairs companion narrator voice/register mismatch and cleans choice node IDs and deliveryNote tags', () => {
+    const sanitized = sanitizeGeneratedBlueprint(
+      JSON.stringify({
+        title: 'ร้านแมวตีสอง',
+        subtitle: 'ภารกิจกะเพรา',
+        theme: 'chaos-meme',
+        goal: 'ซื้อข้าวกะเพราให้ได้ก่อนร้านปิด',
+        deadline: '10 นาที',
+        containment: 'ร้านสะดวกซื้อปิดประตูมิติชั่วคราว',
+        specialRules: ['ห้ามเหยียบหางแมว'],
+        keyClues: ['ปลาทู', 'ซอสกะเพรา', 'ไข่ดาว'],
+        setting: 'ร้านสะดวกซื้อที่มีแต่พนักงานแมวตอนตีสอง',
+        premise: 'คุณต้องซื้อข้าวกะเพราจากแมวให้ได้',
+        openingSummary: 'เปิดฉากในร้านสะดวกซื้อแมว',
+        ambience: 'silent',
+        companionMode: {
+          enabled: true,
+          name: 'ไพม่อน',
+          personality: 'ขี้เล่น กวนๆ',
+          speechStyle: 'พูดกันเอง',
+        },
+        truthSheet: 'ความจริง 1. ผู้จัดการแมวหิวปลาทู 2. กะเพราซ่อนอยู่หลังตู้แช่',
+        cast: {
+          narrator: {
+            id: 'narrator',
+            name: 'ไพม่อน',
+            gender: 'male',
+            role: 'คู่หูนำทาง',
+            voiceName: 'Charon',
+            voiceDescription: 'ทุ้มต่ำ',
+            register: 'narrator',
+            dspProfile: 'room_human',
+          },
+          mint: {
+            id: 'mint',
+            name: 'มิน',
+            gender: 'female',
+            role: 'เพื่อน',
+            voiceName: 'Aoede',
+            voiceDescription: 'สดใส',
+            register: 'peer',
+            dspProfile: 'room_human',
+          },
+          knight: {
+            id: 'knight',
+            name: 'บอสแมวส้ม',
+            gender: 'male',
+            role: 'ผู้จัดการ',
+            voiceName: 'Fenrir',
+            voiceDescription: 'กวนๆ',
+            register: 'peer',
+            dspProfile: 'room_human',
+          },
+          tape: {
+            id: 'tape',
+            name: 'ลำโพงร้าน',
+            gender: 'female',
+            role: 'ประกาศ',
+            voiceName: 'Kore',
+            voiceDescription: 'ใสๆ',
+            register: 'mysterious',
+            dspProfile: 'room_human',
+          },
+        },
+        openingSegments: [
+          {
+            speaker: 'narrator',
+            mood: 'calm',
+            deliveryNote: 'ตื่นเต้น [panicked] [laughs]',
+            text: 'โอייה ดูแมวนั่นดิ!',
+            spokenText: '[excited] [tense] โอייה ดูแมวนั่นดิ! [panicked]',
+            pauseMs: 400,
+            sfx: 'none',
+          },
+          {
+            speaker: 'mint',
+            mood: 'calm',
+            deliveryNote: 'ขำๆ',
+            text: 'รีบไปซื้อกะเพราเหอะ',
+            spokenText: '[giggles] รีบไปซื้อกะเพราเหอะ',
+            pauseMs: 400,
+            sfx: 'none',
+          },
+        ],
+        openingChoices: [
+          { id: 'c1', label: 'วิ่งไปตู้แช่แข็ง (node_3)' },
+          { id: 'c2', label: 'ทักทายบอสแมวส้ม' },
+        ],
+      }),
+      {
+        prompt: 'ร้านสะดวกซื้อแมวตีสอง',
+        theme: 'chaos-meme',
+        enableCompanion: true,
+        companionName: 'ไพม่อน',
+      }
+    ) as {
+      cast: {
+        narrator: { gender: string; voiceName: string; register: string };
+      };
+      openingSegments: Array<{ deliveryNote: string; text: string; spokenText: string }>;
+      openingChoices: Array<{ label: string }>;
+    };
+
+    expect(sanitized.cast.narrator.gender).toBe('female');
+    expect(sanitized.cast.narrator.voiceName).toBe('Aoede');
+    expect(sanitized.cast.narrator.register).toBe('peer');
+    expect(sanitized.openingSegments[0].deliveryNote).toBe('ตื่นเต้น');
+    expect(sanitized.openingSegments[0].text).toBe('โอ ดูแมวนั่นดิ!');
+    expect(sanitized.openingSegments[0].spokenText).toBe('[excited] โอ ดูแมวนั่นดิ! [nervous]');
+    expect(sanitized.openingChoices[0].label).toBe('วิ่งไปตู้แช่แข็ง');
+  });
 });

@@ -14,6 +14,8 @@ import {
   generateZoneTurn,
   sanitizeDirectorRawOutput,
   selectDirectorModelTier,
+  sanitizeNaturalThaiText,
+  sanitizeSpokenActingTags,
   shuffleAndStripChoiceTiers,
 } from '@/lib/ai/director';
 import { generateShowrunnerNote } from '@/lib/ai/showrunner';
@@ -1033,7 +1035,7 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(prompt).toContain('[whispers]');
     expect(prompt).toContain('[gasps]');
     expect(prompt).toContain('[nervous]');
-    expect(prompt).toContain('[panicked]');
+    expect(prompt).toContain('[excited]');
     expect(prompt).toContain('[sighs]');
     expect(prompt).toContain('[laughs]');
     expect(prompt).toContain('ห้ามมีแท็ก `[...]` อยู่ใน `text` เด็ดขาด');
@@ -1353,12 +1355,12 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(callArg.contents).toContain('ผลทอยเต๋าระบบปาร์ตี้');
     expect(callArg.contents).toContain('บันทึกผู้กำกับ (Showrunner Note): ดึงบีมเข้าซีนและสะกิดไปห้องเก็บของ');
 
-    // Solo fallback without partyContext still attaches actionOutcomes
+    // Solo fallback without partyContext still attaches actionOutcomes for actionable inputs
     delete process.env.GEMINI_API_KEY;
     const soloFallback = await generateNextTurn(
       CLUBROOM_404_BLUEPRINT,
       state,
-      'เปิดไฟฉาย'
+      'ใช้ไฟฉายส่องรอบห้อง'
     );
     expect(soloFallback.mode).toBe('demo');
     expect(soloFallback.actionOutcomes).toHaveLength(1);
@@ -1692,5 +1694,120 @@ describe('AI Director pure helpers and guardrails', () => {
       expect(callArg.contents).not.toContain('สลบ');
       expect(callArg.contents).toContain('<engine_verdict>');
     });
+  });
+
+  it('sanitizes foreign glyph glitches, leaked node IDs, and unsupported acting tags', () => {
+    expect(sanitizeNaturalThaiText('โอייה [laughs] วิ่งไปที่ตู้แช่แข็ง (node_3)')).toBe(
+      'โอ วิ่งไปที่ตู้แช่แข็ง'
+    );
+    expect(sanitizeNaturalThaiText('พากย์ตื่นเต้น [panicked] [laughs]')).toBe('พากย์ตื่นเต้น');
+    expect(sanitizeSpokenActingTags('[panicked] [tense] โอייה [calm] เดี๋ยวนะ [laughs] (node_3)')).toBe(
+      '[nervous] โอ เดี๋ยวนะ [laughs]'
+    );
+  });
+
+  it('separates casual system prompt from horror tone and includes Thai few-shot dialogue examples', () => {
+    const casualBlueprint: StoryBlueprint = {
+      ...CLUBROOM_404_BLUEPRINT,
+      id: 'custom-cat-mart',
+      title: 'ศึกกะเพราแมวป่วน',
+      theme: 'chaos-meme',
+      ambience: 'silent',
+    };
+    const prompt = buildDirectorSystemPrompt(casualBlueprint, undefined, 1);
+    expect(prompt).not.toContain('Fears to Fathom');
+    expect(prompt).not.toContain('Grounded-to-Dread');
+    expect(prompt).toContain('Few-Shot');
+    expect(prompt).toContain('รักษาความต่อเนื่องของโลกและตัวละคร');
+  });
+
+  it('does not block good ending via questGate in casual custom episodes', async () => {
+    const casualMap: SceneMapState = {
+      currentNodeId: 'mart_entry',
+      nodes: [
+        { id: 'mart_entry', label: 'หน้าร้าน', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+        { id: 'freezer', label: 'ตู้แช่', kind: 'room', status: 'hinted', gridX: 0, gridY: -1 },
+      ],
+      edges: [{ from: 'mart_entry', to: 'freezer' }],
+      items: [
+        { id: 'spotted_clue', name: 'เบาะแสสำคัญที่ตู้แช่', nodeId: 'freezer', status: 'spotted' },
+      ],
+    };
+    const casualBlueprint: StoryBlueprint = {
+      ...CLUBROOM_404_BLUEPRINT,
+      id: 'custom-cat-mart',
+      title: 'ศึกกะเพราแมวป่วน',
+      theme: 'chaos-meme',
+      ambience: 'silent',
+      initialWorldState: {
+        ...CLUBROOM_404_BLUEPRINT.initialWorldState,
+        minutesLeft: 8,
+        sceneMap: casualMap,
+      },
+    };
+
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        worldStateUpdate: { minutesSpent: 2, tensionDelta: -5 },
+        segments: [
+          {
+            speaker: 'narrator',
+            mood: 'calm',
+            deliveryNote: 'ดีใจสุดๆ',
+            text: 'ได้ข้าวกะเพราร้อนๆ แล้ว! จบภารกิจแบบฮาๆ กันไปเลย',
+            spokenText: '[laughs] ได้ข้าวกะเพราร้อนๆ แล้ว! จบภารกิจแบบฮาๆ กันไปเลย',
+            pauseMs: 400,
+            sfx: 'ending_sting_relief',
+          },
+        ],
+        choices: [],
+        ended: true,
+        endingId: 'custom_escape_good',
+        endingTitle: 'อิ่มกะเพราแบบตำนาน',
+        endingSummary: 'คุณซื้อข้าวกะเพราจากแก๊งแมวได้สำเร็จ',
+        endingOutcome: 'good',
+      }),
+    });
+
+    const state = {
+      ...createGameState(casualBlueprint),
+      turnCount: 4,
+      cluesFound: ['c1', 'c2'],
+      worldState: structuredClone(casualBlueprint.initialWorldState),
+    };
+
+    const res = await generateNextTurn(casualBlueprint, state, 'จ่ายเงินรับข้าวกะเพราแล้วเดินออกร้าน');
+    expect(res.ended).toBe(true);
+    expect(res.endingOutcome).toBe('good');
+    expect(res.endingId).toBe('custom_escape_good');
+  });
+
+  it('injects adaptive anime-meme guidance for meme/shonen themes and excludes it from classic horror', () => {
+    const memeBlueprint: StoryBlueprint = {
+      ...CLUBROOM_404_BLUEPRINT,
+      id: 'custom-meme',
+      title: 'ศึกกะเพราแมวป่วน',
+      theme: 'chaos-meme',
+      ambience: 'silent',
+    };
+    const shonenBlueprint: StoryBlueprint = {
+      ...memeBlueprint,
+      id: 'custom-shonen',
+      theme: 'action-shonen',
+    };
+
+    const memePrompt = buildDirectorSystemPrompt(memeBlueprint, undefined, 1);
+    const shonenPrompt = buildDirectorSystemPrompt(shonenBlueprint, undefined, 1);
+    const horrorPrompt = buildDirectorSystemPrompt(CLUBROOM_404_BLUEPRINT, undefined, 1);
+
+    expect(memePrompt).toContain('เป็นธรรมชาติมาก่อน');
+    expect(memePrompt).toContain('ห้ามฝืนยัด');
+    expect(memePrompt).toContain('โฮ่...');
+    expect(memePrompt).toContain('ห้ามเรียกผู้เล่นว่า "คุณผู้ชม"');
+    expect(shonenPrompt).toContain('เป็นธรรมชาติมาก่อน');
+    expect(shonenPrompt).toContain('โฮ่...');
+
+    expect(horrorPrompt).not.toContain('เป็นธรรมชาติมาก่อน');
+    expect(horrorPrompt).not.toContain('จังหวะมีมอนิเมะ');
   });
 });

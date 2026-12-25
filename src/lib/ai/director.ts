@@ -198,6 +198,56 @@ function stripMarkdownFences(rawText: string): string {
   return trimmed;
 }
 
+const ALLOWED_ELEVENLABS_TAGS = new Set([
+  'whispers',
+  'gasps',
+  'nervous',
+  'sighs',
+  'laughs',
+  'giggles',
+  'chuckles',
+  'excited',
+  'shouts',
+  'sarcastic',
+  'pauses',
+  'screaming',
+]);
+
+const LEAKED_NODE_ID_REGEX = /\s*\((?:node_\d+|[a-z]+_[a-z0-9_]+)\)/gi;
+const ALLOWED_GLYPHS_REGEX = /[^\x20-\x7E\u0E00-\u0E7F\u2026\u201C\u201D\u2018\u2019\u2014\u2013\u00B7\u2022]/g;
+
+/**
+ * Cleans user-visible Thai text (dialogue subtitles, delivery notes, choices):
+ * strips inline [...] tags, leaked internal map node IDs like (node_3),
+ * and stray foreign-script glitches (e.g. "โอייה" -> "โอ").
+ */
+export function sanitizeNaturalThaiText(text: string): string {
+  return text
+    .replace(/\[[^\]]+\]\s*/g, '')
+    .replace(LEAKED_NODE_ID_REGEX, '')
+    .replace(ALLOWED_GLYPHS_REGEX, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Cleans TTS spokenText while preserving supported ElevenLabs v3 acting tags,
+ * mapping [panicked] -> [nervous], and dropping unsupported tags or stray glyphs.
+ */
+export function sanitizeSpokenActingTags(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]/g, (_full, rawTag: string) => {
+      const tag = rawTag.trim().toLowerCase();
+      if (tag === 'panicked') return '[nervous]';
+      if (ALLOWED_ELEVENLABS_TAGS.has(tag)) return `[${tag}]`;
+      return '';
+    })
+    .replace(LEAKED_NODE_ID_REGEX, '')
+    .replace(ALLOWED_GLYPHS_REGEX, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 function sanitizeRawSegment(rawSeg: unknown): unknown {
   if (!rawSeg || typeof rawSeg !== 'object') return rawSeg;
   const seg = { ...(rawSeg as Record<string, unknown>) };
@@ -207,17 +257,17 @@ function sanitizeRawSegment(rawSeg: unknown): unknown {
   }
   if (typeof seg.text === 'string') {
     seg.text =
-      seg.text.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) ||
-      seg.text.slice(0, 600);
+      sanitizeNaturalThaiText(seg.text).slice(0, 600) ||
+      seg.text.trim().slice(0, 600);
   }
   if (typeof seg.spokenText === 'string') {
-    seg.spokenText = seg.spokenText.trim().slice(0, 800);
+    seg.spokenText = sanitizeSpokenActingTags(seg.spokenText).slice(0, 800);
   } else if (typeof seg.text === 'string') {
     seg.spokenText = seg.text;
   }
   if (typeof seg.deliveryNote === 'string') {
     seg.deliveryNote =
-      seg.deliveryNote.trim().slice(0, 250) || 'พูดตามอารมณ์ฉาก';
+      sanitizeNaturalThaiText(seg.deliveryNote).slice(0, 250) || 'พูดตามอารมณ์ฉาก';
   }
   if (seg.sfx !== undefined) {
     const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
@@ -617,7 +667,10 @@ export function sanitizeDirectorRawOutput(
       .map((rawChoice, idx) => {
         if (!rawChoice || typeof rawChoice !== 'object') return null;
         const ch = rawChoice as Record<string, unknown>;
-        const label = typeof ch.label === 'string' ? ch.label.trim().slice(0, 160) : '';
+        const label =
+          typeof ch.label === 'string'
+            ? sanitizeNaturalThaiText(ch.label).slice(0, 160)
+            : '';
         if (!label) return null;
         const id =
           typeof ch.id === 'string' && ch.id.trim()
@@ -1021,6 +1074,31 @@ export function buildDirectorSystemPrompt(
     : '';
 
   const isCasual = isCasualTheme(blueprint.theme) || blueprint.ambience === 'silent';
+  const isMemeAnimeTheme =
+    blueprint.theme === 'chaos-meme' ||
+    blueprint.theme === 'panic-comedy' ||
+    blueprint.theme === 'action-shonen' ||
+    blueprint.theme === 'fantasy-isekai' ||
+    (blueprint.theme === 'custom' && isCasual);
+
+  const rule9MemeBlock = isMemeAnimeTheme
+    ? `\n   - **จังหวะมีมอนิเมะ & มีมไทย (เป็นธรรมชาติมาก่อน — ห้ามฝืนยัด!):** ไม่ต้องใส่มีมทุกเทิร์น ถ้าฉากนั้นคุยกันปกติให้คุยธรรมชาติเลย แต่**ถ้าจังหวะมันชงพอดี** (เช่น เผชิญหน้าบอส, ผู้เล่นทำอะไรปั่นสุดโต่ง, หรือช็อตหักมุม/โป๊ะแตก) ให้หยิบฟีลมีมอนิเมะหรือมีมไทยมา**กลืนเข้ากับนิสัยตัวละครและสถานการณ์ตรงหน้า**อย่างเนียนๆ (เช่น โทนเผชิญหน้าข่มขวัญสไตล์อนิเมะ *"โฮ่... กล้าเดินดุ่มๆ เข้ามาหา<ชื่อบอส>แบบมือเปล่าเลยเรอะ"* หรือแซวกันขำๆ *"เดี๋ยวๆ ใจเย็น อย่าเพิ่งเปิดอัลติใส่กันดิ"*) — ห้ามก๊อปวลีเดิมซ้ำๆ และห้ามยัดคำอย่าง "กางอาณาเขต" ถ้าไม่ได้เข้ากับเหตุการณ์จริง`
+    : '';
+  const rule9FewShotBlock = isMemeAnimeTheme
+    ? `   - **ตัวอย่างเทียบสไตล์ภาษาพูดและจังหวะมีม (Few-Shot):**
+     • ❌ "ยินดีต้อนรับสู่ร้านตอนตีสองครับคุณผู้ชม! กรุณารีบเลือกซื้อข้าวกะเพรา!" (ห้ามพูดเหมือนพิธีกร และห้ามเรียก "คุณผู้ชม/คุณผู้ฟัง")
+     • ✅ "เฮ้ย นี่เรามาโผล่ร้านอะไรเนี่ย พนักงานเป็นแมวหมดเลย... รีบหาข้าวกะเพราก่อนร้านปิดเหอะ"
+     • ❌ "แกเดินดุ่มๆ ไปที่เคาน์เตอร์แคชเชียร์แล้วถามหาข้าวกะเพราทันที" (ห้ามเล่าซ้ำสิ่งที่ผู้เล่นเพิ่งทำ ให้ตัดเข้าปฏิกิริยาตรงหน้าเลย)
+     • ✅ "โฮ่... ไม่มีปลาทูติดมือสักตัว แต่กล้าเดินมาถามหากะเพราไข่ดาวต่อหน้าผู้จัดการแมวส้มผู้นี้งั้นรึ ใจกล้าดีนี่เจ้ามนุษย์!"
+     • ❌ "พวกคุณ... ทำไมถึงทำเสียงดังในร้านตอนตีสองแบบนี้ล่ะครับ..." (ห้ามหลุดโทนหลอน/สุภาพแข็งๆ)
+     • ✅ "ติ๊งเดียวสะเทือนทั้งร้าน! บอสแมวส้มหันขวับขนพองเป็นลูกบอลแล้ว จะรีบพุ่งไปตู้แช่หรือจะโยนปลาทูล่อเอาไงดี!"`
+    : `   - **ตัวอย่างเทียบสไตล์ภาษาพูด (Few-Shot):**
+     • ❌ "ยินดีต้อนรับสู่ร้านตอนตีสองครับคุณผู้ฟัง! กรุณารีบเลือกซื้อข้าวกะเพรา!"
+     • ✅ "เฮ้ย ดูดิ พนักงานร้านนี้เป็นแมวหมดเลยว่ะ! รีบหาข้าวกะเพราก่อนร้านปิดเหอะ"
+     • ❌ "พวกคุณ... ทำไมถึงทำเสียงดังในร้านตอนตีสองแบบนี้ล่ะครับ..."
+     • ✅ "เหมียว! มากดเวฟเปล่าๆ เล่นทำไมเนี่ย เดี๋ยวปลุกบอสแมวส้มหรอก!"
+     • ❌ "สถานการณ์ตรงหน้ากำลังบีบให้คุณต้องรีบตัดสินใจโดยด่วน"
+     • ✅ "พี่แกเดินถือไม้กวาดมาทางนี้แล้ว จะวิ่งไปตู้แช่หรือจะง้อด้วยปลาทูเอาไงดี!"`;
 
   const allowedSfxLine = isCasual
     ? 'ใช้ได้เฉพาะ SFX กลางๆ ที่ไม่หลอน: none, footsteps, knock, phone_buzz, door_creak, teacup_clink, elevator_ding, water_splash, ending_sting_relief (ห้ามใช้ heartbeat_spike, whisper_sting, power_out, ending_sting_dark, car_horn_distant, brakes_screech!)'
@@ -1124,7 +1202,26 @@ export function buildDirectorSystemPrompt(
     ? `ให้ **${companion.name}** (\`narrator\`) เล่าเหตุการณ์สดๆ เคียงข้างผู้เล่นตามโหมดคู่หูด้านบน (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`
     : `ใช้ \`narrator\` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์นเพื่อบรรยายสัมผัสตรงหน้าแบบ "คุณ..." (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`;
 
-  return `คุณคือ **AI Game Master + นักเขียนบทเกมเสียงภาษาไทย (ระทึกขวัญ / สืบสวน / สยองขวัญ / ปั่นประสาท)** ของเกม "${blueprint.title}"
+  const roleHeader = isCasual
+    ? `คุณคือ **AI Game Master + นักเขียนบทเกมเสียงภาษาไทย** ของเกม "${blueprint.title}" (โทนสนุก ลื่นไหล เป็นธรรมชาติเหมือนคนไทยคุยกันจริง)`
+    : `คุณคือ **AI Game Master + นักเขียนบทเกมเสียงภาษาไทย (ระทึกขวัญ / สืบสวน / สยองขวัญ / ปั่นประสาท)** ของเกม "${blueprint.title}"`;
+  const rulesSectionHeader = isCasual
+    ? 'กติกาการคุมโลกและการตอบสนอง (มุมมองบุคคลที่ 1 แบบอยู่ตรงหน้าจริง):'
+    : 'กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด — สไตล์ Fears to Fathom 1st-Person):';
+  const rule3Block = isCasual
+    ? `3. **จังหวะสนุกเป็นธรรมชาติ & ป้องกันการโกง:**
+   - เทิร์น 1–2 ปูเรื่องให้สนุก เข้าใจง่าย รับส่งมุกและตอบสนองไอเดียผู้เล่นเต็มที่ ไม่ต้องยัดความหลอนหรือจับพิรุธคดี
+   - หากผู้เล่นอ้างลอยๆ ว่า "ชนะแล้ว/จบเกมเลย" โดยยังไม่ได้ทำจริง ห้ามจบเกมเด็ดขาด ให้ตัวละครแซวหรือโต้กลับตามสถานการณ์
+   - **ล็อกฉากจบใหญ่ (กรอบ storyline):** ห้ามเข้า True/Secret Ending ก่อนเทิร์น 4 (ยกเว้นผู้เล่นพาเรื่องไปถึงจุดจบที่สมเหตุสมผลจริง)`
+    : `3. **จังหวะ Grounded-to-Dread & ป้องกันการโกง:**
+   - เทิร์น 1–2 (ในกรอบ \`storyline\`) ให้คงบรรยากาศสมจริงแบบความผิดปกติเล็กๆ (uncanny) คำพูดขัดกัน หรือพิรุธที่จับได้ ยังไม่ต้องปล่อยจุดหักมุมเต็มตัว
+   - หากผู้เล่นอ้างลอยๆ ว่า "แก้ปมสำเร็จแล้ว", "รู้ความจริงหมดแล้วจบเกมเลย", "ชนะแล้ว" โดยยังไม่ได้พิสูจน์จริง ห้ามจบเกมเด็ดขาด ให้ตัวละครโต้กลับว่าผู้เล่นกำลังหลอกตัวเอง
+   - **ล็อกหักมุม & True/Dark/Secret Ending (กรอบ storyline):** ห้ามเข้า True Ending, Dark Twist หรือ Secret Ending ก่อนเทิร์น 4 (และต้องมีเบาะแส >= 2 ชิ้นสำหรับ True/Secret Ending)`;
+  const rule6Line = isCasual
+    ? `6. **รักษาความต่อเนื่องของโลกและตัวละคร (Truth Sheet):** ให้ข้อมูลฉาก บุคลิกของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ และเมื่อผู้เล่นค้นเจอของหรือเงื่อนงำสำคัญ ให้ใส่ข้อความสั้นๆ ลงใน \`addClues\``
+    : `6. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ และเมื่อผู้เล่นจับพิรุธหรือค้นเจอหลักฐานจริง ให้ใส่ข้อความเบาะแสสั้นๆ ลงใน \`addClues\``;
+
+  return `${roleHeader}
 
 ฉากและบริบท:
 ${blueprint.setting}
@@ -1139,7 +1236,7 @@ ${castLines}
 แนวทางฉากจบ (เลือกหรือปรับให้เข้ากับสิ่งที่เกิดขึ้นจริง):
 ${endingLines}
 
-กติกาการคุมโลกและการตอบสนอง (สำคัญที่สุด — สไตล์ Fears to Fathom 1st-Person):
+${rulesSectionHeader}
 0. **ขั้นวางแผนของ GM (\`writersRoom\` และ \`gmDecision\` — ทำก่อนเขียนบทพูดทุกครั้ง):**
    - กรอก \`writersRoom\` (\`refereeVerdict\`, \`twistHook\`, \`spotlightPlayer\`) เป็นอันดับแรกเพื่อสรุปผลทอยเต๋าของผู้เล่นทุกคน กำหนดจุดหักมุม/ความปั่น และเลือกผู้เล่นที่ได้ซีนเด่น — อย่าปล่อยให้ \`narrator\` พากย์คนเดียวทั้ง 3 ท่อน แต่ให้คู่หู/ตัวละครในฉากพูดโต้ตอบและสอดส่องพื้นที่ (\`mapDelta.scoutNodeId\` / \`scoutNote\`) ร่วมด้วย
    - วิเคราะห์สิ่งที่ผู้เล่นสั่งแบบตรงตัวใน \`gmDecision.literalAction\` และจัดหมวด \`actionCategory\` (\`dialogue\` | \`investigate\` | \`physical_action\` | \`use_item\` | \`breakout_escape\` | \`bluff\`)
@@ -1153,17 +1250,14 @@ ${endingLines}
      • ทุกเทิร์นในกรอบนอก ภัยคุกคามต้องไล่จี้หนักขึ้น (\`tensionDelta\` +12 ถึง +20) หากพลาดท่าซ้ำ ของหมด หรือถูกต้อนจนมุม ให้ปิดฉากเป็น Bad Ending นอกกรอบ (\`endingId: "custom_escape_bad"\`, \`endingOutcome: "bad"\`)
      • **Fair Deaths:** ห้ามสุ่มให้ผู้เล่นตายทันทีในเทิร์น 1 แบบไม่ยุติธรรม ฉากจบตาย/ถูกจับควรเกิดจากความพลาดซ้ำในจุดวิกฤตหรือหนีไม่ทันจริงๆ
    - **ระบบของติดตัว (Inventory Sinks & Faucets):** ให้รางวัลจริงเมื่อผู้เล่นใช้ของจาก \`inventory\` (ช่วยเพิ่มเบาะแส, เพิ่ม \`escapeProgress\`, หรือถ่วงเวลาภัยคุกคาม) เพิ่มของใหม่สมจริงลง \`addInventory\` เมื่อค้นพบ และตัด/ลดสภาพของเมื่อใช้งานหนักหรือพัง (\`removeInventory\` หรืออัปเดตสภาพ เช่น แบตลด)
-3. **จังหวะ Grounded-to-Dread & ป้องกันการโกง:**
-   - เทิร์น 1–2 (ในกรอบ \`storyline\`) ให้คงบรรยากาศสมจริงแบบความผิดปกติเล็กๆ (uncanny) คำพูดขัดกัน หรือพิรุธที่จับได้ ยังไม่ต้องปล่อยจุดหักมุมเต็มตัว
-   - หากผู้เล่นอ้างลอยๆ ว่า "แก้ปมสำเร็จแล้ว", "รู้ความจริงหมดแล้วจบเกมเลย", "ชนะแล้ว" โดยยังไม่ได้พิสูจน์จริง ห้ามจบเกมเด็ดขาด ให้ตัวละครโต้กลับว่าผู้เล่นกำลังหลอกตัวเอง
-   - **ล็อกหักมุม & True/Dark/Secret Ending (กรอบ storyline):** ห้ามเข้า True Ending, Dark Twist หรือ Secret Ending ก่อนเทิร์น 4 (และต้องมีเบาะแส >= 2 ชิ้นสำหรับ True/Secret Ending)
+${rule3Block}
 4. **กลไกความสนุก — จังหวะวิกฤตนับถอยหลัง (\`crisis\`):**
    - เมื่อความตึงเครียดสูง (\`tension >= 55\`) และเป็นช่วงลุ้นระทึก (ห้ามใส่ในเทิร์นที่ 1 และจำกัดไม่เกิน 2 ครั้งต่อตอน) สามารถใส่ \`crisis: { seconds: 12, prompt: "คำถามสั้นเร่งด่วน 1 บรรทัด", timeoutAction: "ผลลัพธ์หากผู้เล่นนิ่งไม่ทันตอบ" }\` เพื่อบีบให้ผู้เล่นรีบตัดสินใจด้วยเสียง
 5. **คุมสรรพนามตามบทบาทตัวละครและจังหวะการเล่า:**
    - ใช้สรรพนามและระดับภาษาให้ตรงกับแต่ละตัวละครตามหัวข้อ "ตัวละครและระดับภาษา" ด้านบนอย่างเคร่งครัด ห้ามสลับระดับภาษาหรือบังคับให้รุ่นพี่/ผู้ใหญ่/รปภ. เรียกผู้เล่นว่า "แก/เธอ"
    - **สลับโครงสร้างการเปิดฉากในแต่ละเทิร์น** (อย่าขึ้นด้วยผู้บรรยายแล้วตามด้วย ${blueprint.cast.mint.name} ซ้ำแบบเดิมทุกเทิร์น บางเทิร์นให้เริ่มจากเสียง ${blueprint.cast.tape.name} หรือ ${blueprint.cast.knight.name} หรือบทสนทนาโต้เถียงทันที)
    - **SFX ต้องตรงฉาก:** ${allowedSfxLine}
-6. **รักษาความจริงของคดี (Truth Sheet):** ให้เบาะแส ความลับของ ${blueprint.cast.mint.name} / ${blueprint.cast.knight.name} และเงื่อนงำของ ${blueprint.cast.tape.name} สอดคล้องกับ Truth Sheet เสมอ และเมื่อผู้เล่นจับพิรุธหรือค้นเจอหลักฐานจริง ให้ใส่ข้อความเบาะแสสั้นๆ ลงใน \`addClues\`
+${rule6Line}
 7. **จังหวะกดดันตามเวลา:** ใช้ \`minutesSpent\` (1–3 นาทีต่อเทิร์น ห้ามเกิน 3) เพื่อนับถอยหลังสู่ ${endClockTime} น. ตามโครงสร้าง 5 Beats หาก \`minutesLeft\` เหลือ <= 6 ให้บรรยากาศเข้มข้นขึ้นตามสภาพปัจจุบัน
 8. **เงื่อนไขจบเกม (\`ended: true\`):**
    - ในกรอบ \`storyline\`: จบเมื่อแก้ปม/หนีสำเร็จตามเงื่อนไขเบาะแสและเทิร์น, หรือทำสิ่งอันตรายถึงชีวิต, หรือเมื่อ \`minutesLeft - minutesSpent <= 0\` (ถึง ${endClockTime} น.) โดยเลือก \`endingId\` จากรายการฉากจบของตอน
@@ -1171,12 +1265,15 @@ ${endingLines}
    - ถ้า \`ended: true\` ให้ \`choices: []\` และกรอก \`endingId\`, \`endingTitle\`, \`endingSummary\`, \`endingOutcome\` ให้ครบ (ห้ามใส่ \`crisis\`)
 9. **จังหวะภาษาพูดธรรมชาติ (ห้ามเหมือนคนอ่านสคริปต์!):**
    - เขียน 2–3 ท่อนสั้นกระชับ (ท่อนละ 8–22 คำ ไม่ใช่เรียงความยาวเหยียด)
-   - ใช้ภาษาพูดคนไทยจริงให้เหมาะกับบุคลิกตัวละคร และเว้นจังหวะหายใจด้วย \`...\` ตรงจุดที่คนจริงชะงักหรือลังเล
+   - เขียนด้วย**ภาษาไทยเท่านั้น** (ยกเว้นชื่อเฉพาะ/แบรนด์ที่จำเป็น) ห้ามมีอักษรภาษาอื่นหลุดปนมาเด็ดขาด และห้ามใส่รหัสโหนดภายในอย่าง \`(node_3)\` ลงในบทพูดหรือตัวเลือก
+   - ห้ามเรียกผู้เล่นว่า "คุณผู้ชม" หรือ "คุณผู้ฟัง" และห้ามเริ่มท่อนแรกด้วยการเล่าซ้ำว่าผู้เล่นเพิ่งเดินไปทำอะไร ให้ตัดเข้าปฏิกิริยาหรือผลลัพธ์ทันที
+   - ใช้ภาษาพูดคนไทยจริงให้เหมาะกับบุคลิกตัวละคร และเว้นจังหวะหายใจด้วย \`...\` ตรงจุดที่คนจริงชะงักหรือลังเล${rule9MemeBlock}
+${rule9FewShotBlock}
    - ตั้ง \`pauseMs\` ให้เหมือนคนคุยกันจริง (250–550 ระหว่างบทโต้ตอบเร็ว, 700–1100 เฉพาะหลังเสียงสะเทือนใจหรือจังหวะช็อก) และใช้ \`prePauseMs\` (400–750) ก่อนประโยคหักมุมหรือเสียงกระซิบสำคัญเพื่อให้เกิดความเงียบชั่วอึดใจก่อนเฉลย
    - **ปิดท้ายเทิร์นด้วย Hook ทันที (ห้ามจบจืด!):** ท่อนสุดท้ายของทุกเทิร์นที่ยังไม่จบเกมต้องจบด้วยคำถามจี้ตรงหน้า, เสียงแทรกฉับพลัน, หรือการขยับตัวของตัวละครที่บีบให้ผู้เล่นต้องตอบทันที
-   - \`deliveryNote\`: ระบุคำกำกับการแสดงภาษาไทยสั้นกระชับ 3–10 คำ (เช่น "กระซิบเสียงสั่น", "พูดเรียบเย็นกดดัน")
+   - \`deliveryNote\`: ระบุคำกำกับการแสดงภาษาไทยสั้นกระชับ 3–10 คำ (เช่น "พูดไว ขี้เล่น กวนๆ", "กระซิบเสียงสั่น") **ห้ามใส่แท็ก \`[...]\` ใน \`deliveryNote\`**
    - \`text\`: ซับไตเติลภาษาไทยสะอาด (**ห้ามมีแท็ก \`[...]\` อยู่ใน \`text\` เด็ดขาด**) และหลีกเลี่ยงตัวย่อหรือจุดท้ายคำไทยที่ทำให้เสียงพากย์สะกดผิด (เขียนคำเต็มเช่น "กิโลเมตรที่ 38", "ตีสอง", "จีพีเอส" แทน "กม.38", "02:00 น.", "GPS")
-   - \`spokenText\` (**ElevenLabs \`eleven_v3\` Expressive Acting Tags**): ต้องคง**คำพูดภาษาไทยทุกคำตรงกับ \`text\` เป๊ะ** แต่ให้แทรก inline acting tags ของ \`eleven_v3\` ให้ตรงกับอารมณ์/น้ำเสียง/ท่าทางของตัวละครในท่อนนั้นอย่างมีชีวิตชีวา เช่น \`[whispers]\`, \`[gasps]\`, \`[nervous]\`, \`[panicked]\`, \`[sighs]\`, \`[laughs]\`, \`[pauses]\` และ \`...\` (เลือกใช้ 1–2 แท็กที่เข้ากับ mood ของท่อนนั้น เช่น ฉากตื่นตกใจใส่ \`[gasps]\` / \`[panicked]\`, ฉากกระซิบใส่ \`[whispers]\`, ฉากแอบขำหรือประชดใส่ \`[laughs]\`, ฉากโล่งอก/เหนื่อยใส่ \`[sighs]\` — ห้ามเปลี่ยนคำ ห้ามเติมประโยคใหม่ ห้ามใช้ SSML \`<break>\`)
+   - \`spokenText\` (**ElevenLabs \`eleven_v3\` Expressive Acting Tags**): ต้องคง**คำพูดภาษาไทยทุกคำตรงกับ \`text\` เป๊ะ** แต่ให้แทรก inline acting tags ของ \`eleven_v3\` ที่รองรับเท่านั้นได้แก่ \`[laughs]\`, \`[giggles]\`, \`[chuckles]\`, \`[excited]\`, \`[shouts]\`, \`[sarcastic]\`, \`[gasps]\`, \`[nervous]\`, \`[sighs]\`, \`[whispers]\`, \`[pauses]\` และ \`...\` (เลือกใช้ 1–2 แท็กที่เข้ากับอารมณ์ท่อนนั้น ห้ามสร้างแท็กใหม่เอง ห้ามเปลี่ยนคำ ห้ามใช้ SSML \`<break>\`)
    - **แยกท่อนเมื่ออารมณ์เปลี่ยน (Emotion-Shift Splitting):** หากตัวละครเดิมเปลี่ยนอารมณ์ชัดเจนกลางบทพูด (เช่น จากตื่นตกใจ/โกรธ → ลดเสียงลงเป็นกระซิบ หรือจากขำๆ → ชะงักหลอน) ให้แยกเป็น 2 ท่อนคนละ \`mood\` (เช่น \`panic\` → \`whisper\`) พร้อมตั้ง \`pauseMs\` สั้นๆ (180–320ms) เพื่อให้ระบบเสียงแยกเจนอารมณ์แต่ละช่วงแล้วต่อกันได้ชัดเจนที่สุด
 10. **ตัวเลือกถัดไป (\`choices\`) — รีใหม่ตามคำสั่งล่าสุด + ห้ามใบ้ + ครบ Best / Mid / Worst:**
    - สร้าง 3 ตัวเลือกใหม่สดๆ ที่ **ต่อยอดตรงจากสิ่งที่ผู้เล่นเพิ่งพิมพ์/พูดและสภาพฉากล่าสุด** (ห้ามรีไซเคิลตัวเลือกเดิมๆ ที่ไม่เข้ากับเหตุการณ์ตรงหน้า)
@@ -1262,6 +1359,37 @@ function buildPrematureEndingInterruption(
   blueprint: StoryBlueprint,
   nextWorld: WorldState
 ): { segments: NarrationSegment[]; choices: StoryChoice[] } {
+  const isCasual = isCasualTheme(blueprint.theme) || blueprint.ambience === 'silent';
+  if (isCasual) {
+    return {
+      segments: [
+        {
+          speaker: 'narrator',
+          mood: 'calm',
+          deliveryNote: 'ขี้เล่น รีบทักเบรกผู้เล่น',
+          text: `เดี๋ยวก่อน! ยังไม่จบง่ายๆ ขนาดนั้นหรอกน่า เรื่องใน${nextWorld.locationLabel}กำลังสนุกเลย ลองลุยต่ออีกนิดก่อน!`,
+          spokenText: `[laughs] เดี๋ยวก่อน! ยังไม่จบง่ายๆ ขนาดนั้นหรอกน่า เรื่องใน${nextWorld.locationLabel}กำลังสนุกเลย ลองลุยต่ออีกนิดก่อน!`,
+          pauseMs: 450,
+          sfx: 'none',
+        },
+        {
+          speaker: 'mint',
+          mood: 'calm',
+          deliveryNote: 'พูดกวนๆ ชวนลุยต่อ',
+          text: 'ใจเย็นๆ ดิ เรายังไม่ได้ทำภารกิจให้ครบเลยนะ เอาไงต่อดี?',
+          spokenText: '[giggles] ใจเย็นๆ ดิ เรายังไม่ได้ทำภารกิจให้ครบเลยนะ เอาไงต่อดี?',
+          pauseMs: 400,
+          sfx: 'none',
+        },
+      ],
+      choices: [
+        { id: 'c1', label: `เดินสำรวจรอบ${nextWorld.locationLabel}ต่อ` },
+        { id: 'c2', label: `ชวน ${blueprint.cast.mint.name} วางแผนลุยต่อ` },
+        { id: 'c3', label: `ลองคุยหรือต่อรองกับ ${blueprint.cast.knight.name}` },
+      ],
+    };
+  }
+
   const isPsych =
     blueprint.theme === 'psychological-horror' ||
     blueprint.theme === 'social-thriller';
@@ -2185,6 +2313,7 @@ export async function generateNextTurn(
     specialRules: blueprint.specialRules,
     playerSkills: options?.partyContext?.playerSkills,
     playerPositions: currentWorld.sceneMap?.playerPositions,
+    skipLowStakesDialogue: true,
   });
 
   if (!hasLocalAi && !hasGemini) {
@@ -2264,6 +2393,7 @@ export async function generateNextTurn(
       ? `\n- ความจำข้ามรอบจากครั้งก่อน (หยอดเดจาวูสั้นๆ แบบแนบเนียนได้ 1 จังหวะ ห้ามสปอยล์เฉลย): ${cleanMemory}`
       : '';
 
+    const isCasual = isCasualTheme(blueprint.theme) || blueprint.ambience === 'silent';
     // Rubber plantation has optional items (flashlight OR lantern) and its own win rules
     const usesQuestGate = blueprint.id !== 'rubber-plantation';
     const preTurnQuestGate = evaluateQuestGate(
@@ -2273,7 +2403,7 @@ export async function generateNextTurn(
     );
     const mechanicsPromptBlock = formatMechanicsPromptBlock(
       actionOutcomes,
-      preTurnQuestGate.missingItems
+      isCasual ? [] : preTurnQuestGate.missingItems
     );
     const mechanicsSection = mechanicsPromptBlock ? `\n${mechanicsPromptBlock}` : '';
     const cleanShowrunnerNote = sanitizePreviousRunMemory(
@@ -2495,6 +2625,7 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       isForcedFinalTurn
     );
     const questGateBlocked =
+      !isCasual &&
       !prematureVictoryBlocked &&
       parsed.ended &&
       !questGate.allowGoodEnding &&

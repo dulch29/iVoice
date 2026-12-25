@@ -203,14 +203,31 @@ function resolveTierAndTag(total: number): { tier: ActionOutcomeTier; tag: strin
   return { tier: 'chaos_fail', tag: 'โป๊ะแตก!' };
 }
 
+const RISKY_OR_ACTIONABLE_REGEX =
+  /แอบ|ล่อ|หลอก|บลัฟ|งัด|พัง|ทุบ|ชก|ต่อย|ถีบ|วิ่ง|หนี|กระโดด|ปีน|โยน|ปา|ฉก|ขโมย|ปลดล็อก|ไข|สาด|แปะ|กด|ลูบ|จับ|คว้า|หยิบ|ใช้|เสี่ยง|ท้า|ซ่อน|ย่อง|ลัก|เบี่ยง|บุก|ฝ่า|สู้|โจมตี|ร่าย|เสก|steal|sneak|run|fight|break|kick|punch|throw|grab|bluff|hack|lockpick/i;
+
+export function isRiskyOrActionableInput(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  return RISKY_OR_ACTIONABLE_REGEX.test(trimmed);
+}
+
 export function rollPartyOutcomes(params: {
   actions: Array<{ playerName: string; text: string }>;
   specialRules?: string[];
   playerSkills?: Record<string, PartySkill>;
   playerPositions?: Record<string, string>;
   rng?: () => number;
+  skipLowStakesDialogue?: boolean;
 }): PlayerActionOutcome[] {
-  const { actions, specialRules, playerSkills, playerPositions, rng = Math.random } = params;
+  const {
+    actions,
+    specialRules,
+    playerSkills,
+    playerPositions,
+    rng = Math.random,
+    skipLowStakesDialogue = false,
+  } = params;
 
   const knownNames = Array.from(
     new Set([
@@ -220,7 +237,8 @@ export function rollPartyOutcomes(params: {
     ])
   );
 
-  return actions.map(({ playerName, text }) => {
+  const outcomes: PlayerActionOutcome[] = [];
+  for (const { playerName, text } of actions) {
     const trimmedName = playerName.trim();
     const actionLower = normalizeText(text);
 
@@ -240,7 +258,7 @@ export function rollPartyOutcomes(params: {
 
     const brokenRule = detectForbiddenRuleBreak(text, specialRules);
     if (brokenRule) {
-      return {
+      outcomes.push({
         playerName: trimmedName || playerName,
         roll: rawRoll,
         ...(bonus > 0 ? { bonus } : {}),
@@ -248,21 +266,27 @@ export function rollPartyOutcomes(params: {
         tag: 'หลุดคำต้องห้าม!',
         brokeRule: true,
         ...(comboWith ? { comboWith } : {}),
-      };
+      });
+      continue;
+    }
+
+    if (skipLowStakesDialogue && !isRiskyOrActionableInput(text) && !comboWith) {
+      continue;
     }
 
     const total = rawRoll + bonus;
     const { tier, tag } = resolveTierAndTag(total);
 
-    return {
+    outcomes.push({
       playerName: trimmedName || playerName,
       roll: rawRoll,
       ...(bonus > 0 ? { bonus } : {}),
       tier,
       tag,
       ...(comboWith ? { comboWith } : {}),
-    };
-  });
+    });
+  }
+  return outcomes;
 }
 
 export function formatMechanicsPromptBlock(

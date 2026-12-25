@@ -26,6 +26,7 @@ import {
   VoiceDspProfileSchema,
   WorldStateSchema,
 } from './story-schema';
+import { sanitizeNaturalThaiText, sanitizeSpokenActingTags } from './director';
 import { getStoryDesignRulesPrompt } from './story-rules';
 
 const GENERATOR_TIMEOUT_MS = 22_000;
@@ -902,7 +903,7 @@ ${constraintsBlock}${groundedBlock}
 3. containment & specialRules: ระบุเหตุผลที่สถานการณ์นี้กำลังสนุก/ป่วน/ห้ามพลาด และกฎพิเศษหรือกิมมิคฮาๆ/แฟนตาซี 2-3 ข้อ
 4. keyClues: สิ่งสำคัญ/ความลับ/เงื่อนงำหรือจุดหักมุม 3-4 ข้อที่ผู้เล่นจะค้นพบหรือปลดล็อกระหว่างเล่น
 5. cast ต้องมีครบ 4 คีย์คือ narrator, mint, knight, tape (แต่ละตัวมี id ตรงกับคีย์, gender เป็น 'male' หรือ 'female', voiceName เป็น 'Charon' | 'Aoede' | 'Fenrir' | 'Kore', register และ dspProfile ที่เข้ากับบทบาท — ใช้ dspProfile: 'room_human' เป็นหลัก):
-   - narrator: ${enableCompanion ? `คู่หูนำทาง "${companionName}" สุดแสบที่คอยบรรยายและตบมุก (male, Charon, register: 'narrator', dspProfile: 'room_human')` : `ผู้บรรยายสุดอินที่เล่าเรื่องตามโทนของแนวนี้ (male, Charon, register: 'narrator', dspProfile: 'room_human')`}
+   - narrator: ${enableCompanion ? `คู่หูนำทาง "${companionName}" ตัวจิ๋วสุดแสบที่คอยคุยเล่นและสอดแนม (female, Aoede, register: 'peer', dspProfile: 'room_human')` : `ผู้บรรยายสุดอินที่เล่าเรื่องตามโทนของแนวนี้ (male, Charon, register: 'narrator', dspProfile: 'room_human')`}
    - mint: ตัวละครหลักที่ร่วมซีนกับผู้เล่น — เช่น เพื่อนซี้สุดกาว นางเอก/รุ่นพี่ จอมเวท หรือคู่หูต่างโลก (female, Aoede)
    - knight: บุคคลที่สามตัวชงสถานการณ์ — เช่น คู่แข่ง หัวหน้ากิลด์ อาจารย์ บอสสุดเบียว หรือ NPC สุดปั่น (male, Fenrir)
    - tape: เสียงระบบ/ประกาศ/ข้อความ — เช่น เสียงระบบต่างโลก (System AI), แชทกลุ่ม, ประกาศโรงเรียน หรือเสียงสวรรค์ (female, Kore)
@@ -918,13 +919,13 @@ ${constraintsBlock}${groundedBlock}
 8. beats: 5 ช่วงเหตุการณ์ (beat 1..5) พร้อม clockTime ที่เดินไปข้างหน้า
 9. endings: 4 ฉากจบสนุกๆ ที่แตกต่างกัน (True/Epic Ending, Chaotic/Meme Ending, Plot Twist Ending, Fail/Comedy Ending)
 10. truthSheet: ข้อมูลเบื้องหลังโลก/ความลับตัวละคร 5-8 ข้อเพื่อให้เรื่องต่อกันเนียนไม่หลุดคอนเซปต์
-11. openingSegments: 3 ท่อนสั้นๆ เปิดเรื่องทันทีให้สนุกและเข้าใจง่าย (ห้ามใส่แท็ก [...] ใน text, ใส่แท็ก ElevenLabs ได้เฉพาะใน spokenText):
+11. openingSegments: 3 ท่อนสั้นๆ เปิดเรื่องทันทีให้สนุกและเข้าใจง่าย (พูดเป็นภาษาพูดคนไทยจริง กระชับ เป็นธรรมชาติ ห้ามเปิดแบบพิธีกรรายการวิทยุ "ยินดีต้อนรับสู่..." ห้ามเรียกผู้เล่นว่า "คุณผู้ชม" หรือ "คุณผู้ฟัง" ห้ามใช้ภาษาแปลแข็งๆ "กรุณารีบ..." ห้ามใส่แท็ก [...] ใน text หรือ deliveryNote และใส่แท็ก ElevenLabs ที่รองรับได้เฉพาะใน spokenText):
    - ปรับ \`deliveryNote\`, \`mood\`, และแท็กการพากย์ใน \`spokenText\` ให้ตรงกับแนวเรื่องสุดขีด:
-     * แนวกาว/ฮา/ปั่น (\`chaos-meme\`, \`panic-comedy\`): พากย์เว่อร์ๆ บ้าพลัง ตบมุกไวสไตล์การ์ตูน/ซิทคอม ใช้ \`[laughs]\`, \`[giggles]\`, \`[excited]\`, \`[shouts]\`, \`[sarcastic]\`, \`[gasps]\` (ห้ามใช้ \`[whispers]\` หรือทำเสียงช้าหลอน!)
-     * แนวแอ็กชัน/ต่างโลก (\`action-shonen\`, \`fantasy-isekai\`): พากย์มันส์ ดุดัน มีพลังสไตล์อนิเมะ ใช้ \`[excited]\`, \`[shouts]\`, \`[gasps]\`
+     * แนวกาว/ฮา/ปั่น (\`chaos-meme\`, \`panic-comedy\`): พากย์สนุก ปั่น เป็นธรรมชาติแบบคนไทยคุยกันจริง (ถ้าจังหวะเจอบอสหรือฉากมันชง จะหยอดฟีลมีมอนิเมะ/มีมไทยที่เข้ากับตัวละครแบบเนียนๆ ก็ได้ แต่ห้ามฝืนยัดถ้าไม่เข้า) ใช้ \`[laughs]\`, \`[giggles]\`, \`[excited]\`, \`[shouts]\`, \`[sarcastic]\`, \`[gasps]\` (ห้ามใช้ \`[whispers]\` หรือทำเสียงช้าหลอน!)
+     * แนวแอ็กชัน/ต่างโลก (\`action-shonen\`, \`fantasy-isekai\`): พากย์มันส์ ดุดัน มีพลังสไตล์อนิเมะ (หยอดอารมณ์คำคมอนิเมะให้เข้ากับบอสหรือฉากได้แบบเป็นธรรมชาติ ไม่ต้องฝืนยัด) ใช้ \`[excited]\`, \`[shouts]\`, \`[gasps]\`
      * แนวรักวุ่น/ชีวิตประจำวัน (\`romcom-drama\`, \`slice-of-life\`): พากย์สดใส ขี้เล่น แซวกัน หรือซึ้งตามอารมณ์ ใช้ \`[giggles]\`, \`[chuckles]\`, \`[sighs]\`, \`[nervous]\`
      * แนวระบุเอง (\`custom\`): ปรับน้ำเสียงและแท็กพากย์ให้เข้ากับแนวเรื่องที่ผู้เล่นระบุอย่างมีสีสัน
-12. openingChoices: 3 ตัวเลือกสนุกๆ ที่ชวนให้ผู้เล่นอยากลองกดหรือพูดต่อยอดเอง
+12. openingChoices: 3 ตัวเลือกสนุกๆ ที่ชวนให้ผู้เล่นอยากลองกดหรือพูดต่อยอดเอง (ห้ามใส่รหัสโหนดอย่าง (node_1) ในตัวเลือก)
 
 ตอบเป็น JSON เท่านั้น`;
   }
@@ -1369,8 +1370,24 @@ export function sanitizeGeneratedBlueprint(
     };
   };
 
+  const rawNarrator = repairCastMember(
+    'narrator',
+    enableCompanion ? companionName : undefined
+  );
+  const repairedNarrator =
+    enableCompanion &&
+    (rawNarrator.register === 'narrator' ||
+      rawNarrator.voiceName.toLowerCase() === 'charon')
+      ? {
+          ...rawNarrator,
+          gender: 'female' as const,
+          voiceName: 'Aoede',
+          register: 'peer' as const,
+        }
+      : rawNarrator;
+
   const cast = {
-    narrator: repairCastMember('narrator', enableCompanion ? companionName : undefined),
+    narrator: repairedNarrator,
     mint: repairCastMember('mint', normalizedOptions.mintName),
     knight: repairCastMember('knight', normalizedOptions.knightName),
     tape: repairCastMember('tape'),
@@ -1508,18 +1525,22 @@ export function sanitizeGeneratedBlueprint(
           const sfxCheck = SfxCueSchema.safeParse(seg.sfx);
           const rawTextVal = typeof seg.text === 'string' ? seg.text.trim() : '';
           const cleanText =
-            rawTextVal.replace(/\[[^\]]+\]\s*/g, '').trim().slice(0, 600) ||
+            sanitizeNaturalThaiText(rawTextVal).slice(0, 600) ||
             rawTextVal.slice(0, 600);
           if (!cleanText) return null;
           const spokenText =
             typeof seg.spokenText === 'string' && seg.spokenText.trim()
-              ? seg.spokenText.trim().slice(0, 800)
+              ? sanitizeSpokenActingTags(seg.spokenText).slice(0, 800)
               : cleanText;
           const safeSfx: SfxCue = sfxCheck.success
             ? ambience !== 'car' && CAR_ONLY_SFX.has(sfxCheck.data)
               ? 'none'
               : sfxCheck.data
             : 'none';
+          const cleanDeliveryNote =
+            typeof seg.deliveryNote === 'string'
+              ? sanitizeNaturalThaiText(seg.deliveryNote).slice(0, 250)
+              : '';
           return {
             speaker: speakerCheck.success
               ? speakerCheck.data
@@ -1527,7 +1548,7 @@ export function sanitizeGeneratedBlueprint(
                 ? 'narrator'
                 : 'mint',
             mood: moodCheck.success ? moodCheck.data : 'tense',
-            deliveryNote: ensureStringLength(seg.deliveryNote, 1, 250, 'พูดตามอารมณ์ฉาก'),
+            deliveryNote: cleanDeliveryNote || 'พูดตามอารมณ์ฉาก',
             text: cleanText,
             spokenText,
             ...(seg.prePauseMs !== undefined
@@ -1549,7 +1570,10 @@ export function sanitizeGeneratedBlueprint(
         .map((c, idx) => {
           if (!c || typeof c !== 'object') return null;
           const co = c as Record<string, unknown>;
-          const label = typeof co.label === 'string' ? co.label.trim().slice(0, 160) : '';
+          const label =
+            typeof co.label === 'string'
+              ? sanitizeNaturalThaiText(co.label).slice(0, 160)
+              : '';
           if (!label) return null;
           const id =
             typeof co.id === 'string' && co.id.trim()

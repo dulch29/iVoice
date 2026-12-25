@@ -1118,4 +1118,26 @@ describe('HorrorAudioEngine', () => {
       engine.dispose();
     });
   });
+
+  describe('playPlayerVoiceEcho', () => {
+    it('returns false when muted or blob is too small, and plays decoded echo through DSP when ready', async () => {
+      const engine = new HorrorAudioEngine();
+      await engine.init();
+
+      const tinyBlob = new Blob([new Uint8Array(10)], { type: 'audio/webm' });
+      expect(await engine.playPlayerVoiceEcho(tinyBlob)).toBe(false);
+
+      const validBlob = new Blob([new Uint8Array(256)], { type: 'audio/webm' });
+      engine.setMuted(true);
+      expect(await engine.playPlayerVoiceEcho(validBlob)).toBe(false);
+
+      engine.setMuted(false);
+      const beforeSources = activeCtx.bufferSources.length;
+      const played = await engine.playPlayerVoiceEcho(validBlob, 'haunted_tape');
+      expect(played).toBe(true);
+      expect(activeCtx.bufferSources.length).toBe(beforeSources + 1);
+
+      engine.dispose();
+    });
+  });
 });

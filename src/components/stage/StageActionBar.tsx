@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Mic, MicOff, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,6 +33,8 @@ export interface StageActionBarProps {
   noThaiVoice?: boolean;
   showDevVoiceHint?: boolean;
   showFreeformTip?: boolean;
+  voiceOnlyMode?: boolean;
+  deadAirWarning?: boolean;
 }
 
 export function StageActionBar({
@@ -62,8 +64,16 @@ export function StageActionBar({
   noThaiVoice = false,
   showDevVoiceHint = false,
   showFreeformTip = false,
+  voiceOnlyMode = false,
+  deadAirWarning = false,
 }: StageActionBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const choicesKey = choices.map((c) => c.id).join('|');
+  const [choicesPeekedForKey, setChoicesPeekedForKey] = useState<string | null>(
+    null
+  );
+  const choicesRevealed =
+    !voiceOnlyMode || choicesPeekedForKey === choicesKey;
   const visibleInventory = inventory ? inventory.slice(0, 6) : [];
   const hiddenInventoryCount =
     inventory && inventory.length > 6 ? inventory.length - 6 : 0;
@@ -87,28 +97,50 @@ export function StageActionBar({
   return (
     <div className="flex flex-col gap-2.5 sm:gap-3">
       {/* Tactile Choice Cards (Clear actionable options above single-row Voice/Text dock) */}
-      {choices.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {choices.map((choice, index) => (
-            <Button
-              key={choice.id}
-              type="button"
-              variant="choice"
-              disabled={isDisabled}
-              onClick={() => onSelectChoice(choice, index)}
-              className="min-h-[48px] w-full justify-start gap-3 rounded-[2px] border border-border/80 bg-[#111114]/90 px-3.5 py-2.5 text-left text-sm text-foreground transition-all duration-150 hover:border-accent/80 hover:bg-[#17171c] active:scale-[0.99]"
-            >
-              <kbd className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border border-border bg-[#060607] font-mono text-xs text-muted-foreground">
-                {index + 1}
-              </kbd>
-              <span className="min-w-0 flex-1 leading-snug">{choice.label}</span>
-              <ChevronRight
-                className="h-4 w-4 shrink-0 text-muted-foreground/70"
-                aria-hidden="true"
-              />
-            </Button>
-          ))}
-        </div>
+      {choices.length > 0 &&
+        (choicesRevealed ? (
+          <div className="flex flex-col gap-2">
+            {choices.map((choice, index) => (
+              <Button
+                key={choice.id}
+                type="button"
+                variant="choice"
+                disabled={isDisabled}
+                onClick={() => onSelectChoice(choice, index)}
+                className="min-h-[48px] w-full justify-start gap-3 rounded-[2px] border border-border/80 bg-[#111114]/90 px-3.5 py-2.5 text-left text-sm text-foreground transition-all duration-150 hover:border-accent/80 hover:bg-[#17171c] active:scale-[0.99]"
+              >
+                <kbd className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border border-border bg-[#060607] font-mono text-xs text-muted-foreground">
+                  {index + 1}
+                </kbd>
+                <span className="min-w-0 flex-1 leading-snug">{choice.label}</span>
+                <ChevronRight
+                  className="h-4 w-4 shrink-0 text-muted-foreground/70"
+                  aria-hidden="true"
+                />
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <button
+            type="button"
+            data-testid="peek-choices-btn"
+            disabled={isDisabled}
+            onClick={() => setChoicesPeekedForKey(choicesKey)}
+            className="min-h-[44px] w-full cursor-pointer rounded-[2px] border border-border/70 bg-[#111114]/80 px-3 py-2 text-xs text-muted-foreground transition-colors duration-150 hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+          >
+            แอบดูตัวเลือก ({choices.length})
+          </button>
+        ))}
+
+      {deadAirWarning && (
+        <p
+          role="status"
+          aria-live="polite"
+          data-testid="dead-air-warning"
+          className="rounded-[2px] border border-red-700 bg-red-950/30 px-3 py-2 font-mono text-xs text-red-300"
+        >
+          DEAD AIR — เงียบเกินไปแล้ว พูดโต้ตอบหรือส่งคำสั่งทันที
+        </p>
       )}
 
       {/* Quick Interactive Inventory Strip (when passed directly, e.g. Co-op Stage) */}

@@ -32,6 +32,7 @@ import {
 import { StartScreen } from '@/components/StartScreen';
 import {
   buildIdleNudgeLine,
+  DEAD_AIR_WARNING_DELAY_MS,
   IDLE_NUDGE_DELAY_MS,
   TurnProcessingBeat,
 } from '@/components/TurnProcessingBeat';
@@ -131,6 +132,10 @@ export function GameStage() {
     turn: number;
     text: string;
   } | null>(null);
+  const [deadAirWarning, setDeadAirWarning] = useState<{
+    turn: number;
+    active: boolean;
+  } | null>(null);
   const gameOptions = useGameOptions();
 
   const blueprint =
@@ -148,6 +153,8 @@ export function GameStage() {
   const autoListenDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const nudgedTurnRef = useRef<number | null>(null);
+  const playerVoiceEchoClipsRef = useRef<Blob[]>([]);
+  const voiceEchoPlayedRef = useRef(false);
 
   const drivingModeRef = useRef(drivingMode);
   const drivingPausedRef = useRef(drivingPaused);
@@ -202,6 +209,8 @@ export function GameStage() {
   useEffect(() => {
     return () => {
       clearAutoListenDelay();
+      playerVoiceEchoClipsRef.current = [];
+      voiceEchoPlayedRef.current = false;
       engineRef.current?.dispose();
       void wakeLockRef.current?.release().catch(() => {});
       if (clueFlashTimerRef.current) clearTimeout(clueFlashTimerRef.current);
@@ -243,6 +252,7 @@ export function GameStage() {
     skippedCurrent,
     setSkippedCurrent,
     impactFlash,
+    prefetchSegment,
     playQueue,
     interruptQueue,
     skipAudio,
@@ -363,6 +373,14 @@ export function GameStage() {
     }
   }, []);
 
+  const handleVoiceClipCaptured = useCallback((blob: Blob) => {
+    const clips = playerVoiceEchoClipsRef.current;
+    clips.push(blob);
+    if (clips.length > 2) {
+      clips.shift();
+    }
+  }, []);
+
   const voiceInput = useVoiceInput({
     engineRef,
     disabled: !started || isLoadingTurn || gameState.ended || needsPasscode,
@@ -370,6 +388,7 @@ export function GameStage() {
     isAudioPlaying: () => isPlayingQueueRef.current,
     onBeforeStart: handleInterruptForInput,
     onTranscript: handleVoiceTranscript,
+    onVoiceClipCaptured: handleVoiceClipCaptured,
     onAutoSilentEnd: handleAutoSilentEnd,
     onError: handleMicError,
   });
@@ -472,7 +491,10 @@ export function GameStage() {
     setSkippedCurrent(false);
     setInputFocusSignal(0);
     setIdleNudge(null);
+    setDeadAirWarning(null);
     nudgedTurnRef.current = null;
+    playerVoiceEchoClipsRef.current = [];
+    voiceEchoPlayedRef.current = false;
     setDrivingMode(nextDriving);
     setDrivingPaused(false);
     setStarted(true);
@@ -510,6 +532,9 @@ export function GameStage() {
     const unheard = interruptQueue();
     clearAutoListenDelay();
     stopListening();
+    playerVoiceEchoClipsRef.current = [];
+    voiceEchoPlayedRef.current = false;
+    setDeadAirWarning(null);
     engineRef.current?.enterMenuMode(getGameOptions().menuAmbience);
     isLoadingTurnRef.current = false;
     setIsLoadingTurn(false);
@@ -628,7 +653,10 @@ export function GameStage() {
         const previousRunMemory = getLastRunMemory(gameState.storyId);
         const res = await fetch('/api/story/turn', {
           method: 'POST',
-          headers: getApiHeaders(),
+          headers: {
+            ...getApiHeaders(),
+            Accept: 'text/event-stream, application/json',
+          },
           body: JSON.stringify({
             storyId: gameState.storyId,
             playerInput: trimmed,
@@ -651,31 +679,87 @@ export function GameStage() {
           return;
         }
 
-        const payload = (await res.json()) as DirectorTurnResponse & {
-          error?: string;
-        };
-        if (session !== sessionRef.current) return;
+        const contentType = res.headers.get('content-type') ?? '';
+        let payload: (DirectorTurnResponse & { error?: string }) | null = null;
 
-        if (!res.ok) {
-          engineRef.current?.stopThinkingLoop();
-          setTurnError(
-            res.status === 413
-              ? `ข้อความยาวเกินไป ลองย่อให้สั้นลง (ไม่เกิน ${MAX_INPUT_LENGTH} ตัวอักษร)`
-              : res.status === 429
-                ? 'ส่งคำสั่งถี่เกินไป กรุณารอสักครู่แล้วลองใหม่'
-                : payload.error || 'เกิดข้อผิดพลาดในการส่งคำสั่ง'
-          );
-          if (drivingModeRef.current) {
-            engineRef.current?.playMicClick('close');
+        if (res.ok && contentType.includes('text/event-stream') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const handleSseBlock = (block: string) => {
+            const lines = block.split(/\r?\n/);
+            let eventName = 'message';
+            const dataLines: string[] = [];
+            for (const line of lines) {
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            if (dataLines.length === 0) return;
+            const parsed = JSON.parse(dataLines.join('\n')) as unknown;
+            if (eventName === 'segment0') {
+              const segData = parsed as {
+                segment?: DirectorTurnResponse['segments'][number];
+              };
+              if (session === sessionRef.current && segData.segment) {
+                prefetchSegment(segData.segment, blueprint);
+              }
+            } else if (eventName === 'turn') {
+              payload = parsed as DirectorTurnResponse;
+            } else if (eventName === 'error') {
+              const errData = parsed as { error?: string };
+              throw new Error(errData.error || 'เกิดข้อผิดพลาดในการส่งคำสั่ง');
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() ?? '';
+            for (const block of blocks) {
+              if (block.trim()) handleSseBlock(block);
+            }
           }
-          setPendingActionText(null);
-          isLoadingTurnRef.current = false;
-          setIsLoadingTurn(false);
-          return;
+          if (buffer.trim()) {
+            handleSseBlock(buffer);
+          }
+
+          if (session !== sessionRef.current) return;
+          if (!payload) {
+            throw new Error('ไม่ได้รับข้อมูลตอบกลับจากเซิร์ฟเวอร์');
+          }
+        } else {
+          payload = (await res.json()) as DirectorTurnResponse & {
+            error?: string;
+          };
+          if (session !== sessionRef.current) return;
+
+          if (!res.ok) {
+            engineRef.current?.stopThinkingLoop();
+            setTurnError(
+              res.status === 413
+                ? `ข้อความยาวเกินไป ลองย่อให้สั้นลง (ไม่เกิน ${MAX_INPUT_LENGTH} ตัวอักษร)`
+                : res.status === 429
+                  ? 'ส่งคำสั่งถี่เกินไป กรุณารอสักครู่แล้วลองใหม่'
+                  : payload.error || 'เกิดข้อผิดพลาดในการส่งคำสั่ง'
+            );
+            if (drivingModeRef.current) {
+              engineRef.current?.playMicClick('close');
+            }
+            setPendingActionText(null);
+            isLoadingTurnRef.current = false;
+            setIsLoadingTurn(false);
+            return;
+          }
         }
 
         setCustomInput('');
-        const turn = payload;
+        const turn: DirectorTurnResponse = payload;
         const updatedState = applyTurnToGameState(gameState, turn, trimmed);
         const turnConsequences = diffTurnConsequences(
           gameState,
@@ -738,8 +822,28 @@ export function GameStage() {
               engineRef.current?.playSfx(
                 resolveEndingSfx(updatedState.endingId, updatedState.tension)
               );
-            } else if (micSupported) {
-              scheduleDrivingAutoListen();
+            } else {
+              if (
+                !voiceEchoPlayedRef.current &&
+                updatedState.tension >= 70 &&
+                !isCasualTheme(blueprint.theme) &&
+                playerVoiceEchoClipsRef.current.length > 0
+              ) {
+                const echoClip =
+                  playerVoiceEchoClipsRef.current[
+                    playerVoiceEchoClipsRef.current.length - 1
+                  ];
+                if (echoClip) {
+                  voiceEchoPlayedRef.current = true;
+                  void engineRef.current?.playPlayerVoiceEcho(
+                    echoClip,
+                    blueprint.ambience === 'car' ? 'phone_call' : 'haunted_tape'
+                  );
+                }
+              }
+              if (micSupported) {
+                scheduleDrivingAutoListen();
+              }
             }
           },
         });
@@ -770,6 +874,7 @@ export function GameStage() {
       gameState,
       blueprint,
       handleInterruptForInput,
+      prefetchSegment,
       playQueue,
       triggerClueFeedback,
       micSupported,
@@ -800,11 +905,24 @@ export function GameStage() {
     if (!isIdleNudgeEligible) {
       return;
     }
+    const warningTimer = gameOptions.voiceOnlyMode
+      ? window.setTimeout(() => {
+          setDeadAirWarning({ turn: gameState.turnCount, active: true });
+        }, DEAD_AIR_WARNING_DELAY_MS)
+      : null;
     if (nudgedTurnRef.current === gameState.turnCount) {
-      return;
+      return () => {
+        if (warningTimer !== null) window.clearTimeout(warningTimer);
+        setDeadAirWarning(null);
+      };
     }
     const timer = window.setTimeout(() => {
       nudgedTurnRef.current = gameState.turnCount;
+      if (gameOptions.voiceOnlyMode) {
+        engineRef.current?.playSfx(
+          blueprint.ambience === 'car' ? 'radio_static' : 'knock'
+        );
+      }
       setIdleNudge({
         turn: gameState.turnCount,
         text: buildIdleNudgeLine(
@@ -817,13 +935,17 @@ export function GameStage() {
       });
     }, IDLE_NUDGE_DELAY_MS);
     return () => {
+      if (warningTimer !== null) window.clearTimeout(warningTimer);
       window.clearTimeout(timer);
       setIdleNudge(null);
+      setDeadAirWarning(null);
     };
   }, [
     isIdleNudgeEligible,
+    gameOptions.voiceOnlyMode,
     gameState.turnCount,
     gameState.worldState.locationLabel,
+    blueprint.ambience,
     blueprint.companionMode?.enabled,
     blueprint.companionMode?.name,
   ]);
@@ -1613,6 +1735,13 @@ export function GameStage() {
                 noThaiVoice={noThaiVoice}
                 showDevVoiceHint
                 showFreeformTip={gameState.turnCount === 0}
+                voiceOnlyMode={gameOptions.voiceOnlyMode}
+                deadAirWarning={Boolean(
+                  gameOptions.voiceOnlyMode &&
+                    isIdleNudgeEligible &&
+                    deadAirWarning?.turn === gameState.turnCount &&
+                    deadAirWarning.active
+                )}
               />
             </div>
 

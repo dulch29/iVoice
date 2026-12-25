@@ -10,7 +10,7 @@ import {
   KeycapBar,
   KeycapHint,
 } from '@/components/ui/game-frame';
-import type { GameOptions } from '@/lib/storage/options';
+import { updateGameOptions, type GameOptions } from '@/lib/storage/options';
 import { cn } from '@/lib/utils';
 
 type OptionsTab = 'audio' | 'display' | 'gameplay';
@@ -28,6 +28,7 @@ type SettingKey =
   | 'visual-mode'
   | 'vhs'
   | 'driving'
+  | 'voice-only'
   | 'mic'
   | 'shortcuts';
 
@@ -64,6 +65,11 @@ const SETTING_INFO: Record<
     title: 'เปิดโหมดขับรถอัตโนมัติ',
     description:
       'เริ่มเล่นแบบแฮนด์ฟรีทุกครั้งในโหมด Solo (ต้องใช้เบราว์เซอร์ที่รองรับไมโครโฟน Web Speech)',
+  },
+  'voice-only': {
+    title: 'โหมดพูดล้วน + แรงกดดันความเงียบ (Voice-First)',
+    description:
+      'ซ่อนปุ่มตัวเลือกไว้ก่อนเพื่อเน้นการพูดโต้ตอบจริง และขึ้นสัญญาณเตือน DEAD AIR เมื่อเงียบเกิน 10 วินาที',
   },
   mic: {
     title: 'สถานะไมโครโฟน',
@@ -152,6 +158,7 @@ export interface GameOptionsPanelProps {
   onToggleMenuAmbience: (next: boolean) => void;
   onToggleVhs: (next: boolean) => void;
   onToggleDriving: (next: boolean) => void;
+  onToggleVoiceOnly?: (next: boolean) => void;
   onClose: () => void;
   onUiClick?: (type: 'hover' | 'select' | 'back') => void;
 }
@@ -163,6 +170,7 @@ export function GameOptionsPanel({
   onToggleMenuAmbience,
   onToggleVhs,
   onToggleDriving,
+  onToggleVoiceOnly,
   onClose,
   onUiClick,
 }: GameOptionsPanelProps) {
@@ -483,6 +491,33 @@ export function GameOptionsPanel({
                   onSelect={(next) => {
                     if (next !== options.defaultDrivingMode) {
                       onToggleDriving(next);
+                    }
+                  }}
+                />
+              </div>
+
+              <div
+                onMouseEnter={() => setHoveredKey('voice-only')}
+                onFocus={() => setHoveredKey('voice-only')}
+                className={rowClasses('voice-only')}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <FocusBrackets active={hoveredKey === 'voice-only'} />
+                  <span className="truncate text-xs font-medium text-foreground">
+                    โหมดพูดล้วน (Voice-First / Dead Air)
+                  </span>
+                </div>
+                <InlineStepper
+                  value={options.voiceOnlyMode}
+                  ariaLabelPrefix="สลับโหมดพูดล้วน"
+                  onSelect={(next) => {
+                    if (next !== options.voiceOnlyMode) {
+                      if (onToggleVoiceOnly) {
+                        onToggleVoiceOnly(next);
+                      } else {
+                        onUiClick?.('select');
+                        updateGameOptions({ voiceOnlyMode: next });
+                      }
                     }
                   }}
                 />

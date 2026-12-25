@@ -139,6 +139,7 @@ export interface UseVoiceInputOptions {
   isAudioPlaying?: () => boolean;
   onBeforeStart?: () => void;
   onTranscript: (spoken: string) => void;
+  onVoiceClipCaptured?: (blob: Blob) => void;
   onAutoSilentEnd?: () => void;
   onError?: (code: string) => void;
 }
@@ -151,6 +152,7 @@ export function useVoiceInput({
   isAudioPlaying,
   onBeforeStart,
   onTranscript,
+  onVoiceClipCaptured,
   onAutoSilentEnd,
   onError,
 }: UseVoiceInputOptions) {
@@ -189,6 +191,7 @@ export function useVoiceInput({
   const isAudioPlayingRef = useRef(isAudioPlaying);
   const onBeforeStartRef = useRef(onBeforeStart);
   const onTranscriptRef = useRef(onTranscript);
+  const onVoiceClipCapturedRef = useRef(onVoiceClipCaptured);
   const onAutoSilentEndRef = useRef(onAutoSilentEnd);
   const onErrorRef = useRef(onError);
 
@@ -207,6 +210,10 @@ export function useVoiceInput({
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
   }, [onTranscript]);
+
+  useEffect(() => {
+    onVoiceClipCapturedRef.current = onVoiceClipCaptured;
+  }, [onVoiceClipCaptured]);
 
   useEffect(() => {
     onAutoSilentEndRef.current = onAutoSilentEnd;
@@ -468,6 +475,9 @@ export function useVoiceInput({
           const resolvedType =
             recorder.mimeType || mimeType || chunks[0]?.type || 'audio/webm';
           const blob = new Blob(chunks, { type: resolvedType });
+          if (blob.size >= 100) {
+            onVoiceClipCapturedRef.current?.(blob);
+          }
           void transcribeRecordedBlob(blob, sessionId, isAuto);
         };
 

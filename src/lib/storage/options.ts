@@ -12,6 +12,7 @@ export interface GameOptions {
   defaultDrivingMode: boolean;
   menuAmbience: boolean;
   visualMode: VisualMode;
+  voiceOnlyMode: boolean;
 }
 
 const DEFAULT_OPTIONS: GameOptions = {
@@ -20,6 +21,7 @@ const DEFAULT_OPTIONS: GameOptions = {
   defaultDrivingMode: false,
   menuAmbience: true,
   visualMode: 'visual-minimap',
+  voiceOnlyMode: false,
 };
 
 let cachedRaw: string | null | undefined = undefined;
@@ -66,6 +68,10 @@ export function getGameOptions(): GameOptions {
         parsed.visualMode === 'visual-minimap'
           ? parsed.visualMode
           : DEFAULT_OPTIONS.visualMode,
+      voiceOnlyMode:
+        typeof parsed.voiceOnlyMode === 'boolean'
+          ? parsed.voiceOnlyMode
+          : DEFAULT_OPTIONS.voiceOnlyMode,
     };
     return cachedOptions;
   } catch {

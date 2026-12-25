@@ -1303,6 +1303,10 @@ export function StartScreen({
                   onUiClick?.('select');
                   updateGameOptions({ defaultDrivingMode: next });
                 }}
+                onToggleVoiceOnly={(next) => {
+                  onUiClick?.('select');
+                  updateGameOptions({ voiceOnlyMode: next });
+                }}
                 onClose={handleClosePanel}
                 onUiClick={onUiClick}
               />

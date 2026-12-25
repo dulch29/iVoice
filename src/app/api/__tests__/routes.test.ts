@@ -597,6 +597,67 @@ describe('API route hardening', () => {
         byokGeminiKey: 'byok-gem-stream',
       });
     });
+
+    it('streams SSE segment0 and turn events when Accept includes text/event-stream', async () => {
+      const mockedPrewarmSegmentTts = vi.mocked(prewarmSegmentTts);
+      mockedPrewarmSegmentTts.mockClear();
+
+      const seg0 = {
+        speaker: 'narrator' as const,
+        mood: 'tense' as const,
+        deliveryNote: 'whisper',
+        text: 'เสียงแรกมาถึงก่อน',
+        pauseMs: 250,
+      };
+      const fakeTurn = {
+        clockTime: '23:12',
+        currentBeat: 2,
+        tensionDelta: 5,
+        segments: [seg0],
+        choices: [],
+        ended: false,
+        mode: 'demo' as const,
+      };
+
+      mockedGenerateNextTurn.mockImplementationOnce(
+        async (_bp, _state, _input, _ci, _a, _b, _c, opts) => {
+          opts?.onFirstSegmentReady?.(seg0);
+          return fakeTurn;
+        }
+      );
+
+      const req = new Request('http://localhost/api/story/turn', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
+        body: JSON.stringify({
+          storyId: DEFAULT_STORY_ID,
+          playerInput: 'เดินเข้าไปดูใกล้ๆ',
+          state: {
+            storyId: DEFAULT_STORY_ID,
+            clockTime: '23:10',
+            currentBeat: 1,
+            turnCount: 1,
+            tension: 30,
+            trust: { mint: 50, knight: 50 },
+            cluesFound: [],
+            history: [],
+            ended: false,
+          },
+        }),
+      });
+
+      const res = await turnPost(req);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const bodyText = await res.text();
+      expect(bodyText).toContain('event: segment0');
+      expect(bodyText).toContain('เสียงแรกมาถึงก่อน');
+      expect(bodyText).toContain('event: turn');
+      expect(mockedPrewarmSegmentTts).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('/api/voice/tts provider headers & BYOK', () => {

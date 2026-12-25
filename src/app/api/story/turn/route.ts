@@ -94,6 +94,65 @@ export async function POST(request: Request) {
 
     const byokGeminiKey = extractByokGeminiKey(request);
     const byokElevenLabsKey = extractByokElevenLabsKey(request);
+    const wantsStream = (request.headers.get('accept') ?? '').includes(
+      'text/event-stream'
+    );
+
+    if (wantsStream) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const sendEvent = (event: string, data: unknown) => {
+            controller.enqueue(
+              encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+            );
+          };
+
+          try {
+            const turn = await runWithByokGeminiKey(byokGeminiKey, () =>
+              generateNextTurn(
+                blueprint,
+                normalizedState,
+                playerInput,
+                choiceIndex,
+                undefined,
+                undefined,
+                undefined,
+                {
+                  previousRunMemory,
+                  onFirstSegmentReady: (segment) => {
+                    prewarmSegmentTts(blueprint, segment, {
+                      byokElevenLabsKey,
+                      byokGeminiKey,
+                    });
+                    sendEvent('segment0', { segment });
+                  },
+                }
+              )
+            );
+
+            prewarmFirstSegmentTts(blueprint, turn, {
+              byokElevenLabsKey,
+              byokGeminiKey,
+            });
+            sendEvent('turn', turn);
+          } catch (error) {
+            console.error('[API /story/turn] Stream error:', error);
+            sendEvent('error', { error: 'Failed to advance story turn' });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        },
+      });
+    }
 
     const turn = await runWithByokGeminiKey(byokGeminiKey, () =>
       generateNextTurn(

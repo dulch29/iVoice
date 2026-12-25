@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 
+export const DEAD_AIR_WARNING_DELAY_MS = 10_000;
 export const IDLE_NUDGE_DELAY_MS = 14_000;
 
 export function buildIdleNudgeLine(

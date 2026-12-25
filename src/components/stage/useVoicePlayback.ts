@@ -75,6 +75,13 @@ export function resolveEndingSfx(
   return tension < 55 ? 'ending_sting_relief' : 'ending_sting_dark';
 }
 
+function getSegmentTtsCacheKey(
+  storyBlueprint: StoryBlueprint,
+  seg: NarrationSegment
+): string {
+  return `${storyBlueprint.id}|${storyBlueprint.theme ?? ''}|${storyBlueprint.customTheme ?? ''}|${seg.speaker}|${seg.mood}|${(seg.spokenText || seg.text).trim()}`;
+}
+
 export interface UseVoicePlaybackOptions {
   engineRef: React.RefObject<HorrorAudioEngine | null>;
   ensureEngine: () => Promise<HorrorAudioEngine>;
@@ -118,6 +125,7 @@ export function useVoicePlayback({
     segments: NarrationSegment[];
   }>({ blueprint: null, segments: [] });
   const ttsCacheRef = useRef<Map<string, PrefetchedAudio>>(new Map());
+  const inFlightTtsRef = useRef<Map<string, Promise<PrefetchedAudio>>>(new Map());
 
   const onUnauthorizedRef = useRef(onUnauthorized);
   const onRecordTranscriptRef = useRef(onRecordTranscript);
@@ -192,6 +200,65 @@ export function useVoicePlayback({
     return unheard;
   }, [takePendingTranscript, abortAllFetches, engineRef]);
 
+  const prefetchSegment = useCallback(
+    (seg: NarrationSegment, storyBlueprint: StoryBlueprint) => {
+      if (seg.audioUrl) return;
+      const key = getSegmentTtsCacheKey(storyBlueprint, seg);
+      if (ttsCacheRef.current.has(key) || inFlightTtsRef.current.has(key)) {
+        return;
+      }
+
+      const castMember = storyBlueprint.cast[seg.speaker];
+      const reqController = new AbortController();
+      const timeoutId = setTimeout(() => reqController.abort(), 22000);
+
+      const promise: Promise<PrefetchedAudio> = fetch('/api/voice/tts', {
+        method: 'POST',
+        headers: getApiHeaders(),
+        signal: reqController.signal,
+        body: JSON.stringify({
+          storyId: storyBlueprint.id,
+          ...(storyBlueprint.theme ? { theme: storyBlueprint.theme } : {}),
+          ...(storyBlueprint.customTheme
+            ? { customTheme: storyBlueprint.customTheme }
+            : {}),
+          text: seg.text,
+          spokenText: seg.spokenText,
+          speaker: seg.speaker,
+          mood: seg.mood,
+          deliveryNote: seg.deliveryNote,
+          voiceName: castMember?.voiceName,
+          gender: castMember?.gender,
+        }),
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            clearStoredPasscode();
+            onUnauthorizedRef.current?.();
+            return { fallback: true, provider: 'browser' as const };
+          }
+          if (!res.ok) {
+            return { fallback: true, provider: 'browser' as const };
+          }
+          const data = (await res.json()) as PrefetchedAudio;
+          if (!data.fallback && data.audioBase64) {
+            ttsCacheRef.current.set(key, data);
+          }
+          return data;
+        })
+        .catch(() => ({ fallback: true, provider: 'browser' as const }))
+        .finally(() => {
+          clearTimeout(timeoutId);
+          if (inFlightTtsRef.current.get(key) === promise) {
+            inFlightTtsRef.current.delete(key);
+          }
+        });
+
+      inFlightTtsRef.current.set(key, promise);
+    },
+    []
+  );
+
   const playQueue = useCallback(
     async (
       segments: NarrationSegment[],
@@ -253,7 +320,7 @@ export function useVoicePlayback({
       }
 
       const getCacheKey = (seg: NarrationSegment) =>
-        `${storyBlueprint.id}|${storyBlueprint.theme ?? ''}|${storyBlueprint.customTheme ?? ''}|${seg.speaker}|${seg.mood}|${(seg.spokenText || seg.text).trim()}`;
+        getSegmentTtsCacheKey(storyBlueprint, seg);
 
       const fetchSegmentTts = (
         seg: NarrationSegment,
@@ -271,6 +338,10 @@ export function useVoicePlayback({
         const cached = ttsCacheRef.current.get(key);
         if (cached) {
           return Promise.resolve(cached);
+        }
+        const inFlight = inFlightTtsRef.current.get(key);
+        if (inFlight) {
+          return inFlight;
         }
         if (queueAbort.signal.aborted) {
           return Promise.resolve({ fallback: true, provider: 'browser' });
@@ -550,6 +621,7 @@ export function useVoicePlayback({
     needsAudioTap,
     setNeedsAudioTap,
     impactFlash,
+    prefetchSegment,
     playQueue,
     interruptQueue,
     skipAudio,

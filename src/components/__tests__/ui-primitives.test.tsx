@@ -465,4 +465,43 @@ describe('Option 3 Stage UI Polish', () => {
     expect(howToRegion).toBeInTheDocument();
     expect(howToRegion).toHaveTextContent('ใส่หูฟังแล้วฟังเบาะแสจากเสียง');
   });
+
+  it('hides choices in StageActionBar when voiceOnlyMode is true until peeked and renders deadAirWarning', () => {
+    const onSelectChoice = vi.fn();
+    render(
+      <StageActionBar
+        micSupported={true}
+        isListening={false}
+        interimTranscript=""
+        micError=""
+        onToggleMic={vi.fn()}
+        micIdleLabel="กดเพื่อพูด"
+        customInput=""
+        onCustomInputChange={vi.fn()}
+        maxInputLength={500}
+        inputPlaceholder="พิมพ์"
+        inputAriaLabel="พิมพ์"
+        submitAriaLabel="ส่ง"
+        isDisabled={false}
+        onSubmitText={vi.fn()}
+        choices={[
+          { id: 'c1', label: 'เปิดประตู' },
+          { id: 'c2', label: 'แอบฟัง' },
+        ]}
+        onSelectChoice={onSelectChoice}
+        voiceOnlyMode={true}
+        deadAirWarning={true}
+      />
+    );
+
+    expect(screen.getByTestId('dead-air-warning')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /เปิดประตู/ })).not.toBeInTheDocument();
+
+    const peekBtn = screen.getByTestId('peek-choices-btn');
+    expect(peekBtn).toHaveTextContent('แอบดูตัวเลือก (2)');
+    fireEvent.click(peekBtn);
+
+    expect(screen.getByRole('button', { name: /เปิดประตู/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /แอบฟัง/ })).toBeInTheDocument();
+  });
 });

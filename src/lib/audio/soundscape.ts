@@ -2162,6 +2162,84 @@ export class HorrorAudioEngine {
     });
   }
 
+  /** Replays a RAM-only player voice clip through a quiet haunted tape / phone DSP chain. */
+  public async playPlayerVoiceEcho(
+    blob: Blob,
+    dspProfile: 'haunted_tape' | 'phone_call' = 'haunted_tape'
+  ): Promise<boolean> {
+    if (this.muted || !this.ctx || !this.sfxGain || blob.size < 100) {
+      return false;
+    }
+
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    let audioBuffer: AudioBuffer;
+    try {
+      const arr = await blob.arrayBuffer();
+      audioBuffer = await ctx.decodeAudioData(arr);
+    } catch {
+      return false;
+    }
+
+    if (this.muted || this.ctx !== ctx || this.sfxGain !== sfxGain) {
+      return false;
+    }
+
+    const now = ctx.currentTime;
+    const playDuration = Math.min(audioBuffer.duration || 0, 4.0);
+    if (playDuration <= 0.05) return false;
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.playbackRate.value = dspProfile === 'haunted_tape' ? 0.92 : 0.98;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 320;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2400;
+
+    const delay = ctx.createDelay(0.5);
+    delay.delayTime.value = 0.18;
+
+    const echoGain = ctx.createGain();
+    echoGain.gain.value = 0.24;
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(-0.45, now);
+    panner.pan.linearRampToValueAtTime(0.45, now + playDuration);
+
+    const outGain = ctx.createGain();
+    outGain.gain.setValueAtTime(0.22, now);
+    outGain.gain.setValueAtTime(0.22, now + Math.max(0.05, playDuration - 0.18));
+    outGain.gain.linearRampToValueAtTime(0.0001, now + playDuration);
+
+    source.connect(hp);
+    hp.connect(lp);
+    lp.connect(panner);
+    lp.connect(delay);
+    delay.connect(echoGain);
+    echoGain.connect(panner);
+    panner.connect(outGain);
+    outGain.connect(sfxGain);
+
+    const entry: ActiveSfxEntry = { source, gain: outGain };
+    this.activeSfx.add(entry);
+    source.onended = () => {
+      this.activeSfx.delete(entry);
+      try {
+        outGain.disconnect();
+      } catch {
+        // already disconnected
+      }
+    };
+
+    source.start(now, 0, playDuration);
+    return true;
+  }
+
   public async playWavBase64(
     base64: string,
     isTapeEffect: boolean

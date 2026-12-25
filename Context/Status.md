@@ -1,7 +1,7 @@
 # Project Status
 
 - **อัปเดตล่าสุด:** 2026-12-25
-- **Branch:** `feat/split-party-director` (รวม `origin/master` `475f740` แล้ว — รอผู้ใช้ตรวจ/merge)
+- **Branch:** `master` (`0391467` — merge & push จาก `feat/split-party-director` แล้ว; มีงานใหม่ยังไม่ commit: True Streaming SSE + Voice Immersion Pack)
 - **โปรเจกต์:** Project iVoice (`ivoice` v0.1.0) — Next.js `16.4.6` (App Router), React `19.3.0`, TypeScript `5`, Tailwind CSS `4`
 - **ระบบติดตามงาน:** ไฟล์ใน repo ([Status.md](Status.md), [Edit-Log.md](Edit-Log.md), `Context/quests/` สำหรับงานใหญ่เท่านั้น; ไฟล์ใน `tasks/` เป็นประวัติเดิม ห้ามหยิบทำเองโดยไม่ได้รับอนุมัติ)
 
@@ -21,13 +21,13 @@
 | E2E | `npm run test:e2e` | `playwright test` |
 | Paid External SFX | `npm run generate:sfx` | **External Gate** — ห้ามรันเองโดยไม่อนุญาต |
 
-## ผล Baseline Check ล่าสุด (2026-12-25 — `feat/split-party-director`)
+## ผล Baseline Check ล่าสุด (2026-12-25 — `master` `0391467` + uncommitted SSE & Voice Immersion Pack)
 - `npx tsc --noEmit` — ผ่าน (exit `0`)
 - `npm run lint` — ผ่าน (exit `0`, 0 errors, 0 warnings)
-- `npm test` — ผ่าน (exit `0`, `33` test files / `408` tests)
+- `npm test` — ผ่านครบ (33 test files / 411 tests; รันซ้ำ `ui-primitives.test.tsx` + `voice-input.test.tsx` หลังโหลด CPU สูงผ่านทั้งหมด)
 - `npm run test:story` — ผ่าน (exit `0`, `3` paths: `ending_release`, `ending_no_shadow`, `ending_same_tape`)
-- `npm run build` — ผ่าน (exit `0`, `22` routes รวม `/api/rooms/[code]/cast` และ `/api/rooms/[code]/clash`)
-- `npm run test:e2e` — ผ่านครบ (exit `0`, `15/15`: `cast-pvp-flow.spec.ts` `2/2`, `coverage.spec.ts` `5/5`, `smoke.spec.ts` `4/4`, `phase1-ui.spec.ts` `4/4`)
+- `npm run build` — ผ่าน (exit `0`, `21/21` pages รวม `/api/rooms/[code]/cast`, `/api/rooms/[code]/clash`, และ SSE `/api/story/turn`)
+- `npm run test:e2e` — ผ่านครบ (exit `0`, `15/15`: `cast-pvp-flow.spec.ts` `2/2`, `coverage.spec.ts` `5/5`, `phase1-ui.spec.ts` `4/4`, `smoke.spec.ts` `4/4`)
 
 ## ข้อจำกัดและข้อควรระวัง
 - Next.js 16 มี breaking changes จากเวอร์ชันเก่า — ต้องเช็ก `node_modules/next/dist/docs/` ก่อนแก้ routing/API/config

@@ -60,6 +60,10 @@ type RoomWithStageExtension = RoomPublicView & {
   castAssignments?: CastAssignment[];
   selfCastId?: string | null;
   activeClashes?: Record<string, PvpClashState>;
+  selfHp?: number;
+  selfMaxHp?: number;
+  selfAlive?: boolean;
+  selfTurnVersion?: number;
 };
 
 const MAX_INPUT_LENGTH = 500;
@@ -203,6 +207,13 @@ export function MultiplayerStage({
   const currentTurn = room.currentTurn;
   const isResolving = room.status === 'resolving';
   const roomExt = room as RoomWithStageExtension;
+  const selfHp = roomExt.selfHp;
+  const selfMaxHp = roomExt.selfMaxHp;
+  const selfAlive = roomExt.selfAlive;
+  const effectiveTurnVersion = roomExt.selfTurnVersion ?? room.turnVersion;
+  const isInnerVoice = Boolean(
+    (blueprint as { innerVoiceMode?: boolean }).innerVoiceMode
+  );
   const selfPlayerName = room.players.find((p) => p.isSelf)?.name;
   const selfCastId =
     roomExt.selfCastId ??
@@ -359,13 +370,15 @@ export function MultiplayerStage({
     engineRef,
   ]);
 
-  // Sync audio playback ONLY when turnVersion actually advances (never cancelled by polling)
+  // Sync audio playback ONLY when selfTurnVersion (or turnVersion) actually advances (never cancelled by polling)
   useEffect(() => {
-    if (room.turnVersion <= lastPlayedVersionRef.current) return;
+    if (effectiveTurnVersion <= lastPlayedVersionRef.current) return;
     if (room.status === 'lobby') return;
 
     const latest = roomRef.current;
-    lastPlayedVersionRef.current = latest.turnVersion;
+    const latestEffectiveVersion =
+      (latest as RoomWithStageExtension).selfTurnVersion ?? latest.turnVersion;
+    lastPlayedVersionRef.current = latestEffectiveVersion;
     const engine = engineRef.current;
     engine?.stopThinkingLoop();
     engine?.setAmbientProfile(
@@ -431,11 +444,15 @@ export function MultiplayerStage({
               latest.gameState.tension
             )
           );
+        } else if (
+          (latest.blueprint as { innerVoiceMode?: boolean }).innerVoiceMode
+        ) {
+          engineRef.current?.playReadyChime();
         }
       },
     });
   }, [
-    room.turnVersion,
+    effectiveTurnVersion,
     room.status,
     engineRef,
     playQueue,
@@ -648,7 +665,8 @@ export function MultiplayerStage({
         !trimmed ||
         isSubmittingAction ||
         room.status !== 'playing' ||
-        room.selfHasSubmitted
+        room.selfHasSubmitted ||
+        selfAlive === false
       ) {
         return;
       }
@@ -709,6 +727,7 @@ export function MultiplayerStage({
       isSubmittingAction,
       room.status,
       room.selfHasSubmitted,
+      selfAlive,
       room.code,
       blueprint.ambience,
       playerId,
@@ -1634,7 +1653,21 @@ export function MultiplayerStage({
         totalPlayers={room.totalPlayers}
         isResolving={isResolving}
         ended={gameState.ended}
+        playerHp={selfHp}
+        maxHp={selfMaxHp}
+        isInnerVoice={isInnerVoice}
       />
+
+      {selfAlive === false && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="knocked-out-banner"
+          className="mx-auto mt-3 w-full max-w-3xl rounded-[2px] border border-red-700 bg-red-950/30 px-3.5 py-2.5 text-center font-mono text-xs text-red-200"
+        >
+          HP 0 — คุณหมดสติไปแล้ว รอเพื่อนจบเหตุการณ์
+        </div>
+      )}
 
       <StageNotesDrawer
         open={pauseOverlayTab !== null}
@@ -1650,6 +1683,7 @@ export function MultiplayerStage({
           isSubmittingAction ||
           isResolving ||
           room.selfHasSubmitted ||
+          selfAlive === false ||
           gameState.ended
         }
         onSelectNode={(node) => {
@@ -2026,7 +2060,7 @@ export function MultiplayerStage({
                       inputPlaceholder="หรือพิมพ์สิ่งที่คุณจะพูด / ทำในเทิร์นนี้..."
                       inputAriaLabel="พิมพ์การกระทำของคุณในเทิร์นนี้"
                       submitAriaLabel="ส่งการกระทำ"
-                      isDisabled={isSubmittingAction}
+                      isDisabled={isSubmittingAction || selfAlive === false}
                       onSubmitText={(text) => void submitAction(text)}
                       choices={currentTurn.choices}
                       onSelectChoice={(choice: StoryChoice) =>

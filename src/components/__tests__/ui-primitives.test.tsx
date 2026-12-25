@@ -11,6 +11,7 @@ import {
   StageHeader,
 } from '@/components/stage/StageHeader';
 import { StageNotesDrawer } from '@/components/stage/StageNotesDrawer';
+import { formatSpeakerLabel } from '@/components/stage/useVoicePlayback';
 import { StartScreen } from '@/components/StartScreen';
 import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
 import { buildShareText } from '@/lib/share';
@@ -503,5 +504,50 @@ describe('Option 3 Stage UI Polish', () => {
 
     expect(screen.getByRole('button', { name: /เปิดประตู/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /แอบฟัง/ })).toBeInTheDocument();
+  });
+
+  it('renders StageHeader HP badge in normal and low-HP (<= 30) states', () => {
+    const baseProps = {
+      episodeTitle: 'บ้านพักตากอากาศต้องคำสาป',
+      clockTime: '23:45',
+      locationLabel: 'โถงทางเข้า',
+      isLiveIndicatorActive: false,
+      cluesCount: 0,
+      clueFlash: false,
+      showNotes: false,
+      isMuted: false,
+      onBack: vi.fn(),
+      backLabel: 'ออก',
+      backAriaLabel: 'ออกจากห้อง',
+      onToggleNotes: vi.fn(),
+      onToggleMute: vi.fn(),
+    };
+
+    const { rerender } = render(<StageHeader {...baseProps} playerHp={75} maxHp={100} />);
+    const badge = screen.getByTestId('player-hp-badge');
+    expect(badge).toHaveTextContent('HP 75/100');
+    expect(badge.className).toContain('border-border');
+    expect(badge.className).toContain('text-zinc-200');
+    expect(badge.className).not.toContain('border-red-700');
+
+    rerender(<StageHeader {...baseProps} playerHp={30} maxHp={100} />);
+    const lowBadge = screen.getByTestId('player-hp-badge');
+    expect(lowBadge).toHaveTextContent('HP 30/100');
+    expect(lowBadge.className).toContain('border-red-700');
+    expect(lowBadge.className).toContain('text-red-300');
+
+    rerender(<StageHeader {...baseProps} />);
+    expect(screen.queryByTestId('player-hp-badge')).not.toBeInTheDocument();
+  });
+
+  it('formatSpeakerLabel returns เสียงในหัว for narrator when innerVoiceMode is true', () => {
+    const baseBlueprint = Object.values(STORIES)[0];
+    const innerBlueprint = {
+      ...baseBlueprint,
+      innerVoiceMode: true,
+    } as typeof baseBlueprint;
+
+    expect(formatSpeakerLabel(innerBlueprint, 'narrator')).toBe('เสียงในหัว');
+    expect(formatSpeakerLabel(baseBlueprint, 'narrator')).not.toBe('เสียงในหัว');
   });
 });

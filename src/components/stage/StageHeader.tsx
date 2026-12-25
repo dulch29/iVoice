@@ -67,6 +67,9 @@ export interface StageHeaderProps {
   totalPlayers?: number;
   isResolving?: boolean;
   ended?: boolean;
+  playerHp?: number;
+  maxHp?: number;
+  isInnerVoice?: boolean;
 }
 
 export function StageHeader({
@@ -100,6 +103,9 @@ export function StageHeader({
   totalPlayers,
   isResolving = false,
   ended = false,
+  playerHp,
+  maxHp = 100,
+  isInnerVoice = false,
 }: StageHeaderProps) {
   const [showVolumePopover, setShowVolumePopover] = useState(false);
   const volumePopoverRef = useRef<HTMLDivElement | null>(null);
@@ -165,6 +171,23 @@ export function StageHeader({
           {roomCode && (
             <span className="shrink-0 border-l border-border pl-2 font-mono text-xs text-muted-foreground">
               {roomCode}
+            </span>
+          )}
+          {isInnerVoice && (
+            <span className="shrink-0 rounded-[2px] border border-border bg-[#111114] px-2 py-0.5 font-mono text-xs text-muted-foreground">
+              เสียงในหัว
+            </span>
+          )}
+          {typeof playerHp === 'number' && (
+            <span
+              data-testid="player-hp-badge"
+              className={`shrink-0 rounded-[2px] border bg-[#111114] px-2 py-0.5 font-mono text-xs tabular-nums ${
+                playerHp <= 30
+                  ? 'border-red-700 text-red-300'
+                  : 'border-border text-zinc-200'
+              }`}
+            >
+              HP {playerHp}/{maxHp}
             </span>
           )}
           {narrativeFrame === 'diverged' && (

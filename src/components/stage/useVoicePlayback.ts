@@ -40,6 +40,12 @@ export function formatSpeakerLabel(
   speaker: SpeakerId
 ): string {
   if (
+    (blueprint as { innerVoiceMode?: boolean }).innerVoiceMode &&
+    speaker === 'narrator'
+  ) {
+    return 'เสียงในหัว';
+  }
+  if (
     speaker === 'narrator' &&
     blueprint.companionMode?.enabled &&
     blueprint.companionMode.name.trim()

@@ -1858,5 +1858,28 @@ describe('AI Director pure helpers and guardrails', () => {
     expect(demoRes.hpDeltaByPlayer?.Alice).toBe(-15);
     expect(demoRes.worldState?.playerHp?.Alice).toBe(85);
     expect(demoRes.choices.length).toBeGreaterThan(0);
+
+    // Zone-specific label override when sceneMap.currentNodeId differs from global locationLabel
+    const zoneState = createGameState({
+      ...innerBlueprint,
+      initialWorldState: {
+        ...innerBlueprint.initialWorldState,
+        location: 'er_room',
+        locationLabel: 'ห้อง ER',
+        sceneMap: {
+          currentNodeId: 'or_room_2',
+          nodes: [
+            { id: 'er_room', label: 'ห้อง ER', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+            { id: 'or_room_2', label: 'ห้องผ่าตัด 2', kind: 'room', status: 'discovered', gridX: 1, gridY: 0 },
+          ],
+          edges: [{ from: 'er_room', to: 'or_room_2' }],
+          items: [],
+        },
+      },
+    });
+    const zoneDemoRes = await generateNextTurn(innerBlueprint, zoneState, 'สำรวจรอบๆ');
+    expect(zoneDemoRes.segments[0].text).toContain('ห้องผ่าตัด 2');
+    expect(zoneDemoRes.segments[0].text).not.toContain('ห้อง ER');
+    expect(zoneDemoRes.choices[0].label).toContain('ห้องผ่าตัด 2');
   });
 });

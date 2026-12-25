@@ -1824,9 +1824,30 @@ export async function resolveRoomTurn(
       : [{ playerName: 'หมดเวลา', text: claimed.timeoutText! }];
 
   try {
+    const zoneNode = claimed.zoneNodeId
+      ? claimed.gameState.worldState.sceneMap?.nodes.find(
+          (n) => n.id === claimed.zoneNodeId
+        )
+      : undefined;
+    const effectiveGameState: GameState =
+      claimed.zoneNodeId && claimed.gameState.worldState.sceneMap
+        ? {
+            ...claimed.gameState,
+            worldState: {
+              ...claimed.gameState.worldState,
+              location: claimed.zoneNodeId,
+              ...(zoneNode?.label ? { locationLabel: zoneNode.label } : {}),
+              sceneMap: {
+                ...claimed.gameState.worldState.sceneMap,
+                currentNodeId: claimed.zoneNodeId,
+              },
+            },
+          }
+        : claimed.gameState;
+
     const turn = await generateNextTurn(
       claimed.blueprint,
-      claimed.gameState,
+      effectiveGameState,
       combinedInput,
       undefined,
       claimed.playerNames,

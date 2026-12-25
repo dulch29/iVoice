@@ -1069,6 +1069,11 @@ describe('multiplayer/room-store', () => {
         nodeId: 'zone_b',
       });
       expect(bobSubmit.autoResolved).toBe(true);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      const passedState = mockedGenerateNextTurn.mock.calls[0]?.[1];
+      expect(passedState?.worldState.location).toBe('zone_b');
+      expect(passedState?.worldState.locationLabel).toBe('ห้อง B');
+      expect(passedState?.worldState.sceneMap?.currentNodeId).toBe('zone_b');
 
       const bobView = await getRoom(bpRoom.code, bpP2.playerId);
       const aliceView = await getRoom(bpRoom.code, bpRoom.playerId);

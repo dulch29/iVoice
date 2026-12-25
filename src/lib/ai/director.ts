@@ -1564,11 +1564,16 @@ function buildGenericDemoTurn(
       ...(nextHpMap ? { playerHp: nextHpMap } : {}),
     };
 
+    const activeZoneLabel =
+      currentWorld.sceneMap?.nodes.find(
+        (n) => n.id === currentWorld.sceneMap?.currentNodeId
+      )?.label || currentWorld.locationLabel;
+
     const innerText = ended
-      ? `เสียงในหัวเงียบลงตรงหน้า... เวลาใน${currentWorld.locationLabel}หมดลงแล้ว ทุกอย่างจบลงที่นี่`
+      ? `เสียงในหัวเงียบลงตรงหน้า... เวลาใน${activeZoneLabel}หมดลงแล้ว ทุกอย่างจบลงที่นี่`
       : isHazard
-        ? `อย่าเพิ่งรีบร้อน! สัมผัสเมื่อกี้ทำให้คุณบาดเจ็บเล็กน้อยใน${currentWorld.locationLabel} — ตั้งสติแล้วดูทางเลือกตรงหน้าให้ดี`
-        : `เสียงในหัวกระซิบเบาๆ... คุณยังอยู่ลำพังใน${currentWorld.locationLabel} ลองชั่งใจว่าจะสำรวจต่อ เก็บของ หรือถอยตั้งหลักก่อน`;
+        ? `อย่าเพิ่งรีบร้อน! สัมผัสเมื่อกี้ทำให้คุณบาดเจ็บเล็กน้อยใน${activeZoneLabel} — ตั้งสติแล้วดูทางเลือกตรงหน้าให้ดี`
+        : `เสียงในหัวกระซิบเบาๆ... คุณยังอยู่ลำพังใน${activeZoneLabel} ลองชั่งใจว่าจะสำรวจต่อ เก็บของ หรือถอยตั้งหลักก่อน`;
 
     return {
       clockTime,
@@ -1594,7 +1599,7 @@ function buildGenericDemoTurn(
       choices: ended
         ? []
         : [
-            { id: 'c1', label: `สำรวจ${currentWorld.locationLabel}เงียบๆ` },
+            { id: 'c1', label: `สำรวจ${activeZoneLabel}เงียบๆ` },
             { id: 'c2', label: 'เก็บหลักฐานและตรวจสิ่งผิดปกติใกล้ตัว' },
             { id: 'c3', label: 'เตรียมถอยหรือหาทางไปยังจุดปลอดภัยถัดไป' },
           ],

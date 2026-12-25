@@ -170,6 +170,7 @@ export interface PlayableCastMember {
   startingNodeId: string;
   startingItems: string[];
   skill: PartySkill;
+  startingHp?: number;
   secretGoal?: CastSecretGoal;
   voiceSpeakerId?: SpeakerId;
 }
@@ -322,6 +323,9 @@ export interface WorldState {
   narrativeFrame?: NarrativeFrame;
   offScript?: OffScriptState;
   sceneMap?: SceneMapState;
+  /** Per-player HP map (clamped 0..maxHp). */
+  playerHp?: Record<string, number>;
+  maxHp?: number;
   /** Episode-specific failure counter (rubber plantation: wrong moves upstairs) */
   mistakes?: number;
 }
@@ -370,6 +374,7 @@ export interface DirectorTurnResponse {
     knight?: number;
   };
   newClues?: string[];
+  hpDeltaByPlayer?: Record<string, number>;
   segments: NarrationSegment[];
   choices: StoryChoice[];
   crisis?: CrisisEvent;
@@ -434,6 +439,8 @@ export interface StoryBlueprint {
   cast: Record<SpeakerId, CastMember>;
   playableCast?: PlayableCastMember[];
   npcs?: StoryNpc[];
+  /** Private per-player first-person inner-voice narration + zone Fog of War. */
+  innerVoiceMode?: boolean;
   beats: StoryBeat[];
   endings: StoryEnding[];
   openingTurn: DirectorTurnResponse;

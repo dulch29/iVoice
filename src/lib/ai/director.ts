@@ -896,6 +896,49 @@ export function buildFallbackClimaxCrisis(
   };
 }
 
+export const DEFAULT_MAX_HP = 100;
+export const MAX_DAMAGE_PER_TURN = 40;
+
+export function clampPlayerHpDelta(
+  currentHp: number,
+  delta: number,
+  maxHp = DEFAULT_MAX_HP
+): { nextHp: number; appliedDelta: number } {
+  const safeMax = Math.max(1, Math.round(maxHp));
+  const safeCurrent = Math.max(0, Math.min(safeMax, Math.round(currentHp)));
+  const rawDelta = Number.isFinite(delta) ? Math.round(delta) : 0;
+  // Never one-shot from full HP; cap single-turn damage at MAX_DAMAGE_PER_TURN (40).
+  const boundedDelta =
+    rawDelta < 0 ? Math.max(-MAX_DAMAGE_PER_TURN, rawDelta) : rawDelta;
+  const nextHp = Math.max(0, Math.min(safeMax, safeCurrent + boundedDelta));
+  return { nextHp, appliedDelta: nextHp - safeCurrent };
+}
+
+export function applyPlayerHpDeltas(
+  currentHpMap: Record<string, number> | undefined,
+  deltas: Record<string, number>,
+  maxHp = DEFAULT_MAX_HP
+): {
+  nextHpMap: Record<string, number>;
+  appliedDeltas: Record<string, number>;
+} {
+  const nextHpMap: Record<string, number> = { ...(currentHpMap ?? {}) };
+  const appliedDeltas: Record<string, number> = {};
+  for (const [playerKey, rawDelta] of Object.entries(deltas)) {
+    const current = nextHpMap[playerKey] ?? maxHp;
+    const { nextHp, appliedDelta } = clampPlayerHpDelta(
+      current,
+      rawDelta,
+      maxHp
+    );
+    nextHpMap[playerKey] = nextHp;
+    if (appliedDelta !== 0) {
+      appliedDeltas[playerKey] = appliedDelta;
+    }
+  }
+  return { nextHpMap, appliedDeltas };
+}
+
 export function applyWorldStateUpdate(
   current: WorldState,
   update: WorldStateUpdate,
@@ -972,6 +1015,8 @@ export function applyWorldStateUpdate(
     narrativeFrame: nextFrame,
     ...(nextOffScript ? { offScript: nextOffScript } : {}),
     ...(current.sceneMap ? { sceneMap: current.sceneMap } : {}),
+    ...(current.playerHp ? { playerHp: current.playerHp } : {}),
+    ...(current.maxHp !== undefined ? { maxHp: current.maxHp } : {}),
     ...(current.mistakes !== undefined ? { mistakes: current.mistakes } : {}),
   };
 }
@@ -1198,9 +1243,18 @@ export function buildDirectorSystemPrompt(
 - **กติกาการเผชิญหน้าตามของติดตัว (Inventory-Gated Encounters):** ตรวจสอบ \`worldState.inventory\` และ \`sceneMap.items\` ทุกครั้งเมื่อเผชิญผี/สัตว์ประหลาด/ภัยคุกคาม — หากผู้เล่นมีไอเทมแก้ทางที่เกี่ยวข้อง ให้ปลดล็อกทางโต้กลับที่ได้ผลจริง; หากยังไม่มีไอเทมแก้ทาง ห้ามสั่งตายทันทีแบบไม่ยุติธรรมในเทิร์นแรก แต่ให้บีบให้ผู้เล่นหลบหนี ถอยตั้งหลัก หรือหาของแก้ทางในฉากแทน${companionCoopSynergy}\n`
     : '';
 
-  const narratorRule1Clause = companion
-    ? `ให้ **${companion.name}** (\`narrator\`) เล่าเหตุการณ์สดๆ เคียงข้างผู้เล่นตามโหมดคู่หูด้านบน (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`
-    : `ใช้ \`narrator\` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์นเพื่อบรรยายสัมผัสตรงหน้าแบบ "คุณ..." (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`;
+  const innerVoiceBlock = blueprint.innerVoiceMode
+    ? `\nโหมดเสียงในหัวส่วนตัว (PRIVATE INNER-VOICE MODE — "เสียงในหัว"):
+- **พูดกับผู้เล่นคนนี้คนเดียวเท่านั้น:** ท่อน \`speaker: 'narrator'\` คือ **เสียงในหัว** มุมมองบุคคลที่ 1 ที่ดังอยู่ในความคิดของผู้เล่นในโซนนี้เท่านั้น (ห้ามบรรยายเหมือนผู้ประกาศหรือเล่าเหตุการณ์ของผู้เล่นในโซนอื่น)
+- **ห้ามเปิดเผยโซนอื่น (Fog of War):** ห้ามเอ่ยถึงตำแหน่ง การกระทำ หรือเบาะแสของผู้เล่นที่อยู่คนละห้อง/โซนเด็ดขาด
+- **กระชับและช่วยตัดสินใจ:** สรุปสัมผัสตรงหน้าสั้นๆ แล้วชี้นำทางเลือกที่เป็นไปได้จริงอย่างตรงไปตรงมา (1–2 ประโยค) พร้อมประเมินความเสี่ยงต่อ HP ของผู้เล่นอย่างยุติธรรม (ห้ามสั่งตายทีเดียวจาก HP เต็ม)\n`
+    : '';
+
+  const narratorRule1Clause = blueprint.innerVoiceMode
+    ? `ให้ **เสียงในหัว** (\`narrator\`) พูดกับผู้เล่นคนนี้คนเดียวในมุมมองบุคคลที่ 1 แบบกระชับ ตรงหน้า และห้ามกล่าวถึงเหตุการณ์ในโซนอื่น`
+    : companion
+      ? `ให้ **${companion.name}** (\`narrator\`) เล่าเหตุการณ์สดๆ เคียงข้างผู้เล่นตามโหมดคู่หูด้านบน (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`
+      : `ใช้ \`narrator\` ได้ไม่เกิน 1 ท่อนสั้นๆ ต่อเทิร์นเพื่อบรรยายสัมผัสตรงหน้าแบบ "คุณ..." (ห้ามสรุปเรื่องเหมือนคนนอกดูหนัง)`;
 
   const roleHeader = isCasual
     ? `คุณคือ **AI Game Master + นักเขียนบทเกมเสียงภาษาไทย** ของเกม "${blueprint.title}" (โทนสนุก ลื่นไหล เป็นธรรมชาติเหมือนคนไทยคุยกันจริง)`
@@ -1225,7 +1279,7 @@ export function buildDirectorSystemPrompt(
 
 ฉากและบริบท:
 ${blueprint.setting}
-${designContractBlock}${companionBlock}${beatBlock}
+${designContractBlock}${companionBlock}${innerVoiceBlock}${beatBlock}
 ${blueprint.truthSheet}
 
 ${storyDesignRules}
@@ -1489,6 +1543,69 @@ function buildGenericDemoTurn(
     (clue) => !state.cluesFound.includes(clue)
   );
   const newClues = !ended && nextClue ? [nextClue] : [];
+
+  if (blueprint.innerVoiceMode) {
+    const isHazard =
+      /ชน|ปะทะ|กับดัก|โจมตี|วิ่งฝ่า|พัง|กระโดด|ระเบิด|ไฟดูด/.test(playerInput);
+    const maxHp = currentWorld.maxHp ?? DEFAULT_MAX_HP;
+    const rawDeltas: Record<string, number> = {};
+    if (isHazard && currentWorld.playerHp) {
+      for (const playerKey of Object.keys(currentWorld.playerHp)) {
+        rawDeltas[playerKey] = -15;
+      }
+    }
+    const { nextHpMap, appliedDeltas } =
+      Object.keys(rawDeltas).length > 0
+        ? applyPlayerHpDeltas(currentWorld.playerHp, rawDeltas, maxHp)
+        : { nextHpMap: currentWorld.playerHp, appliedDeltas: {} };
+
+    const innerVoiceWorld: WorldState = {
+      ...nextWorld,
+      ...(nextHpMap ? { playerHp: nextHpMap } : {}),
+    };
+
+    const innerText = ended
+      ? `เสียงในหัวเงียบลงตรงหน้า... เวลาใน${currentWorld.locationLabel}หมดลงแล้ว ทุกอย่างจบลงที่นี่`
+      : isHazard
+        ? `อย่าเพิ่งรีบร้อน! สัมผัสเมื่อกี้ทำให้คุณบาดเจ็บเล็กน้อยใน${currentWorld.locationLabel} — ตั้งสติแล้วดูทางเลือกตรงหน้าให้ดี`
+        : `เสียงในหัวกระซิบเบาๆ... คุณยังอยู่ลำพังใน${currentWorld.locationLabel} ลองชั่งใจว่าจะสำรวจต่อ เก็บของ หรือถอยตั้งหลักก่อน`;
+
+    return {
+      clockTime,
+      currentBeat,
+      tensionDelta: isHazard ? 16 : 10,
+      newClues,
+      ...(Object.keys(appliedDeltas).length > 0
+        ? { hpDeltaByPlayer: appliedDeltas }
+        : {}),
+      segments: [
+        {
+          speaker: 'narrator',
+          mood: ended ? 'eerie' : isHazard ? 'panic' : 'whisper',
+          deliveryNote: 'เสียงในหัวกระซิบใกล้หู กระชับ',
+          text: innerText,
+          spokenText: ended
+            ? `[pauses] ${innerText}`
+            : `[whispers] ${innerText}`,
+          pauseMs: 420,
+          sfx: ended ? 'ending_sting_dark' : isHazard ? 'heartbeat_spike' : 'whisper_sting',
+        },
+      ],
+      choices: ended
+        ? []
+        : [
+            { id: 'c1', label: `สำรวจ${currentWorld.locationLabel}เงียบๆ` },
+            { id: 'c2', label: 'เก็บหลักฐานและตรวจสิ่งผิดปกติใกล้ตัว' },
+            { id: 'c3', label: 'เตรียมถอยหรือหาทางไปยังจุดปลอดภัยถัดไป' },
+          ],
+      worldState: innerVoiceWorld,
+      ended,
+      endingId: chosenEnding?.id,
+      endingTitle: chosenEnding?.title,
+      endingSummary: chosenEnding?.conditionSummary,
+      mode: 'demo',
+    };
+  }
 
   const beatNarration: Record<
     number,

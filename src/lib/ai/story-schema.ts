@@ -221,6 +221,8 @@ export const WorldStateSchema = z.object({
   narrativeFrame: NarrativeFrameSchema.optional(),
   offScript: OffScriptStateSchema.optional(),
   sceneMap: SceneMapStateSchema.optional(),
+  playerHp: z.record(z.string(), z.number().int().min(0).max(200)).optional(),
+  maxHp: z.number().int().min(1).max(200).optional(),
   mistakes: z.number().int().min(0).max(10).optional(),
 });
 
@@ -265,6 +267,7 @@ export const DirectorTurnResponseSchema = z.object({
     })
     .optional(),
   newClues: z.array(z.string()).optional(),
+  hpDeltaByPlayer: z.record(z.string(), z.number()).optional(),
   segments: z.array(SegmentSchema).min(1).max(4),
   choices: z.array(
     z.object({
@@ -309,6 +312,7 @@ export const PlayableCastMemberSchema = z.object({
   startingNodeId: z.string().min(1).max(80),
   startingItems: z.array(z.string().max(120)).max(8),
   skill: PartySkillSchema,
+  startingHp: z.number().int().min(1).max(200).optional(),
   secretGoal: z
     .object({
       id: z.string().min(1).max(80),
@@ -355,6 +359,7 @@ export const StoryBlueprintSchema = z.object({
   initialWorldState: WorldStateSchema,
   playableCast: z.array(PlayableCastMemberSchema).max(6).optional(),
   npcs: z.array(StoryNpcSchema).max(6).optional(),
+  innerVoiceMode: z.boolean().optional(),
   cast: z.object({
     narrator: CastMemberSchema,
     mint: CastMemberSchema,

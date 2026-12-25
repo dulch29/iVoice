@@ -7,7 +7,11 @@ import {
   head as blobHead,
   put as blobPut,
 } from '@vercel/blob';
-import { generateNextTurn } from '@/lib/ai/director';
+import {
+  applyPlayerHpDeltas,
+  DEFAULT_MAX_HP,
+  generateNextTurn,
+} from '@/lib/ai/director';
 import { generateShowrunnerNote } from '@/lib/ai/showrunner';
 import { defaultStanceFor } from '@/lib/story/action-normalizer';
 import { advanceBotCastMembers } from '@/lib/story/bot-simulator';
@@ -1014,6 +1018,58 @@ function toPublicView(
   const publicCurrentTurn: DirectorTurnResponse = { ...room.currentTurn };
   delete publicCurrentTurn.secretWhisper;
 
+  const rawSelfZone = self ? resolvePlayerZoneId(room, self) : null;
+  const selfZoneNodeId: string | null =
+    rawSelfZone && rawSelfZone !== 'global' ? rawSelfZone : null;
+  const maxHp = room.gameState.worldState.maxHp ?? DEFAULT_MAX_HP;
+  const selfHp = self
+    ? (room.playerHp?.[self.id] ?? maxHp)
+    : undefined;
+  const selfAlive = selfHp !== undefined ? selfHp > 0 : undefined;
+  const publicPlayerHp: Record<string, number> | undefined = room.playerHp
+    ? Object.fromEntries(
+        room.players.map((p) => [p.publicId, room.playerHp?.[p.id] ?? maxHp])
+      )
+    : undefined;
+
+  let viewerCurrentTurn: DirectorTurnResponse = publicCurrentTurn;
+  let viewerTranscript: RoomTranscriptEntry[] = room.transcript;
+  let viewerGameState: GameState = room.gameState;
+  let selfTurnVersion: number | undefined = self
+    ? (room.zoneTurnVersions?.[rawSelfZone || 'global'] ?? room.turnVersion)
+    : undefined;
+
+  if (room.blueprint.innerVoiceMode && self) {
+    const viewerZoneKey = rawSelfZone || 'global';
+    const zoneTurn = room.zoneTurns?.[viewerZoneKey];
+    if (zoneTurn) {
+      viewerCurrentTurn = { ...zoneTurn };
+      delete viewerCurrentTurn.secretWhisper;
+    }
+    viewerTranscript = room.zoneTranscripts?.[viewerZoneKey] ?? [];
+    selfTurnVersion = room.zoneTurnVersions?.[viewerZoneKey] ?? 1;
+
+    const sceneMap = room.gameState.worldState.sceneMap;
+    if (sceneMap?.playerPositions) {
+      const filteredPositions: Record<string, string> = {};
+      for (const [key, nodeId] of Object.entries(sceneMap.playerPositions)) {
+        if (nodeId === viewerZoneKey) {
+          filteredPositions[key] = nodeId;
+        }
+      }
+      viewerGameState = {
+        ...room.gameState,
+        worldState: {
+          ...room.gameState.worldState,
+          sceneMap: {
+            ...sceneMap,
+            playerPositions: filteredPositions,
+          },
+        },
+      };
+    }
+  }
+
   const publicBlueprint: StoryBlueprint = {
     ...room.blueprint,
     truthSheet: '',
@@ -1068,6 +1124,10 @@ function toPublicView(
       ? room.castAssignments?.find((a) => a.playerId === self.id)?.castId ??
         null
       : null,
+    ...(selfHp !== undefined ? { selfHp, selfMaxHp: maxHp, selfAlive } : {}),
+    selfZoneNodeId,
+    ...(selfTurnVersion !== undefined ? { selfTurnVersion } : {}),
+    ...(publicPlayerHp ? { playerHp: publicPlayerHp } : {}),
     selfHasSubmitted: Boolean(selfPending),
     selfSubmittedText: selfPending?.text ?? null,
     readyCount: Object.keys(room.pendingActions).length,
@@ -1077,7 +1137,7 @@ function toPublicView(
     selfLobbyReady: Boolean(self && room.lobbyReadyIds?.[self.id]),
     totalPlayers: room.players.length,
     turnVersion: room.turnVersion,
-    gameState: room.gameState,
+    gameState: viewerGameState,
     peakTension: room.peakTension ?? room.gameState.tension,
     selfSecretWhisper,
     selfSecretRole,
@@ -1089,10 +1149,10 @@ function toPublicView(
     revealedRoles,
     voteVerdict,
     actionTimeline,
-    currentTurn: publicCurrentTurn,
+    currentTurn: viewerCurrentTurn,
     pendingActionSummaries: getPendingActionSummaries(room),
     lastTurnActions: room.lastTurnActions,
-    transcript: room.transcript,
+    transcript: viewerTranscript,
     ...(room.castAssignments ? { castAssignments: room.castAssignments } : {}),
     ...(room.pendingActionsByZone
       ? { pendingActionsByZone: getPendingActionSummariesByZone(room) }
@@ -1359,12 +1419,46 @@ function applyStartRoom(room: MultiplayerRoom, now: number): void {
   room.lastPvpVerdict = null;
   room.npcTurnsUsed = {};
   room.zoneTurnVersions = {};
+  room.zoneTurns = {};
+  room.zoneTranscripts = {};
+
+  const maxHp = room.gameState.worldState.maxHp ?? DEFAULT_MAX_HP;
+  const initialPlayerHp: Record<string, number> = {};
+  for (const p of room.players) {
+    const assignment = room.castAssignments?.find((a) => a.playerId === p.id);
+    const castMember = assignment
+      ? room.blueprint.playableCast?.find((c) => c.id === assignment.castId)
+      : undefined;
+    const rawStartHp = castMember?.startingHp ?? maxHp;
+    initialPlayerHp[p.id] = Math.max(0, Math.min(maxHp, Math.round(rawStartHp)));
+  }
+  room.playerHp = initialPlayerHp;
+
   room.lastTurnActions = [];
   room.transcript = segmentsToTranscript(
     room.blueprint,
     room.currentTurn,
     1
   ).slice(-MAX_TRANSCRIPT_ENTRIES);
+
+  if (room.blueprint.innerVoiceMode) {
+    for (const p of room.players) {
+      const zoneId = resolvePlayerZoneId(room, p);
+      if (!room.zoneTurns[zoneId]) {
+        room.zoneTurns[zoneId] = { ...room.currentTurn };
+      }
+      if (!room.zoneTranscripts[zoneId]) {
+        room.zoneTranscripts[zoneId] = segmentsToTranscript(
+          room.blueprint,
+          room.currentTurn,
+          1
+        ).slice(-MAX_TRANSCRIPT_ENTRIES);
+      }
+      if (room.zoneTurnVersions[zoneId] === undefined) {
+        room.zoneTurnVersions[zoneId] = 1;
+      }
+    }
+  }
   room.updatedAt = now;
 }
 
@@ -1802,6 +1896,34 @@ export async function resolveRoomTurn(
       const sanitizedTurn: DirectorTurnResponse = { ...turn };
       delete sanitizedTurn.secretWhisper;
 
+      if (turn.hpDeltaByPlayer && Object.keys(turn.hpDeltaByPlayer).length > 0) {
+        const maxHp = updatedState.worldState.maxHp ?? DEFAULT_MAX_HP;
+        const deltasByPlayerId: Record<string, number> = {};
+        for (const [key, delta] of Object.entries(turn.hpDeltaByPlayer)) {
+          const norm = key.trim().toLowerCase();
+          const matched = room.players.find(
+            (p) =>
+              p.id === key ||
+              p.publicId === key ||
+              p.name.trim().toLowerCase() === norm
+          );
+          if (matched) {
+            deltasByPlayerId[matched.id] = delta;
+          }
+        }
+        if (Object.keys(deltasByPlayerId).length > 0) {
+          const { nextHpMap } = applyPlayerHpDeltas(
+            room.playerHp,
+            deltasByPlayerId,
+            maxHp
+          );
+          room.playerHp = nextHpMap;
+          updatedState.worldState.playerHp = Object.fromEntries(
+            room.players.map((p) => [p.name, nextHpMap[p.id] ?? maxHp])
+          );
+        }
+      }
+
       room.peakTension = Math.max(
         room.peakTension ?? room.gameState.tension,
         updatedState.tension
@@ -1810,6 +1932,13 @@ export async function resolveRoomTurn(
       room.gameState = updatedState;
       room.currentTurn = sanitizedTurn;
       room.turnVersion = nextVersion;
+      const targetZoneId =
+        claimed.zoneNodeId ??
+        (room.blueprint.innerVoiceMode
+          ? (claimed.submittedActions[0]?.nodeId ??
+              room.gameState.worldState.sceneMap?.currentNodeId ??
+              'global')
+          : undefined);
       if (claimed.zoneNodeId) {
         const resolvedIds = new Set(
           claimed.submittedActions.map((a) => a.playerId)
@@ -1820,12 +1949,37 @@ export async function resolveRoomTurn(
         if (room.pendingActionsByZone) {
           delete room.pendingActionsByZone[claimed.zoneNodeId];
         }
-        const zoneVersions = (room.zoneTurnVersions ??= {});
-        zoneVersions[claimed.zoneNodeId] =
-          (zoneVersions[claimed.zoneNodeId] ?? 0) + 1;
       } else {
         room.pendingActions = {};
         room.pendingActionsByZone = {};
+      }
+      if (targetZoneId) {
+        const zoneVersions = (room.zoneTurnVersions ??= {});
+        const nextZoneVersion = (zoneVersions[targetZoneId] ?? 0) + 1;
+        zoneVersions[targetZoneId] = nextZoneVersion;
+        const zoneTurns = (room.zoneTurns ??= {});
+        zoneTurns[targetZoneId] = sanitizedTurn;
+        const zoneTranscripts = (room.zoneTranscripts ??= {});
+        const prevZoneTx = zoneTranscripts[targetZoneId] ?? [];
+        const zonePlayerEntries: RoomTranscriptEntry[] = actionSummaries.map(
+          (a, idx) => ({
+            id: `z-${targetZoneId}-v${nextZoneVersion}-p${idx}-${Date.now()}`,
+            speakerLabel: a.playerName,
+            text: a.text,
+            isPlayer: true,
+            turnVersion: nextZoneVersion,
+          })
+        );
+        const zoneDirectorEntries = segmentsToTranscript(
+          room.blueprint,
+          turn,
+          nextZoneVersion
+        );
+        zoneTranscripts[targetZoneId] = [
+          ...prevZoneTx,
+          ...zonePlayerEntries,
+          ...zoneDirectorEntries,
+        ].slice(-MAX_TRANSCRIPT_ENTRIES);
       }
       room.lastTurnActions = actionSummaries;
       room.actionTimeline = [

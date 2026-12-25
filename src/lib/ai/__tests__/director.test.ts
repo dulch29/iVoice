@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyPostLlmStateGuard,
+  applyPlayerHpDeltas,
   applyWorldStateUpdate,
   buildDirectorSystemPrompt,
   buildFallbackClimaxCrisis,
   buildForcedTimeoutSegment,
   buildPacingDirective,
   buildSafeEndingSummary,
+  clampPlayerHpDelta,
   computeBeatFromMinutesLeft,
   computeEnforcedTensionDelta,
   extractFirstSegmentFromPartialJson,
@@ -1809,5 +1811,52 @@ describe('AI Director pure helpers and guardrails', () => {
 
     expect(horrorPrompt).not.toContain('เป็นธรรมชาติมาก่อน');
     expect(horrorPrompt).not.toContain('จังหวะมีมอนิเมะ');
+  });
+
+  it('clamps player HP deltas safely (0..100, max -40 per turn, never one-shot from 100)', () => {
+    expect(clampPlayerHpDelta(100, -999)).toEqual({
+      nextHp: 60,
+      appliedDelta: -40,
+    });
+    expect(clampPlayerHpDelta(25, -40)).toEqual({
+      nextHp: 0,
+      appliedDelta: -25,
+    });
+    expect(clampPlayerHpDelta(85, 50)).toEqual({
+      nextHp: 100,
+      appliedDelta: 15,
+    });
+
+    const batch = applyPlayerHpDeltas({ p1: 100, p2: 30 }, { p1: -80, p2: -35 });
+    expect(batch.nextHpMap).toEqual({ p1: 60, p2: 0 });
+    expect(batch.appliedDeltas).toEqual({ p1: -40, p2: -30 });
+  });
+
+  it('injects private first-person innerVoiceMode guidance and supports Zero-Key Demo Mode', async () => {
+    const innerBlueprint: StoryBlueprint = {
+      ...CLUBROOM_404_BLUEPRINT,
+      id: 'inner-voice-test',
+      title: 'Ward Zero',
+      innerVoiceMode: true,
+      initialWorldState: {
+        ...CLUBROOM_404_BLUEPRINT.initialWorldState,
+        maxHp: 100,
+        playerHp: { Alice: 100 },
+      },
+    };
+
+    const prompt = buildDirectorSystemPrompt(innerBlueprint, ['Alice', 'Bob'], 1);
+    expect(prompt).toContain('เสียงในหัว');
+    expect(prompt).toContain('Fog of War');
+    expect(prompt).toContain('ห้ามเอ่ยถึงตำแหน่ง');
+
+    delete process.env.GEMINI_API_KEY;
+    const state = createGameState(innerBlueprint);
+    const demoRes = await generateNextTurn(innerBlueprint, state, 'วิ่งฝ่ากับดักไปข้างหน้า');
+    expect(demoRes.mode).toBe('demo');
+    expect(demoRes.segments[0].speaker).toBe('narrator');
+    expect(demoRes.hpDeltaByPlayer?.Alice).toBe(-15);
+    expect(demoRes.worldState?.playerHp?.Alice).toBe(85);
+    expect(demoRes.choices.length).toBeGreaterThan(0);
   });
 });

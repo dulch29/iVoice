@@ -117,6 +117,12 @@ export interface MultiplayerRoom {
   npcTurnsUsed?: Record<string, number>;
   /** Per-zone turn version counters for split-party independent clocks. */
   zoneTurnVersions?: Record<string, number>;
+  /** Per-zone private Director turns keyed by nodeId (innerVoiceMode). */
+  zoneTurns?: Record<string, DirectorTurnResponse>;
+  /** Per-zone private transcripts keyed by nodeId (innerVoiceMode). */
+  zoneTranscripts?: Record<string, RoomTranscriptEntry[]>;
+  /** Per-player HP keyed by player.id (server-side source of truth). */
+  playerHp?: Record<string, number>;
   turnVersion: number;
   pendingActions: Record<string, PendingAction>;
   lastTurnActions: RoomActionSummary[];
@@ -150,6 +156,12 @@ export interface RoomPublicView {
   isHost: boolean;
   selfPublicId: string | null;
   selfCastId?: string | null;
+  selfHp?: number;
+  selfMaxHp?: number;
+  selfAlive?: boolean;
+  selfZoneNodeId?: string | null;
+  selfTurnVersion?: number;
+  playerHp?: Record<string, number>;
   selfHasSubmitted: boolean;
   selfSubmittedText: string | null;
   readyCount: number;

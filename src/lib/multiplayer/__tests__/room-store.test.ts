@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DirectorTurnResponse } from '@/stories/types';
 
-vi.mock('@/lib/ai/director', () => ({
-  generateNextTurn: vi.fn(),
-}));
+vi.mock('@/lib/ai/director', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/ai/director')>();
+  return {
+    ...actual,
+    generateNextTurn: vi.fn(),
+  };
+});
 
 vi.mock('@/lib/ai/showrunner', () => ({
   generateShowrunnerNote: vi.fn().mockResolvedValue(null),
@@ -971,6 +975,170 @@ describe('multiplayer/room-store', () => {
         turnsUsed: 2,
         maxTurns: 2,
       });
+    });
+  });
+
+  describe('innerVoiceMode private zone isolation & per-player HP', () => {
+    function makeInnerVoiceBlueprint(): StoryBlueprint {
+      return {
+        ...CLUBROOM_404_BLUEPRINT,
+        id: 'ward-zero-test',
+        title: 'Ward Zero Test',
+        innerVoiceMode: true,
+        initialWorldState: {
+          ...CLUBROOM_404_BLUEPRINT.initialWorldState,
+          maxHp: 100,
+          sceneMap: {
+            currentNodeId: 'zone_a',
+            nodes: [
+              { id: 'zone_a', label: 'โถง A', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+              { id: 'zone_b', label: 'ห้อง B', kind: 'room', status: 'discovered', gridX: 1, gridY: 0 },
+            ],
+            edges: [{ from: 'zone_a', to: 'zone_b' }],
+            items: [],
+          },
+        },
+        playableCast: [
+          {
+            id: 'cast_a',
+            name: 'เอก',
+            title: 'ผู้รอดชีวิต A',
+            personality: 'ระวังตัว',
+            archetype: 'cautious',
+            startingNodeId: 'zone_a',
+            startingItems: [],
+            startingHp: 90,
+            skill: { id: 's1', title: 'สังเกต', bonusHint: '+1', keywords: ['ตรวจ'] },
+          },
+          {
+            id: 'cast_b',
+            name: 'บี',
+            title: 'ผู้รอดชีวิต B',
+            personality: 'ใจกล้า',
+            archetype: 'bold',
+            startingNodeId: 'zone_b',
+            startingItems: [],
+            startingHp: 100,
+            skill: { id: 's2', title: 'ลุย', bonusHint: '+1', keywords: ['วิ่ง'] },
+          },
+          {
+            id: 'cast_a2',
+            name: 'ซี',
+            title: 'ผู้รอดชีวิต C',
+            personality: 'วางแผน',
+            archetype: 'planner',
+            startingNodeId: 'zone_a',
+            startingItems: [],
+            skill: { id: 's3', title: 'วางแผน', bonusHint: '+1', keywords: ['แผน'] },
+          },
+        ],
+      };
+    }
+
+    it('isolates currentTurn, transcript, selfTurnVersion, and playerPositions per zone when innerVoiceMode is true', async () => {
+      const bp = makeInnerVoiceBlueprint();
+      const bpRoom = await createRoom({
+        hostName: 'Alice',
+        storyId: bp.id,
+        customBlueprint: bp,
+      });
+      const bpP2 = await joinRoom(bpRoom.code, 'Bob');
+      const bpP3 = await joinRoom(bpRoom.code, 'Carol');
+      await selectCastMember(bpRoom.code, bpRoom.playerId, 'cast_a');
+      await selectCastMember(bpRoom.code, bpP2.playerId, 'cast_b');
+      await selectCastMember(bpRoom.code, bpP3.playerId, 'cast_a2');
+      await startRoom(bpRoom.code, bpRoom.playerId);
+
+      mockedGenerateNextTurn.mockResolvedValueOnce(
+        makeTurn({
+          segments: [
+            {
+              speaker: 'narrator',
+              mood: 'whisper',
+              deliveryNote: 'กระซิบ',
+              text: 'เสียงลับในห้อง B เท่านั้น',
+              pauseMs: 400,
+            },
+          ],
+          hpDeltaByPlayer: { Bob: -30 },
+        })
+      );
+
+      // Bob is alone in zone_b -> submitting auto-resolves zone_b
+      const bobSubmit = await submitRoomAction(bpRoom.code, bpP2.playerId, 'แอบส่องประตูห้อง B', {
+        nodeId: 'zone_b',
+      });
+      expect(bobSubmit.autoResolved).toBe(true);
+
+      const bobView = await getRoom(bpRoom.code, bpP2.playerId);
+      const aliceView = await getRoom(bpRoom.code, bpRoom.playerId);
+
+      // Bob sees zone_b's private inner voice turn & version bump
+      expect(bobView!.selfZoneNodeId).toBe('zone_b');
+      expect(bobView!.selfTurnVersion).toBe(2);
+      expect(bobView!.currentTurn.segments[0].text).toBe('เสียงลับในห้อง B เท่านั้น');
+      expect(bobView!.transcript.some((e) => e.text === 'เสียงลับในห้อง B เท่านั้น')).toBe(true);
+      expect(bobView!.selfHp).toBe(70);
+      expect(bobView!.selfAlive).toBe(true);
+
+      // Alice in zone_a NEVER sees zone_b's turn, transcript, or Bob's position
+      expect(aliceView!.selfZoneNodeId).toBe('zone_a');
+      expect(aliceView!.selfTurnVersion).toBe(1);
+      expect(aliceView!.currentTurn.segments[0].text).not.toBe('เสียงลับในห้อง B เท่านั้น');
+      expect(aliceView!.transcript.some((e) => e.text === 'เสียงลับในห้อง B เท่านั้น')).toBe(false);
+      expect(aliceView!.selfHp).toBe(90);
+
+      // Fog of War: Alice sees Alice & Carol (same zone_a) but NOT Bob (zone_b)
+      const aliceVisiblePositions = aliceView!.gameState.worldState.sceneMap?.playerPositions ?? {};
+      expect(aliceVisiblePositions['Alice']).toBe('zone_a');
+      expect(aliceVisiblePositions['Carol']).toBe('zone_a');
+      expect(aliceVisiblePositions['Bob']).toBeUndefined();
+
+      const bobVisiblePositions = bobView!.gameState.worldState.sceneMap?.playerPositions ?? {};
+      expect(bobVisiblePositions['Bob']).toBe('zone_b');
+      expect(bobVisiblePositions['Alice']).toBeUndefined();
+      expect(bobVisiblePositions['Carol']).toBeUndefined();
+    });
+
+    it('initializes playerHp from startingHp ?? 100, clamps single-turn damage to -40, and sets selfAlive false at 0', async () => {
+      const bp = makeInnerVoiceBlueprint();
+      const bpRoom = await createRoom({
+        hostName: 'Alice',
+        storyId: bp.id,
+        customBlueprint: bp,
+      });
+      const bpP2 = await joinRoom(bpRoom.code, 'Bob');
+      await selectCastMember(bpRoom.code, bpRoom.playerId, 'cast_a'); // startingHp: 90
+      await selectCastMember(bpRoom.code, bpP2.playerId, 'cast_b'); // startingHp: 100
+      await startRoom(bpRoom.code, bpRoom.playerId);
+
+      // Attempt lethal one-shot (-999) from 100 HP -> clamped to -40 -> HP 60
+      mockedGenerateNextTurn.mockResolvedValueOnce(
+        makeTurn({ hpDeltaByPlayer: { Bob: -999 } })
+      );
+      await submitRoomAction(bpRoom.code, bpP2.playerId, 'ชนกับดัก', { nodeId: 'zone_b' });
+      let bobView = await getRoom(bpRoom.code, bpP2.playerId);
+      expect(bobView!.selfHp).toBe(60);
+      expect(bobView!.selfMaxHp).toBe(100);
+      expect(bobView!.selfAlive).toBe(true);
+
+      // Second hit -40 -> HP 20
+      mockedGenerateNextTurn.mockResolvedValueOnce(
+        makeTurn({ hpDeltaByPlayer: { Bob: -40 } })
+      );
+      await submitRoomAction(bpRoom.code, bpP2.playerId, 'โดนซ้ำ', { nodeId: 'zone_b' });
+      bobView = await getRoom(bpRoom.code, bpP2.playerId);
+      expect(bobView!.selfHp).toBe(20);
+      expect(bobView!.selfAlive).toBe(true);
+
+      // Third hit -40 -> HP clamped at 0 -> selfAlive: false
+      mockedGenerateNextTurn.mockResolvedValueOnce(
+        makeTurn({ hpDeltaByPlayer: { Bob: -40 } })
+      );
+      await submitRoomAction(bpRoom.code, bpP2.playerId, 'โดนปิดฉาก', { nodeId: 'zone_b' });
+      bobView = await getRoom(bpRoom.code, bpP2.playerId);
+      expect(bobView!.selfHp).toBe(0);
+      expect(bobView!.selfAlive).toBe(false);
     });
   });
 });

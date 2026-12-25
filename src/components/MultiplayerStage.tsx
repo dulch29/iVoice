@@ -60,10 +60,6 @@ type RoomWithStageExtension = RoomPublicView & {
   castAssignments?: CastAssignment[];
   selfCastId?: string | null;
   activeClashes?: Record<string, PvpClashState>;
-  selfHp?: number;
-  selfMaxHp?: number;
-  selfAlive?: boolean;
-  selfTurnVersion?: number;
 };
 
 const MAX_INPUT_LENGTH = 500;

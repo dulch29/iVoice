@@ -39,10 +39,7 @@ export function formatSpeakerLabel(
   blueprint: StoryBlueprint,
   speaker: SpeakerId
 ): string {
-  if (
-    (blueprint as { innerVoiceMode?: boolean }).innerVoiceMode &&
-    speaker === 'narrator'
-  ) {
+  if (blueprint.innerVoiceMode && speaker === 'narrator') {
     return 'เสียงในหัว';
   }
   if (

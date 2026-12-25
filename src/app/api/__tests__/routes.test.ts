@@ -18,9 +18,13 @@ vi.mock('@/lib/ai/tts', () => ({
   isOpenAiTtsConfigured: vi.fn(() => false),
 }));
 
-vi.mock('@/lib/ai/director', () => ({
-  generateNextTurn: vi.fn(),
-}));
+vi.mock('@/lib/ai/director', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/ai/director')>();
+  return {
+    ...actual,
+    generateNextTurn: vi.fn(),
+  };
+});
 
 import {
   prewarmFirstSegmentTts,

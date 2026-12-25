@@ -1,9 +1,4 @@
-import type { PlayableCastMember, StoryBlueprint, WorldState } from './types';
-
-type WardZeroBlueprint = StoryBlueprint & {
-  innerVoiceMode: boolean;
-  playableCast: Array<PlayableCastMember & { startingHp?: number }>;
-};
+import type { StoryBlueprint, WorldState } from './types';
 
 export const WARD_ZERO_GOAL_NODE = 'ambulance_bay';
 
@@ -181,7 +176,7 @@ export const INITIAL_WARD_ZERO_WORLD_STATE: WorldState = {
   },
 };
 
-const WARD_ZERO_DATA: WardZeroBlueprint = {
+export const WARD_ZERO_BLUEPRINT: StoryBlueprint = {
   id: 'ward-zero',
   title: 'โรงพยาบาลร้างหลังอุบัติเหตุ',
   subtitle: 'Ward Zero · แยกกันตื่นคนละห้อง · เสียงในหัวนำทาง',
@@ -478,5 +473,3 @@ const WARD_ZERO_DATA: WardZeroBlueprint = {
     mode: 'demo',
   },
 };
-
-export const WARD_ZERO_BLUEPRINT: StoryBlueprint = WARD_ZERO_DATA;

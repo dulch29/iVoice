@@ -4,6 +4,7 @@ import { HIGHWAY_2AM_BLUEPRINT } from './highway-2am';
 import { RUBBER_PLANTATION_BLUEPRINT } from './rubber-plantation';
 import { SIGNAL_LOCKDOWN_BLUEPRINT } from './signal-lockdown';
 import { VAULT_B2_BLUEPRINT } from './vault-b2';
+import { WARD_ZERO_BLUEPRINT } from './ward-zero';
 import type { SceneMapState, StoryBlueprint, StoryTheme } from './types';
 
 export const DEFAULT_STORY_ID = RUBBER_PLANTATION_BLUEPRINT.id;
@@ -15,6 +16,7 @@ export const STORIES: Record<string, StoryBlueprint> = {
   [APARTMENT_904_BLUEPRINT.id]: APARTMENT_904_BLUEPRINT,
   [VAULT_B2_BLUEPRINT.id]: VAULT_B2_BLUEPRINT,
   [SIGNAL_LOCKDOWN_BLUEPRINT.id]: SIGNAL_LOCKDOWN_BLUEPRINT,
+  [WARD_ZERO_BLUEPRINT.id]: WARD_ZERO_BLUEPRINT,
 };
 
 export interface StorySummary {

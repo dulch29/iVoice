@@ -1474,6 +1474,18 @@ export async function selectCastMember(
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
     if (room.status !== 'lobby') {
+      if (room.status === 'ended') {
+        throw new RoomError(409, 'ROOM_ENDED', 'ห้องนี้จบเกมแล้ว');
+      }
+      const alreadyAssignedSameCast = (room.castAssignments ?? []).some(
+        (a) =>
+          a.controller === 'human' &&
+          a.playerId === player.id &&
+          a.castId === cleanedCastId
+      );
+      if (alreadyAssignedSameCast) {
+        return { save: false, result: toPublicView(room, playerId) };
+      }
       throw new RoomError(
         409,
         'ROOM_ALREADY_STARTED',
@@ -1536,6 +1548,9 @@ export async function toggleRoomReady(
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
     if (room.status !== 'lobby') {
+      if (room.status === 'ended') {
+        throw new RoomError(409, 'ROOM_ENDED', 'ห้องนี้จบเกมแล้ว');
+      }
       return { save: false, result: toPublicView(room, playerId) };
     }
 
@@ -1572,6 +1587,9 @@ export async function startRoom(
       throw new RoomError(403, 'NOT_IN_ROOM', 'คุณไม่ได้อยู่ในห้องนี้');
     }
     if (room.status !== 'lobby') {
+      if (room.status === 'ended') {
+        throw new RoomError(409, 'ROOM_ENDED', 'ห้องนี้จบเกมแล้ว');
+      }
       return { save: false, result: toPublicView(room, playerId) };
     }
 

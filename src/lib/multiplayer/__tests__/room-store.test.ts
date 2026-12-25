@@ -1145,5 +1145,40 @@ describe('multiplayer/room-store', () => {
       expect(bobView!.selfHp).toBe(0);
       expect(bobView!.selfAlive).toBe(false);
     });
+
+    it('treats late toggleRoomReady, startRoom, and duplicate selectCastMember as idempotent when room is already playing', async () => {
+      const bp = makeInnerVoiceBlueprint();
+      const bpRoom = await createRoom({
+        hostName: 'Alice',
+        storyId: bp.id,
+        customBlueprint: bp,
+      });
+      const bpP2 = await joinRoom(bpRoom.code, 'Bob');
+      await selectCastMember(bpRoom.code, bpRoom.playerId, 'cast_a');
+      await selectCastMember(bpRoom.code, bpP2.playerId, 'cast_b');
+
+      // Both players ready -> auto-start transitions room to 'playing'
+      await toggleRoomReady(bpRoom.code, bpRoom.playerId);
+      const started = await toggleRoomReady(bpRoom.code, bpP2.playerId);
+      expect(started.status).toBe('playing');
+
+      // Late/concurrent ready, start, and same-cast select must NOT throw 409
+      const lateReady = await toggleRoomReady(bpRoom.code, bpRoom.playerId);
+      expect(lateReady.status).toBe('playing');
+      const lateStart = await startRoom(bpRoom.code, bpRoom.playerId);
+      expect(lateStart.status).toBe('playing');
+      const lateSameCast = await selectCastMember(bpRoom.code, bpRoom.playerId, 'cast_a');
+      expect(lateSameCast.status).toBe('playing');
+
+      // Switching to a different cast after start still throws 409
+      await expect(
+        selectCastMember(bpRoom.code, bpRoom.playerId, 'cast_a2')
+      ).rejects.toMatchObject({ status: 409, code: 'ROOM_ALREADY_STARTED' });
+
+      // Non-member still throws 403
+      await expect(
+        toggleRoomReady(bpRoom.code, 'nonexistent-player-id')
+      ).rejects.toMatchObject({ status: 403, code: 'NOT_IN_ROOM' });
+    });
   });
 });

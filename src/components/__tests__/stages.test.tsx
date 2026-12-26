@@ -3,7 +3,11 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiplayerLobby } from '@/components/MultiplayerLobby';
-import { MultiplayerStage } from '@/components/MultiplayerStage';
+import {
+  MP_TURN_TIMER_SECONDS,
+  MultiplayerStage,
+  resolveSpokenMultiplayerAction,
+} from '@/components/MultiplayerStage';
 import { StartScreen } from '@/components/StartScreen';
 import {
   IDLE_NUDGE_DELAY_MS,
@@ -296,9 +300,11 @@ describe('Phase C Stage Regression Tests', () => {
     expect(startSpy).not.toHaveBeenCalled();
   });
 
-  it('passes room.pendingActionSummaries (not lastTurnActions) to TurnProcessingBeat while resolving', async () => {
+  it('passes only selfSubmittedText (not other players or lastTurnActions) to TurnProcessingBeat while resolving', async () => {
     const resolvingRoom = makeRoom({
       status: 'resolving',
+      selfHasSubmitted: true,
+      selfSubmittedText: 'ส่องไฟฉายไปที่ใต้โต๊ะ',
       pendingActionSummaries: [
         { playerName: 'มิน', text: 'ส่องไฟฉายไปที่ใต้โต๊ะ' },
         { playerName: 'กานต์', text: 'ล็อกกลอนประตูด้านใน' },
@@ -333,7 +339,7 @@ describe('Phase C Stage Regression Tests', () => {
     });
 
     expect(screen.getByText('ส่องไฟฉายไปที่ใต้โต๊ะ')).toBeInTheDocument();
-    expect(screen.getByText('ล็อกกลอนประตูด้านใน')).toBeInTheDocument();
+    expect(screen.queryByText('ล็อกกลอนประตูด้านใน')).not.toBeInTheDocument();
     expect(
       screen.queryByText('การกระทำเก่าจากเทิร์นที่แล้ว')
     ).not.toBeInTheDocument();
@@ -1494,5 +1500,82 @@ describe('Phase C Stage Regression Tests', () => {
     expect(
       screen.getByText(/— \+2 เมื่อตรวจค้น ส่องไฟ หรือสังเกตเบาะแส/)
     ).toBeInTheDocument();
+  });
+
+  it('resolveSpokenMultiplayerAction maps Thai choice numbers and left/right shortcuts', () => {
+    const choices = [
+      { id: 'c1', label: 'เลี้ยวซ้ายไปห้องผ่าตัด 2' },
+      { id: 'c2', label: 'เลี้ยวขวาไปทางเดินชั้น 2' },
+      { id: 'c3', label: 'หยิบขวานดับเพลิง' },
+    ];
+    expect(resolveSpokenMultiplayerAction('ข้อ 1', choices)).toBe(choices[0].label);
+    expect(resolveSpokenMultiplayerAction('ข้อสอง', choices)).toBe(choices[1].label);
+    expect(resolveSpokenMultiplayerAction('3', choices)).toBe(choices[2].label);
+    expect(resolveSpokenMultiplayerAction('เลี้ยวซ้าย', choices)).toBe(choices[0].label);
+    expect(resolveSpokenMultiplayerAction('ไปขวา', choices)).toBe(choices[1].label);
+    expect(resolveSpokenMultiplayerAction('ตะโกนถามชื่อรปภ', choices)).toBe('ตะโกนถามชื่อรปภ');
+  });
+
+  it('renders 2-player turn timer and soft auto-submits fallback action when it reaches 0s', async () => {
+    const twoPlayerRoom = makeRoom({
+      totalPlayers: 2,
+      readyCount: 0,
+      selfHasSubmitted: false,
+      currentTurn: makeTurn({ crisis: undefined, segments: [] }),
+    });
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/action')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            room: {
+              ...twoPlayerRoom,
+              selfHasSubmitted: true,
+              selfSubmittedText: 'ยืนสังเกตสถานการณ์รอบตัวนิ่งๆ',
+              readyCount: 1,
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ room: twoPlayerRoom }),
+      };
+    });
+
+    const mockEngine = createMockEngine();
+    render(
+      <MultiplayerStage
+        initialRoom={twoPlayerRoom}
+        playerId="player-secret-12345678"
+        ensureEngine={vi.fn().mockResolvedValue(mockEngine)}
+        engineRef={{ current: mockEngine }}
+        onExit={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    const timerEl = screen.getByTestId('mp-turn-timer');
+    expect(timerEl).toHaveTextContent(`เหลือเวลาตัดสินใจ ${MP_TURN_TIMER_SECONDS} วิ`);
+
+    for (let i = 0; i < MP_TURN_TIMER_SECONDS; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+
+    const actionCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes('/action')
+    );
+    expect(actionCall).toBeDefined();
+    const sentBody = JSON.parse(String(actionCall![1]?.body)) as { text: string };
+    expect(sentBody.text).toBe('ยืนสังเกตสถานการณ์รอบตัวนิ่งๆ');
   });
 });

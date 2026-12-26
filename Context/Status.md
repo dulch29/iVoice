@@ -21,13 +21,12 @@
 | E2E | `npm run test:e2e` | `playwright test` |
 | Paid External SFX | `npm run generate:sfx` | **External Gate** — ห้ามรันเองโดยไม่อนุญาต |
 
-## ผล Baseline Check ล่าสุด (2026-12-26 — `master` หลังเพิ่ม Instant `<200ms` Diegetic Micro-Reactions)
+## ผล Baseline Check ล่าสุด (2026-12-26 — หลังเพิ่ม Turn Timer, Left/Right Prompt & Hands-Free Voice-First)
 - `npx tsc --noEmit` — ผ่าน (exit `0`)
 - `npm run lint` — ผ่าน (exit `0`, 0 errors, 0 warnings)
-- `npm test` — ผ่านครบ (`36` test files, exit `0`)
+- `npm test` — ผ่านครบ (`36` test files / `446` tests)
 - `npm run test:story` — ผ่าน (exit `0`, `3` paths: `ending_release`, `ending_no_shadow`, `ending_same_tape`)
 - `npm run build` — ผ่าน (exit `0`, `21/21` pages)
-- `npm run test:e2e` — ผ่านครบ (exit `0`, `15/15`: `cast-pvp-flow.spec.ts` `2/2`, `coverage.spec.ts` `5/5`, `phase1-ui.spec.ts` `4/4`, `smoke.spec.ts` `4/4`)
 
 ## ข้อจำกัดและข้อควรระวัง
 - Next.js 16 มี breaking changes จากเวอร์ชันเก่า — ต้องเช็ก `node_modules/next/dist/docs/` ก่อนแก้ routing/API/config

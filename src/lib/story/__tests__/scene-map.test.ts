@@ -3,6 +3,9 @@ import {
   MAX_SCENE_MAP_NODES,
   applyMapDelta,
   cloneSceneMap,
+  describeGridQuadrantTh,
+  describeNodeSpatialAnchor,
+  describeRelativeDirectionTh,
   getAdjacentNodes,
   getSpottedItemsAtNode,
   placeNodeOnGrid,
@@ -409,5 +412,59 @@ describe('scene-map reducer & helpers', () => {
     expect(moved!.playerPositions).toEqual({ Alice: 'kitchen', Bob: 'hub' });
     expect(moved!.nodes.find((n) => n.id === 'kitchen')?.status).toBe('visited');
     expect(moved!.nodes.find((n) => n.id === 'basement')?.status).toBe('discovered');
+  });
+
+  it('builds plain-Thai quadrant labels, relative directions, and summaryLine via describeNodeSpatialAnchor', () => {
+    const map: SceneMapState = {
+      currentNodeId: 'er_room',
+      nodes: [
+        { id: 'er_room', label: 'ห้อง ER', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+        { id: 'or_room_2', label: 'ห้องผ่าตัด 2', kind: 'danger', status: 'discovered', gridX: 1, gridY: 0 },
+        { id: 'dr_koson', label: 'ห้องหมอโกศล', kind: 'room', status: 'hinted', gridX: 0, gridY: 1 },
+        { id: 'exit', label: 'ทางออกฉุกเฉิน', kind: 'outdoor', status: 'hinted', gridX: 2, gridY: 1 },
+      ],
+      edges: [
+        { from: 'er_room', to: 'or_room_2' },
+        { from: 'er_room', to: 'dr_koson', blocked: true },
+        { from: 'or_room_2', to: 'exit' },
+      ],
+      items: [],
+    };
+
+    expect(describeGridQuadrantTh(map.nodes[0], map.nodes)).toBe('มุมบนซ้าย');
+    expect(describeGridQuadrantTh(map.nodes[1], map.nodes)).toBe('ด้านบนกลาง');
+    expect(describeGridQuadrantTh(map.nodes[2], map.nodes)).toBe('มุมล่างซ้าย');
+    expect(describeGridQuadrantTh(map.nodes[3], map.nodes)).toBe('มุมล่างขวา');
+
+    expect(describeRelativeDirectionTh(map.nodes[0], map.nodes[1])).toBe('ทางขวา');
+    expect(describeRelativeDirectionTh(map.nodes[0], map.nodes[2])).toBe('ด้านล่าง');
+    expect(describeRelativeDirectionTh(map.nodes[1], map.nodes[3])).toBe('เฉียงล่างขวา');
+
+    const anchor = describeNodeSpatialAnchor(map, 'er_room');
+    expect(anchor).not.toBeNull();
+    expect(anchor!.nodeLabel).toBe('ห้อง ER');
+    expect(anchor!.quadrantLabel).toBe('มุมบนซ้าย');
+    expect(anchor!.exits).toEqual([
+      { nodeId: 'or_room_2', label: 'ห้องผ่าตัด 2', direction: 'ทางขวา' },
+      { nodeId: 'dr_koson', label: 'ห้องหมอโกศล', direction: 'ด้านล่าง', blocked: true },
+    ]);
+    expect(anchor!.summaryLine).toBe('คุณอยู่ที่ ห้อง ER (มุมบนซ้าย) · ไปต่อได้: ทางขวา → ห้องผ่าตัด 2');
+
+    // Single-row fallback
+    const rowMap: SceneMapState = {
+      currentNodeId: 'a',
+      nodes: [
+        { id: 'a', label: 'ซ้าย', kind: 'room', status: 'visited', gridX: 0, gridY: 0 },
+        { id: 'b', label: 'กลาง', kind: 'room', status: 'visited', gridX: 1, gridY: 0 },
+        { id: 'c', label: 'ขวา', kind: 'room', status: 'visited', gridX: 2, gridY: 0 },
+      ],
+      edges: [],
+      items: [],
+    };
+    expect(describeGridQuadrantTh(rowMap.nodes[0], rowMap.nodes)).toBe('ฝั่งซ้ายสุด');
+    expect(describeGridQuadrantTh(rowMap.nodes[1], rowMap.nodes)).toBe('ตรงกลาง');
+    expect(describeGridQuadrantTh(rowMap.nodes[2], rowMap.nodes)).toBe('ฝั่งขวาสุด');
+
+    expect(describeNodeSpatialAnchor(map, 'missing')).toBeNull();
   });
 });

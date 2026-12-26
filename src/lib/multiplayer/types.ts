@@ -121,6 +121,10 @@ export interface MultiplayerRoom {
   zoneTurns?: Record<string, DirectorTurnResponse>;
   /** Per-zone private transcripts keyed by nodeId (innerVoiceMode). */
   zoneTranscripts?: Record<string, RoomTranscriptEntry[]>;
+  /** Per-player personalized Director turns keyed by player.id. */
+  playerTurns?: Record<string, DirectorTurnResponse>;
+  /** Per-player personalized transcripts keyed by player.id. */
+  playerTranscripts?: Record<string, RoomTranscriptEntry[]>;
   /** Per-player HP keyed by player.id (server-side source of truth). */
   playerHp?: Record<string, number>;
   turnVersion: number;

@@ -464,3 +464,150 @@ export function disarmTrapWithItem(
     usedItem,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Plain-Thai Spatial Anchors (zero token, human-memorable directions)
+// ---------------------------------------------------------------------------
+
+export interface NodeSpatialExit {
+  nodeId: string;
+  label: string;
+  direction: string;
+  blocked?: boolean;
+}
+
+export interface NodeSpatialAnchor {
+  nodeLabel: string;
+  quadrantLabel: string;
+  exits: NodeSpatialExit[];
+  summaryLine: string;
+}
+
+/**
+ * Returns a plain-Thai position label based on the node's grid coordinate
+ * relative to the entire map (e.g. "มุมบนซ้าย", "ห้องล่างซ้ายมือ" -> "มุมล่างซ้าย").
+ */
+export function describeGridQuadrantTh(
+  node: SceneMapNode,
+  allNodes: SceneMapNode[]
+): string {
+  if (allNodes.length <= 1) return 'ตรงกลาง';
+
+  let minX = node.gridX;
+  let maxX = node.gridX;
+  let minY = node.gridY;
+  let maxY = node.gridY;
+  for (const n of allNodes) {
+    if (n.gridX < minX) minX = n.gridX;
+    if (n.gridX > maxX) maxX = n.gridX;
+    if (n.gridY < minY) minY = n.gridY;
+    if (n.gridY > maxY) maxY = n.gridY;
+  }
+
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+
+  const col: 'left' | 'mid' | 'right' =
+    spanX === 0
+      ? 'mid'
+      : node.gridX <= minX + spanX / 3
+        ? 'left'
+        : node.gridX >= maxX - spanX / 3
+          ? 'right'
+          : 'mid';
+
+  if (spanY === 0) {
+    if (col === 'left') return 'ฝั่งซ้ายสุด';
+    if (col === 'right') return 'ฝั่งขวาสุด';
+    return 'ตรงกลาง';
+  }
+
+  const row: 'top' | 'mid' | 'bottom' =
+    spanY === 1
+      ? node.gridY === minY
+        ? 'top'
+        : 'bottom'
+      : node.gridY <= minY + spanY / 3
+        ? 'top'
+        : node.gridY >= maxY - spanY / 3
+          ? 'bottom'
+          : 'mid';
+
+  if (row === 'top') {
+    if (col === 'left') return 'มุมบนซ้าย';
+    if (col === 'right') return 'มุมบนขวา';
+    return 'ด้านบนกลาง';
+  }
+  if (row === 'bottom') {
+    if (col === 'left') return 'มุมล่างซ้าย';
+    if (col === 'right') return 'มุมล่างขวา';
+    return 'ด้านล่างกลาง';
+  }
+  if (col === 'left') return 'แถวกลางซ้าย';
+  if (col === 'right') return 'แถวกลางขวา';
+  return 'ตรงกลาง';
+}
+
+/** Returns a simple plain-Thai directional cue from `from` to `to`. */
+export function describeRelativeDirectionTh(
+  from: SceneMapNode,
+  to: SceneMapNode
+): string {
+  const dx = to.gridX - from.gridX;
+  const dy = to.gridY - from.gridY;
+
+  if (dx === 0 && dy === 0) return 'จุดเดียวกัน';
+  if (dy === 0) return dx > 0 ? 'ทางขวา' : 'ทางซ้าย';
+  if (dx === 0) return dy > 0 ? 'ด้านล่าง' : 'ด้านบน';
+  if (dy > 0 && dx > 0) return 'เฉียงล่างขวา';
+  if (dy > 0 && dx < 0) return 'เฉียงล่างซ้าย';
+  if (dy < 0 && dx > 0) return 'เฉียงบนขวา';
+  return 'เฉียงบนซ้าย';
+}
+
+/**
+ * Builds a concise plain-Thai spatial anchor for a given node (or currentNodeId)
+ * so both the AI Director and the UI speak in the same easy-to-remember directions.
+ */
+export function describeNodeSpatialAnchor(
+  sceneMap: SceneMapState,
+  nodeId?: string
+): NodeSpatialAnchor | null {
+  const targetId = nodeId ?? sceneMap.currentNodeId;
+  const node = sceneMap.nodes.find((n) => n.id === targetId);
+  if (!node) return null;
+
+  const quadrantLabel = describeGridQuadrantTh(node, sceneMap.nodes);
+  const seen = new Set<string>();
+  const exits: NodeSpatialExit[] = [];
+
+  for (const edge of sceneMap.edges) {
+    let neighborId: string | null = null;
+    if (edge.from === node.id) neighborId = edge.to;
+    else if (edge.to === node.id) neighborId = edge.from;
+    if (!neighborId || seen.has(neighborId)) continue;
+    const neighbor = sceneMap.nodes.find((n) => n.id === neighborId);
+    if (!neighbor) continue;
+    seen.add(neighborId);
+    exits.push({
+      nodeId: neighbor.id,
+      label: neighbor.label,
+      direction: describeRelativeDirectionTh(node, neighbor),
+      ...(edge.blocked ? { blocked: true } : {}),
+    });
+  }
+
+  const openExits = exits.filter((e) => !e.blocked);
+  const exitText =
+    openExits.length > 0
+      ? ` · ไปต่อได้: ${openExits.map((e) => `${e.direction} → ${e.label}`).join(', ')}`
+      : '';
+  const summaryLine = `คุณอยู่ที่ ${node.label} (${quadrantLabel})${exitText}`;
+
+  return {
+    nodeLabel: node.label,
+    quadrantLabel,
+    exits,
+    summaryLine,
+  };
+}

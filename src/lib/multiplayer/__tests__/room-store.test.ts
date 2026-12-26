@@ -235,7 +235,8 @@ describe('multiplayer/room-store', () => {
         resolveRoomTurn(created.code, created.playerId, { force: true }),
       ]);
 
-      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      // Exactly 1 round resolves -> 1 personalized call per active human player (2 players)
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -315,7 +316,8 @@ describe('multiplayer/room-store', () => {
 
       const resolved = await resolveRoomTurn(created.code, p2.playerId, { force: true });
       expect(resolved.isHost).toBe(true);
-      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      // 1 round resolves -> 1 personalized call per active human player (2 players)
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -606,7 +608,7 @@ describe('multiplayer/room-store', () => {
       await submitRoomAction(created.code, created.playerId, 'ส่องไฟฉายดูรอบห้อง');
       await submitRoomAction(created.code, p2.playerId, 'เปิดประตูตรวจดู');
 
-      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(2);
       const callArgs = mockedGenerateNextTurn.mock.calls[0];
       expect(callArgs[7]).toEqual(
         expect.objectContaining({
@@ -628,7 +630,7 @@ describe('multiplayer/room-store', () => {
       expect(generateShowrunnerNote).toHaveBeenCalledTimes(1);
 
       // Next turn should receive the stored showrunnerNote in partyContext
-      mockedGenerateNextTurn.mockResolvedValueOnce({
+      mockedGenerateNextTurn.mockResolvedValue({
         clockTime: '00:10',
         currentBeat: 2,
         tensionDelta: 5,
@@ -647,10 +649,14 @@ describe('multiplayer/room-store', () => {
       });
       await submitRoomAction(created.code, created.playerId, 'เดินไปห้องเก็บของ');
       await submitRoomAction(created.code, p2.playerId, 'ตามไปติดๆ');
-      const secondCallArgs = mockedGenerateNextTurn.mock.calls[1];
-      expect(secondCallArgs[7]?.partyContext?.showrunnerNote).toBe(
+      const secondCallArgs = mockedGenerateNextTurn.mock.calls.find(
+        (c) => c[7]?.partyContext?.showrunnerNote === 'นัดต่อไปให้เพื่อนซุ่มดูห้องเก็บของ'
+      );
+      expect(secondCallArgs).toBeDefined();
+      expect(secondCallArgs![7]?.partyContext?.showrunnerNote).toBe(
         'นัดต่อไปให้เพื่อนซุ่มดูห้องเก็บของ'
       );
+      mockedGenerateNextTurn.mockReset();
     });
   });
 
@@ -882,7 +888,7 @@ describe('multiplayer/room-store', () => {
       expect(room.castAssignments?.[0]?.lastHeartbeatAt).toBe(50_000);
     });
 
-    it('auto-resolves one zone independently without waiting for players in another zone', async () => {
+    it('waits for ALL active human players before resolving once, keeps pending actions private, and gives each player a personalized turn', async () => {
       const bp = makeCastBlueprint();
       const created = await createRoom({
         hostName: 'ผู้เล่น1',
@@ -894,15 +900,76 @@ describe('multiplayer/room-store', () => {
       await selectCastMember(created.code, p2.playerId, 'cast_schemer');
       await startRoom(created.code, created.playerId);
 
-      // Player 1 is in zone_a; Player 2 is in zone_b
-      const res = await submitRoomAction(created.code, created.playerId, 'เปิดประตูสำรวจ', {
+      // Player 1 submits alone (zone_a) while Player 2 (zone_b) has NOT submitted yet
+      const p1First = await submitRoomAction(created.code, created.playerId, 'เปิดประตูสำรวจ', {
         nodeId: 'zone_a',
       });
-      expect(res.autoResolved).toBe(true);
-      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
-      expect(res.room.lastTurnActions).toEqual([
-        { playerName: 'ผู้เล่น1', text: 'เปิดประตูสำรวจ' },
-      ]);
+      expect(p1First.autoResolved).toBe(false);
+      expect(p1First.room.status).toBe('playing');
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(0);
+
+      // Player 2 must NOT see resolving UI or Player 1's submitted text while typing
+      const p2WhileWaiting = await getRoom(created.code, p2.playerId);
+      expect(p2WhileWaiting!.status).toBe('playing');
+      expect(p2WhileWaiting!.pendingActionSummaries).toEqual([]);
+      expect(p2WhileWaiting!.readyCount).toBe(1);
+
+      // Mock personalized distinct responses per player
+      mockedGenerateNextTurn
+        .mockImplementationOnce(async (_bp, _state, _input, _ci, _pn, _sr, _ap, opts) =>
+          makeTurn({
+            segments: [
+              {
+                speaker: 'narrator',
+                mood: 'whisper',
+                deliveryNote: 'กระซิบ',
+                text: `เสียงในหัวสำหรับ ${opts?.partyContext?.focusPlayerName}`,
+                pauseMs: 300,
+              },
+            ],
+            choices: [{ id: 'c_a', label: 'ทางขวา → โกดังหลัง' }],
+          })
+        )
+        .mockImplementationOnce(async (_bp, _state, _input, _ci, _pn, _sr, _ap, opts) =>
+          makeTurn({
+            segments: [
+              {
+                speaker: 'narrator',
+                mood: 'tense',
+                deliveryNote: 'ตึงเครียด',
+                text: `เสียงในหัวสำหรับ ${opts?.partyContext?.focusPlayerName}`,
+                pauseMs: 300,
+              },
+            ],
+            choices: [{ id: 'c_b', label: 'ทางซ้าย → โถงหน้า' }],
+          })
+        );
+
+      // Now Player 2 submits -> synchronized round resolves for BOTH players
+      const p2Submit = await submitRoomAction(created.code, p2.playerId, 'แอบฟังหลังโกดัง', {
+        nodeId: 'zone_b',
+      });
+      expect(p2Submit.autoResolved).toBe(true);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(2);
+      expect(mockedGenerateNextTurn.mock.calls[0]?.[7]?.partyContext?.focusZoneAnchor).toContain('โถงหน้า');
+      expect(mockedGenerateNextTurn.mock.calls[1]?.[7]?.partyContext?.focusZoneAnchor).toContain('โกดังหลัง');
+
+      const p1After = await getRoom(created.code, created.playerId);
+      const p2After = await getRoom(created.code, p2.playerId);
+
+      // Turn version bumps ONCE per synchronized round (opening scene starts at turnCount 1 -> 2)
+      expect(p1After!.turnVersion).toBe(2);
+      expect(p2After!.turnVersion).toBe(2);
+      expect(p1After!.gameState.turnCount).toBe(2);
+      expect(p2After!.gameState.turnCount).toBe(2);
+
+      // Each player hears their own personalized inner voice & sees their own room
+      expect(p1After!.currentTurn.segments[0].text).toBe('เสียงในหัวสำหรับ ผู้เล่น1');
+      expect(p2After!.currentTurn.segments[0].text).toBe('เสียงในหัวสำหรับ ผู้เล่น2');
+      expect(p1After!.gameState.worldState.locationLabel).toBe('โถงหน้า');
+      expect(p2After!.gameState.worldState.locationLabel).toBe('โกดังหลัง');
+      expect(p1After!.lastTurnActions).toEqual([{ playerName: 'ผู้เล่น1', text: 'เปิดประตูสำรวจ' }]);
+      expect(p2After!.lastTurnActions).toEqual([{ playerName: 'ผู้เล่น2', text: 'แอบฟังหลังโกดัง' }]);
     });
 
     it('resolves 3-Way Counter-Play PvP clashes and enforces 15s timeout fallback', async () => {
@@ -1035,7 +1102,7 @@ describe('multiplayer/room-store', () => {
       };
     }
 
-    it('isolates currentTurn, transcript, selfTurnVersion, and playerPositions per zone when innerVoiceMode is true', async () => {
+    it('isolates currentTurn, transcript, locationLabel, and playerPositions per player/zone when innerVoiceMode is true', async () => {
       const bp = makeInnerVoiceBlueprint();
       const bpRoom = await createRoom({
         hostName: 'Alice',
@@ -1049,34 +1116,59 @@ describe('multiplayer/room-store', () => {
       await selectCastMember(bpRoom.code, bpP3.playerId, 'cast_a2');
       await startRoom(bpRoom.code, bpRoom.playerId);
 
-      mockedGenerateNextTurn.mockResolvedValueOnce(
-        makeTurn({
+      mockedGenerateNextTurn.mockImplementation(async (_bp, _state, _input, _ci, _pn, _sr, _ap, opts) => {
+        const focus = opts?.partyContext?.focusPlayerName;
+        if (focus === 'Bob') {
+          return makeTurn({
+            segments: [
+              {
+                speaker: 'narrator',
+                mood: 'whisper',
+                deliveryNote: 'กระซิบ',
+                text: 'เสียงลับในห้อง B เท่านั้น',
+                pauseMs: 400,
+              },
+            ],
+            hpDeltaByPlayer: { Bob: -30 },
+          });
+        }
+        return makeTurn({
           segments: [
             {
               speaker: 'narrator',
-              mood: 'whisper',
-              deliveryNote: 'กระซิบ',
-              text: 'เสียงลับในห้อง B เท่านั้น',
-              pauseMs: 400,
+              mood: 'tense',
+              deliveryNote: 'ระแวง',
+              text: `เสียงในหัวของ ${focus} ในโถง A`,
+              pauseMs: 300,
             },
           ],
-          hpDeltaByPlayer: { Bob: -30 },
-        })
-      );
+        });
+      });
 
-      // Bob is alone in zone_b -> submitting auto-resolves zone_b
+      // Synchronized round: Bob submitting alone does NOT auto-resolve yet
       const bobSubmit = await submitRoomAction(bpRoom.code, bpP2.playerId, 'แอบส่องประตูห้อง B', {
         nodeId: 'zone_b',
       });
-      expect(bobSubmit.autoResolved).toBe(true);
-      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(1);
-      const passedState = mockedGenerateNextTurn.mock.calls[0]?.[1];
-      expect(passedState?.worldState.location).toBe('zone_b');
-      expect(passedState?.worldState.locationLabel).toBe('ห้อง B');
-      expect(passedState?.worldState.sceneMap?.currentNodeId).toBe('zone_b');
+      expect(bobSubmit.autoResolved).toBe(false);
+      await submitRoomAction(bpRoom.code, bpRoom.playerId, 'สำรวจโถง A', {
+        nodeId: 'zone_a',
+      });
+      const carolSubmit = await submitRoomAction(bpRoom.code, bpP3.playerId, 'เช็กประตูข้างหลัง', {
+        nodeId: 'zone_a',
+      });
+      expect(carolSubmit.autoResolved).toBe(true);
+      expect(mockedGenerateNextTurn).toHaveBeenCalledTimes(3);
+
+      const bobCall = mockedGenerateNextTurn.mock.calls.find(
+        (c) => c[7]?.partyContext?.focusPlayerName === 'Bob'
+      );
+      expect(bobCall?.[1]?.worldState.location).toBe('zone_b');
+      expect(bobCall?.[1]?.worldState.locationLabel).toBe('ห้อง B');
+      expect(bobCall?.[1]?.worldState.sceneMap?.currentNodeId).toBe('zone_b');
 
       const bobView = await getRoom(bpRoom.code, bpP2.playerId);
       const aliceView = await getRoom(bpRoom.code, bpRoom.playerId);
+      const carolView = await getRoom(bpRoom.code, bpP3.playerId);
 
       // Bob sees zone_b's private inner voice turn & version bump
       expect(bobView!.selfZoneNodeId).toBe('zone_b');
@@ -1086,10 +1178,11 @@ describe('multiplayer/room-store', () => {
       expect(bobView!.selfHp).toBe(70);
       expect(bobView!.selfAlive).toBe(true);
 
-      // Alice in zone_a NEVER sees zone_b's turn, transcript, or Bob's position
+      // Alice & Carol (even in the same zone_a!) each get their own distinct inner voice
       expect(aliceView!.selfZoneNodeId).toBe('zone_a');
-      expect(aliceView!.selfTurnVersion).toBe(1);
-      expect(aliceView!.currentTurn.segments[0].text).not.toBe('เสียงลับในห้อง B เท่านั้น');
+      expect(aliceView!.selfTurnVersion).toBe(2);
+      expect(aliceView!.currentTurn.segments[0].text).toBe('เสียงในหัวของ Alice ในโถง A');
+      expect(carolView!.currentTurn.segments[0].text).toBe('เสียงในหัวของ Carol ในโถง A');
       expect(aliceView!.transcript.some((e) => e.text === 'เสียงลับในห้อง B เท่านั้น')).toBe(false);
       expect(aliceView!.selfHp).toBe(90);
 
@@ -1103,6 +1196,7 @@ describe('multiplayer/room-store', () => {
       expect(bobVisiblePositions['Bob']).toBe('zone_b');
       expect(bobVisiblePositions['Alice']).toBeUndefined();
       expect(bobVisiblePositions['Carol']).toBeUndefined();
+      mockedGenerateNextTurn.mockReset();
     });
 
     it('initializes playerHp from startingHp ?? 100, clamps single-turn damage to -40, and sets selfAlive false at 0', async () => {
@@ -1118,9 +1212,12 @@ describe('multiplayer/room-store', () => {
       await startRoom(bpRoom.code, bpRoom.playerId);
 
       // Attempt lethal one-shot (-999) from 100 HP -> clamped to -40 -> HP 60
-      mockedGenerateNextTurn.mockResolvedValueOnce(
-        makeTurn({ hpDeltaByPlayer: { Bob: -999 } })
+      mockedGenerateNextTurn.mockImplementation(async (_bp, _state, _input, _ci, _pn, _sr, _ap, opts) =>
+        opts?.partyContext?.focusPlayerName === 'Bob'
+          ? makeTurn({ hpDeltaByPlayer: { Bob: -999 } })
+          : makeTurn()
       );
+      await submitRoomAction(bpRoom.code, bpRoom.playerId, 'รอฟังเสียง', { nodeId: 'zone_a' });
       await submitRoomAction(bpRoom.code, bpP2.playerId, 'ชนกับดัก', { nodeId: 'zone_b' });
       let bobView = await getRoom(bpRoom.code, bpP2.playerId);
       expect(bobView!.selfHp).toBe(60);
@@ -1128,22 +1225,29 @@ describe('multiplayer/room-store', () => {
       expect(bobView!.selfAlive).toBe(true);
 
       // Second hit -40 -> HP 20
-      mockedGenerateNextTurn.mockResolvedValueOnce(
-        makeTurn({ hpDeltaByPlayer: { Bob: -40 } })
+      mockedGenerateNextTurn.mockImplementation(async (_bp, _state, _input, _ci, _pn, _sr, _ap, opts) =>
+        opts?.partyContext?.focusPlayerName === 'Bob'
+          ? makeTurn({ hpDeltaByPlayer: { Bob: -40 } })
+          : makeTurn()
       );
+      await submitRoomAction(bpRoom.code, bpRoom.playerId, 'รอฟังเสียง', { nodeId: 'zone_a' });
       await submitRoomAction(bpRoom.code, bpP2.playerId, 'โดนซ้ำ', { nodeId: 'zone_b' });
       bobView = await getRoom(bpRoom.code, bpP2.playerId);
       expect(bobView!.selfHp).toBe(20);
       expect(bobView!.selfAlive).toBe(true);
 
       // Third hit -40 -> HP clamped at 0 -> selfAlive: false
-      mockedGenerateNextTurn.mockResolvedValueOnce(
-        makeTurn({ hpDeltaByPlayer: { Bob: -40 } })
+      mockedGenerateNextTurn.mockImplementation(async (_bp, _state, _input, _ci, _pn, _sr, _ap, opts) =>
+        opts?.partyContext?.focusPlayerName === 'Bob'
+          ? makeTurn({ hpDeltaByPlayer: { Bob: -40 } })
+          : makeTurn()
       );
+      await submitRoomAction(bpRoom.code, bpRoom.playerId, 'รอฟังเสียง', { nodeId: 'zone_a' });
       await submitRoomAction(bpRoom.code, bpP2.playerId, 'โดนปิดฉาก', { nodeId: 'zone_b' });
       bobView = await getRoom(bpRoom.code, bpP2.playerId);
       expect(bobView!.selfHp).toBe(0);
       expect(bobView!.selfAlive).toBe(false);
+      mockedGenerateNextTurn.mockReset();
     });
 
     it('treats late toggleRoomReady, startRoom, and duplicate selectCastMember as idempotent when room is already playing', async () => {

@@ -41,6 +41,7 @@ import {
   diffTurnConsequences,
   type ConsequenceItem,
 } from '@/lib/story/consequence-feed';
+import { describeNodeSpatialAnchor } from '@/lib/story/scene-map';
 import {
   getGameOptions,
   updateGameOptions,
@@ -67,6 +68,39 @@ const BASE_POLL_INTERVAL_MS = 2000;
 const MAX_POLL_BACKOFF_MS = 16000;
 const MAX_CONSECUTIVE_404 = 3;
 const MP_SESSION_STORAGE_KEY = 'ivoice:mp-session';
+export const MP_TURN_TIMER_SECONDS = 20;
+const TURN_TIMEOUT_FALLBACK_ACTION = 'ยืนสังเกตสถานการณ์รอบตัวนิ่งๆ';
+
+export function resolveSpokenMultiplayerAction(
+  spoken: string,
+  choices: StoryChoice[]
+): string {
+  const trimmed = spoken.trim();
+  if (!trimmed || choices.length === 0) return trimmed;
+
+  const compact = trimmed.replace(/\s+/g, '').toLowerCase();
+  const choiceIndexMap: ReadonlyArray<{ idx: number; patterns: readonly string[] }> = [
+    { idx: 0, patterns: ['1', 'ข้อ1', 'ข้อหนึ่ง', 'เลือก1', 'เลือกข้อ1', 'ทางแรก'] },
+    { idx: 1, patterns: ['2', 'ข้อ2', 'ข้อสอง', 'เลือก2', 'เลือกข้อ2', 'ทางที่สอง'] },
+    { idx: 2, patterns: ['3', 'ข้อ3', 'ข้อสาม', 'เลือก3', 'เลือกข้อ3', 'ทางที่สาม'] },
+  ];
+  for (const entry of choiceIndexMap) {
+    if (entry.patterns.includes(compact) && choices[entry.idx]) {
+      return choices[entry.idx].label;
+    }
+  }
+
+  if (['ซ้าย', 'ไปซ้าย', 'เลี้ยวซ้าย', 'ทางซ้าย'].includes(compact)) {
+    const leftChoice = choices.find((c) => c.label.includes('ซ้าย'));
+    if (leftChoice) return leftChoice.label;
+  }
+  if (['ขวา', 'ไปขวา', 'เลี้ยวขวา', 'ทางขวา'].includes(compact)) {
+    const rightChoice = choices.find((c) => c.label.includes('ขวา'));
+    if (rightChoice) return rightChoice.label;
+  }
+
+  return trimmed;
+}
 
 function saveMultiplayerSession(code: string, playerId: string): void {
   if (typeof window === 'undefined') return;
@@ -174,9 +208,17 @@ export function MultiplayerStage({
     turn: number;
     text: string;
   } | null>(null);
+  const [autoMic, setAutoMic] = useState(false);
+  const [turnTimerState, setTurnTimerState] = useState<{
+    version: number;
+    seconds: number;
+  } | null>(null);
   const gameOptions = useGameOptions();
 
   const lastPlayedVersionRef = useRef(0);
+  const customInputRef = useRef(customInput);
+  const autoMicTriggeredVersionRef = useRef<number | null>(null);
+  const turnTimerAutoSubmittedVersionRef = useRef<number | null>(null);
   const forceResolveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rematchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const missCountRef = useRef(0);
@@ -251,6 +293,10 @@ export function MultiplayerStage({
   useEffect(() => {
     roomRef.current = room;
   }, [room]);
+
+  useEffect(() => {
+    customInputRef.current = customInput;
+  }, [customInput]);
 
   useEffect(() => {
     const prev = isResolvingRef.current;
@@ -991,7 +1037,7 @@ export function MultiplayerStage({
       interruptQueue();
     },
     onTranscript: (spoken) => {
-      void submitAction(spoken);
+      void submitAction(resolveSpokenMultiplayerAction(spoken, currentTurn.choices));
     },
   });
 
@@ -1004,6 +1050,94 @@ export function MultiplayerStage({
     stopListening,
     toggleListening,
   } = voiceInput;
+
+  // Turn Countdown Timer (2+ players): creates survival urgency, pauses while speaking, soft auto-submits at 0s
+  const isTurnTimerEligible =
+    room.totalPlayers >= 2 &&
+    room.status === 'playing' &&
+    !gameState.ended &&
+    !isResolving &&
+    !isSubmittingAction &&
+    !room.selfHasSubmitted &&
+    !isPlayingQueue &&
+    !isBuffering &&
+    !isRoleRevealOpen &&
+    selfAlive !== false &&
+    crisisSecondsLeft === null &&
+    !activeClash;
+
+  const turnSecondsLeft = isTurnTimerEligible
+    ? turnTimerState?.version === effectiveTurnVersion
+      ? turnTimerState.seconds
+      : MP_TURN_TIMER_SECONDS
+    : null;
+
+  useEffect(() => {
+    if (
+      !isTurnTimerEligible ||
+      turnSecondsLeft === null ||
+      isListening ||
+      isTranscribing
+    ) {
+      return;
+    }
+    if (turnSecondsLeft <= 0) {
+      if (turnTimerAutoSubmittedVersionRef.current !== effectiveTurnVersion) {
+        turnTimerAutoSubmittedVersionRef.current = effectiveTurnVersion;
+        void submitAction(
+          customInputRef.current.trim() || TURN_TIMEOUT_FALLBACK_ACTION
+        );
+      }
+      return;
+    }
+    if (turnSecondsLeft <= 5) {
+      engineRef.current?.playCrisisTick(true);
+    }
+    const timer = window.setTimeout(() => {
+      setTurnTimerState((prev) => {
+        const current =
+          prev?.version === effectiveTurnVersion
+            ? prev.seconds
+            : MP_TURN_TIMER_SECONDS;
+        return { version: effectiveTurnVersion, seconds: Math.max(0, current - 1) };
+      });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [
+    isTurnTimerEligible,
+    turnSecondsLeft,
+    isListening,
+    isTranscribing,
+    effectiveTurnVersion,
+    submitAction,
+    engineRef,
+  ]);
+
+  // Hands-free Auto-Mic: optionally opens mic when Beat 2 starts for a new turn
+  const isAutoMicReady =
+    autoMic &&
+    micSupported &&
+    room.status === 'playing' &&
+    !gameState.ended &&
+    !isResolving &&
+    !isSubmittingAction &&
+    !room.selfHasSubmitted &&
+    !isPlayingQueue &&
+    !isBuffering &&
+    !isRoleRevealOpen &&
+    selfAlive !== false &&
+    !isListening &&
+    !isTranscribing;
+
+  useEffect(() => {
+    if (!isAutoMicReady) return;
+    if (autoMicTriggeredVersionRef.current === effectiveTurnVersion) return;
+    const timer = window.setTimeout(() => {
+      autoMicTriggeredVersionRef.current = effectiveTurnVersion;
+      toggleListening();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [isAutoMicReady, effectiveTurnVersion, toggleListening]);
 
   // Diegetic idle nudge if the player sits silent >14s after audio finishes
   const isIdleNudgeEligible =
@@ -1826,8 +1960,13 @@ export function MultiplayerStage({
             {isResolving ? (
               <TurnProcessingBeat
                 actions={
-                  room.pendingActionSummaries.length > 0
-                    ? room.pendingActionSummaries
+                  room.selfSubmittedText
+                    ? [
+                        {
+                          playerName: selfPlayerName ?? 'คุณ',
+                          text: room.selfSubmittedText,
+                        },
+                      ]
                     : undefined
                 }
                 companionName={
@@ -1881,25 +2020,41 @@ export function MultiplayerStage({
 
           {hasMap &&
             pauseOverlayTab === null &&
-            gameState.worldState.sceneMap && (
-              <MinimalMinimap
-                sceneMap={gameState.worldState.sceneMap}
-                theme={blueprint.theme}
-                companionName={blueprint.companionMode?.name}
-                npcs={blueprint.npcs}
-                selfCastId={selfCastId ?? undefined}
-                defaultExpanded={false}
-                disabled={
-                  isSubmittingAction || isResolving || room.selfHasSubmitted
-                }
-                onSelectNode={(node) => {
-                  handlePrefillInput(`เดินไปที่${node.label}`);
-                }}
-                onSelectItem={(item) => {
-                  handlePrefillInput(`เก็บ${item.name}`);
-                }}
-              />
-            )}
+            gameState.worldState.sceneMap && (() => {
+              const anchor = describeNodeSpatialAnchor(
+                gameState.worldState.sceneMap
+              );
+              return (
+                <>
+                  {anchor && (
+                    <div
+                      data-testid="spatial-anchor-strip"
+                      className="flex w-full flex-wrap items-center justify-between gap-2 rounded-[2px] border border-border bg-card px-3 py-2 text-left text-xs"
+                    >
+                      <span className="text-foreground">
+                        {anchor.summaryLine}
+                      </span>
+                    </div>
+                  )}
+                  <MinimalMinimap
+                    sceneMap={gameState.worldState.sceneMap}
+                    theme={blueprint.theme}
+                    companionName={blueprint.companionMode?.name}
+                    npcs={blueprint.npcs}
+                    selfCastId={selfCastId ?? undefined}
+                    disabled={
+                      isSubmittingAction || isResolving || room.selfHasSubmitted
+                    }
+                    onSelectNode={(node) => {
+                      handlePrefillInput(`เดินไปที่${node.label}`);
+                    }}
+                    onSelectItem={(item) => {
+                      handlePrefillInput(`เก็บ${item.name}`);
+                    }}
+                  />
+                </>
+              );
+            })()}
           </div>
 
           {actionError && (
@@ -2070,6 +2225,50 @@ export function MultiplayerStage({
                   </div>
                 ) : (
                   <>
+                    {(turnSecondsLeft !== null || micSupported) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {turnSecondsLeft !== null ? (
+                          <div
+                            data-testid="mp-turn-timer"
+                            role="status"
+                            aria-live="off"
+                            className={`inline-flex items-center gap-2 rounded-[2px] border bg-card px-2.5 py-1 text-xs font-mono tabular-nums ${
+                              isListening || isTranscribing
+                                ? 'border-border text-muted-foreground'
+                                : turnSecondsLeft <= 5
+                                  ? 'border-red-700/60 text-red-400'
+                                  : 'border-border text-foreground'
+                            }`}
+                          >
+                            <span>
+                              {isListening || isTranscribing
+                                ? 'กำลังฟังเสียงคุณ (หยุดเวลาชั่วคราว)'
+                                : `เหลือเวลาตัดสินใจ ${turnSecondsLeft} วิ`}
+                            </span>
+                          </div>
+                        ) : (
+                          <span />
+                        )}
+                        {micSupported && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            data-testid="mp-auto-mic-toggle"
+                            aria-pressed={autoMic}
+                            onClick={() => setAutoMic((prev) => !prev)}
+                            className={`min-h-[36px] rounded-[2px] border px-2.5 text-xs transition-colors duration-150 ${
+                              autoMic
+                                ? 'border-accent/60 bg-accent/10 text-foreground'
+                                : 'border-border text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {autoMic ? 'ไมค์อัตโนมัติ: เปิด' : 'ไมค์อัตโนมัติ: ปิด'}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+
                     {visibleIdleNudge && (
                       <p
                         role="status"

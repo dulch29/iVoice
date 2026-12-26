@@ -5,6 +5,8 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
+  describeGridQuadrantTh,
+  describeRelativeDirectionTh,
   getAdjacentNodes,
   getSpottedItemsAtNode,
 } from '@/lib/story/scene-map';
@@ -116,6 +118,9 @@ export function MinimalMinimap({
   const currentNode = sceneMap.nodes.find(
     (node) => node.id === sceneMap.currentNodeId
   );
+  const currentQuadrant = currentNode
+    ? describeGridQuadrantTh(currentNode, sceneMap.nodes)
+    : null;
   const visitedCount = sceneMap.nodes.filter(
     (node) => node.status === 'visited'
   ).length;
@@ -210,8 +215,15 @@ export function MinimalMinimap({
     >
       {embeddedInOverlay ? (
         <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
-          <span className="truncate text-sm font-medium text-foreground">
-            {currentNode?.label ?? sceneMap.currentNodeId}
+          <span className="flex min-w-0 items-center gap-2 truncate text-sm font-medium text-foreground">
+            <span className="truncate">
+              {currentNode?.label ?? sceneMap.currentNodeId}
+            </span>
+            {currentQuadrant && (
+              <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                ({currentQuadrant})
+              </span>
+            )}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             {totalItemCount > 0 && (
@@ -238,8 +250,15 @@ export function MinimalMinimap({
           aria-label="เปิดหรือปิดแผนที่ย่อ"
           className="flex h-auto min-h-[44px] w-full items-center justify-between rounded-none px-0 py-2 text-left text-xs text-foreground hover:bg-transparent"
         >
-          <span className="truncate text-sm font-medium text-foreground">
-            {currentNode?.label ?? sceneMap.currentNodeId}
+          <span className="flex min-w-0 items-center gap-2 truncate text-sm font-medium text-foreground">
+            <span className="truncate">
+              {currentNode?.label ?? sceneMap.currentNodeId}
+            </span>
+            {currentQuadrant && (
+              <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                ({currentQuadrant})
+              </span>
+            )}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             {totalItemCount > 0 && (
@@ -621,19 +640,26 @@ export function MinimalMinimap({
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/40 pt-2">
               {adjacentNodes.map((node) => {
                 const nodeNum = nodeNumberById.get(node.id);
+                const direction = currentNode
+                  ? describeRelativeDirectionTh(currentNode, node)
+                  : null;
                 return (
                   <button
                     key={node.id}
                     type="button"
                     disabled={disabled}
                     data-testid={`minimap-move-${node.id}`}
-                    aria-label={`เดินไป${node.label}`}
+                    aria-label={`เดินไป${node.label}${direction ? ` (${direction})` : ''}`}
                     onClick={() => onSelectNode?.(node)}
                     className={`min-h-[44px] border-b border-border/70 bg-transparent px-1 text-zinc-200 transition-colors hover:border-accent hover:bg-white/[0.03] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45 ${
                       embeddedInOverlay ? 'text-sm' : 'text-xs'
                     }`}
                   >
-                    {nodeNum ? `จุด ${nodeNum} · ${node.label}` : node.label}
+                    {direction
+                      ? `${direction} → ${node.label}`
+                      : nodeNum
+                        ? `จุด ${nodeNum} · ${node.label}`
+                        : node.label}
                   </button>
                 );
               })}

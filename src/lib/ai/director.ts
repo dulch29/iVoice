@@ -351,6 +351,10 @@ export interface DirectorTurnOptions {
     actions: Array<{ playerName: string; text: string }>;
     playerSkills?: Record<string, PartySkill>;
     showrunnerNote?: string | null;
+    focusPlayerName?: string;
+    focusCastName?: string;
+    focusZoneAnchor?: string;
+    coLocatedActions?: Array<{ playerName: string; text: string }>;
   };
 }
 
@@ -1089,7 +1093,13 @@ export function buildDirectorSystemPrompt(
   accusedPlayer?: { playerName: string; voteCount: number } | null,
   currentFrame: NarrativeFrame = 'storyline',
   offScript?: OffScriptState,
-  pacingMode: 'standard' | 'running' = 'standard'
+  pacingMode: 'standard' | 'running' = 'standard',
+  focusContext?: {
+    focusPlayerName?: string;
+    focusCastName?: string;
+    focusZoneAnchor?: string;
+    coLocatedActions?: Array<{ playerName: string; text: string }>;
+  }
 ): string {
   const castLines = Object.values(blueprint.cast)
     .map(
@@ -1254,6 +1264,18 @@ export function buildDirectorSystemPrompt(
 - **กระชับและช่วยตัดสินใจ:** สรุปสัมผัสตรงหน้าสั้นๆ แล้วชี้นำทางเลือกที่เป็นไปได้จริงอย่างตรงไปตรงมา (1–2 ประโยค) พร้อมประเมินความเสี่ยงต่อ HP ของผู้เล่นอย่างยุติธรรม (ห้ามสั่งตายทีเดียวจาก HP เต็ม)\n`
     : '';
 
+  const spatialClarityBlock = `\nความชัดเจนของภาษาและตำแหน่งสถานที่ (Plain-Thai Visual Clarity & Spatial Grounding):
+- **ภาษาพูดที่จำง่าย เห็นภาพทันที:** ใช้ภาษาไทยธรรมดาที่คนฟังเข้าใจรอบเดียว เลี่ยงคำหรูหรา นามธรรม หรือประโยคซ้อนยาวที่ทำให้งง
+- **อ้างอิงตำแหน่งแบบจำง่าย:** ทุกครั้งที่พูดถึงห้องหรือทางเดิน ให้อ้างอิงทิศและมุมที่จำง่าย (เช่น "ห้องล่างซ้ายมือ", "ประตูทางขวา", "บันไดด้านล่าง") ตามข้อมูล \`focusZoneAnchor\` หรือผัง \`sceneMap\`
+- **ทางแยกซ้าย/ขวา ลดภาระสมอง:** ในเทิร์นเดินสำรวจทางเดิน ให้เสนอตัวเลือกการเดินทางแบบ **2 ทางง่ายๆ ("เลี้ยวซ้ายไป...", "เลี้ยวขวาไป...")** คู่กับแอ็กชันเอาตัวรอดในห้องตรงหน้า 1 ข้อ เพื่อไม่ให้ผู้เล่นเสียสมาธิกับการจำชื่อห้องยาวๆ
+- **เปิดฉากด้วยภาพตรงหน้า 1 ประโยคสั้น:** บอกให้ชัดว่าตอนนี้ตรงหน้ามีอะไรเกิดขึ้นหรือมองเห็นอะไรอยู่ ก่อนเข้าบทพูดหรือเสียงในหัว\n`;
+
+  const focusPlayerBlock = focusContext?.focusPlayerName
+    ? `\nมุมมองผู้เล่นเฉพาะคน (PERSONALIZED PLAYER POV — ${focusContext.focusPlayerName}${focusContext.focusCastName ? ` รับบท ${focusContext.focusCastName}` : ''}):
+- **เล่าเพื่อ "${focusContext.focusPlayerName}" คนเดียวเท่านั้น:** ใช้มุมมองบุคคลที่ 1 ให้ผู้เล่นคนนี้ได้ยินเสียงในหัว รายละเอียดประสาทสัมผัส และตัวเลือก (\`choices\`) ที่ต่างจากเพื่อนตามการกระทำและห้องที่ตัวเองอยู่จริง
+- **ห้ามก๊อปหรือเฉลยการกระทำของคนที่อยู่คนละห้อง:** อิงเฉพาะสิ่งที่ "${focusContext.focusPlayerName}" ทำ${focusContext.coLocatedActions && focusContext.coLocatedActions.length > 0 ? ` และเพื่อนที่อยู่ห้องเดียวกันเท่านั้น` : ' เท่านั้น'}${focusContext.focusZoneAnchor ? `\n- ตำแหน่งอ้างอิงปัจจุบัน: ${focusContext.focusZoneAnchor}` : ''}\n`
+    : '';
+
   const funMomentsBlock = `\nจังหวะความสนุกและโมเมนต์น่าจดจำ (Fun & Thrill Moments — ตัวเกมต้องสนุกด้วยตัวเอง):
 - **ห้ามมีเทิร์นจืด (Zero Boring Turns):** ทุกเทิร์นต้องขยับเดิมพันจริงอย่างน้อย 1 อย่าง (อารมณ์ตัวละครแตก, จับโกหกได้, ของที่เก็บมาแก้เกมได้ผลหรือพัง, ภัยพุ่งเข้าใกล้ หรือแผนบ้าๆ พลิกสถานการณ์สุดขั้ว) ห้ามเขียนแนว "โอเค แล้วคุณจะทำอะไรต่อ"
 - **บทพูดคม กระชับ เหมือนคุยจริง:** เขียนท่อนสั้น 8–18 คำ เปิดด้วยผลลัพธ์/ปฏิกิริยาทันที (ห้ามเล่าซ้ำสิ่งที่ผู้เล่นเพิ่งกดหรือพูด) และปิดท้ายด้วย hook ที่บีบให้ต้องตอบทันที
@@ -1297,7 +1319,7 @@ export function buildDirectorSystemPrompt(
 
 ฉากและบริบท:
 ${blueprint.setting}
-${designContractBlock}${companionBlock}${innerVoiceBlock}${funMomentsBlock}${runningPacingBlock}${beatBlock}
+${designContractBlock}${companionBlock}${innerVoiceBlock}${spatialClarityBlock}${focusPlayerBlock}${funMomentsBlock}${runningPacingBlock}${beatBlock}
 ${blueprint.truthSheet}
 
 ${storyDesignRules}
@@ -2606,10 +2628,16 @@ export async function generateNextTurn(
     const showrunnerNoteLine = cleanShowrunnerNote
       ? `\n- บันทึกผู้กำกับ (Showrunner Note): ${cleanShowrunnerNote}`
       : '';
+    const focusZoneAnchorLine = options?.partyContext?.focusZoneAnchor
+      ? `\n- ตำแหน่งแบบเข้าใจง่าย: ${options.partyContext.focusZoneAnchor}`
+      : '';
+    const focusPlayerLine = options?.partyContext?.focusPlayerName
+      ? `\n- ผู้เล่นโฟกัสรอบนี้: ${options.partyContext.focusPlayerName}${options.partyContext.focusCastName ? ` (บท: ${options.partyContext.focusCastName})` : ''}`
+      : '';
 
     const userPrompt = `สถานะโลกปัจจุบัน (WorldState):
 - กรอบการเล่น: ${currentFrame === 'diverged' ? 'กรอบนอก (diverged — ไล่ล่า/เอาตัวรอดเฉพาะหน้า)' : 'กรอบใน (storyline — เส้นเรื่องหลัก)'}
-- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}${previousRunMemoryLine}${showrunnerNoteLine}
+- เทิร์นที่: ${state.turnCount} | เวลา: ${state.clockTime} (เหลือเวลาอีก ${currentWorld.minutesLeft} นาทีก่อน ${endClockTime})${beatPromptLine}${pacingDirective}${gagLine}${previousRunMemoryLine}${showrunnerNoteLine}${focusPlayerLine}${focusZoneAnchorLine}
 - สถานที่: ${currentWorld.locationLabel} (${currentWorld.location})
 - สถานะเสียง/เทป/วิทยุ: ${currentWorld.tapeState} | ทางออก/ประตู: ${currentWorld.doorState} | ไฟ: ${currentWorld.lightsOn ? 'เปิด' : 'ดับ'}
 - สถานะ ${blueprint.cast.mint.name}: ${currentWorld.mintStatus} (ความไว้ใจ ${state.trust.mint}/100)
@@ -2635,7 +2663,15 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       accusedPlayer,
       currentFrame,
       currentOffScript,
-      options?.pacingMode ?? 'standard'
+      options?.pacingMode ?? 'standard',
+      options?.partyContext?.focusPlayerName || options?.partyContext?.focusZoneAnchor
+        ? {
+            focusPlayerName: options.partyContext.focusPlayerName,
+            focusCastName: options.partyContext.focusCastName,
+            focusZoneAnchor: options.partyContext.focusZoneAnchor,
+            coLocatedActions: options.partyContext.coLocatedActions,
+          }
+        : undefined
     );
     const localParsed = hasLocalAi
       ? await callLocalOpenAiCompatible(systemInstruction, userPrompt, blueprint)

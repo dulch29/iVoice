@@ -17,6 +17,7 @@ import { defaultStanceFor } from '@/lib/story/action-normalizer';
 import { advanceBotCastMembers } from '@/lib/story/bot-simulator';
 import { assignPartySkills } from '@/lib/story/game-mechanics';
 import { resolvePvpClash } from '@/lib/story/pvp-engine';
+import { describeNodeSpatialAnchor } from '@/lib/story/scene-map';
 import { getStoryById, isCasualTheme } from '@/stories/registry';
 import { applyTurnToGameState, createGameState } from '@/stories/state';
 import type {
@@ -1035,40 +1036,79 @@ function toPublicView(
   let viewerCurrentTurn: DirectorTurnResponse = publicCurrentTurn;
   let viewerTranscript: RoomTranscriptEntry[] = room.transcript;
   let viewerGameState: GameState = room.gameState;
-  let selfTurnVersion: number | undefined = self
-    ? (room.zoneTurnVersions?.[rawSelfZone || 'global'] ?? room.turnVersion)
+  const selfTurnVersion: number | undefined = self
+    ? room.turnVersion
     : undefined;
 
-  if (room.blueprint.innerVoiceMode && self) {
-    const viewerZoneKey = rawSelfZone || 'global';
-    const zoneTurn = room.zoneTurns?.[viewerZoneKey];
-    if (zoneTurn) {
-      viewerCurrentTurn = { ...zoneTurn };
+  if (self) {
+    const personalTurn = room.playerTurns?.[self.id];
+    const personalTranscript = room.playerTranscripts?.[self.id];
+    if (personalTurn) {
+      viewerCurrentTurn = { ...personalTurn };
       delete viewerCurrentTurn.secretWhisper;
+    } else if (room.blueprint.innerVoiceMode) {
+      const viewerZoneKey = rawSelfZone || 'global';
+      const zoneTurn = room.zoneTurns?.[viewerZoneKey];
+      if (zoneTurn) {
+        viewerCurrentTurn = { ...zoneTurn };
+        delete viewerCurrentTurn.secretWhisper;
+      }
     }
-    viewerTranscript = room.zoneTranscripts?.[viewerZoneKey] ?? [];
-    selfTurnVersion = room.zoneTurnVersions?.[viewerZoneKey] ?? 1;
 
+    if (personalTranscript) {
+      viewerTranscript = personalTranscript;
+    } else if (room.blueprint.innerVoiceMode) {
+      const viewerZoneKey = rawSelfZone || 'global';
+      viewerTranscript = room.zoneTranscripts?.[viewerZoneKey] ?? [];
+    }
+
+    // Always localize minimap focus & locationLabel to this player's own room
     const sceneMap = room.gameState.worldState.sceneMap;
-    if (sceneMap?.playerPositions) {
-      const filteredPositions: Record<string, string> = {};
-      for (const [key, nodeId] of Object.entries(sceneMap.playerPositions)) {
-        if (nodeId === viewerZoneKey) {
-          filteredPositions[key] = nodeId;
+    if (sceneMap && rawSelfZone) {
+      const viewerZoneKey = rawSelfZone;
+      const viewerNode = sceneMap.nodes.find((n) => n.id === viewerZoneKey);
+      let nextPositions = sceneMap.playerPositions;
+      if (room.blueprint.innerVoiceMode && sceneMap.playerPositions) {
+        const filteredPositions: Record<string, string> = {};
+        for (const [key, nodeId] of Object.entries(sceneMap.playerPositions)) {
+          if (nodeId === viewerZoneKey) {
+            filteredPositions[key] = nodeId;
+          }
         }
+        nextPositions = filteredPositions;
       }
       viewerGameState = {
         ...room.gameState,
         worldState: {
           ...room.gameState.worldState,
+          ...(viewerNode ? { location: viewerNode.id, locationLabel: viewerNode.label } : {}),
           sceneMap: {
             ...sceneMap,
-            playerPositions: filteredPositions,
+            ...(viewerNode ? { currentNodeId: viewerNode.id } : {}),
+            ...(nextPositions !== undefined ? { playerPositions: nextPositions } : {}),
           },
         },
       };
     }
   }
+
+  // Privacy: never leak other players' submitted text while waiting/resolving
+  const viewerPendingSummaries: RoomActionSummary[] = selfPending
+    ? [{ playerName: selfPending.playerName, text: selfPending.text }]
+    : self
+      ? []
+      : getPendingActionSummaries(room);
+
+  // Privacy: lastTurnActions shows only self (plus same-zone teammates when not in innerVoiceMode)
+  const viewerLastTurnActions: RoomActionSummary[] = self
+    ? room.lastTurnActions.filter((entry) => {
+        if (entry.playerName === self.name) return true;
+        if (room.blueprint.innerVoiceMode) return false;
+        const other = room.players.find((p) => p.name === entry.playerName);
+        if (!other) return false;
+        return resolvePlayerZoneId(room, other) === (rawSelfZone || 'global');
+      })
+    : room.lastTurnActions;
 
   const publicBlueprint: StoryBlueprint = {
     ...room.blueprint,
@@ -1150,8 +1190,8 @@ function toPublicView(
     voteVerdict,
     actionTimeline,
     currentTurn: viewerCurrentTurn,
-    pendingActionSummaries: getPendingActionSummaries(room),
-    lastTurnActions: room.lastTurnActions,
+    pendingActionSummaries: viewerPendingSummaries,
+    lastTurnActions: viewerLastTurnActions,
     transcript: viewerTranscript,
     ...(room.castAssignments ? { castAssignments: room.castAssignments } : {}),
     ...(room.pendingActionsByZone
@@ -1421,6 +1461,8 @@ function applyStartRoom(room: MultiplayerRoom, now: number): void {
   room.zoneTurnVersions = {};
   room.zoneTurns = {};
   room.zoneTranscripts = {};
+  room.playerTurns = {};
+  room.playerTranscripts = {};
 
   const maxHp = room.gameState.worldState.maxHp ?? DEFAULT_MAX_HP;
   const initialPlayerHp: Record<string, number> = {};
@@ -1714,6 +1756,14 @@ export async function resolveRoomTurn(
         blueprint: StoryBlueprint;
         gameState: GameState;
         playerNames: string[];
+        targetPlayers: Array<{
+          id: string;
+          publicId: string;
+          name: string;
+          castId?: string;
+          castName?: string;
+          zoneId: string;
+        }>;
         zoneNodeId?: string;
         secretRoleRoster?: Array<{
           playerName: string;
@@ -1775,6 +1825,35 @@ export async function resolveRoomTurn(
       );
     }
 
+    const botControlledPlayerIds = new Set(
+      (room.castAssignments ?? [])
+        .filter((a) => a.controller === 'bot' && a.playerId)
+        .map((a) => a.playerId as string)
+    );
+    const maxHp = room.gameState.worldState.maxHp ?? DEFAULT_MAX_HP;
+    const nonBotHumans = room.players.filter(
+      (p) => !botControlledPlayerIds.has(p.id)
+    );
+    const aliveHumans = nonBotHumans.filter(
+      (p) => (room.playerHp?.[p.id] ?? maxHp) > 0
+    );
+    const activeHumans =
+      aliveHumans.length > 0 ? aliveHumans : nonBotHumans;
+    const targetPlayers = activeHumans.map((p) => {
+      const assignment = room.castAssignments?.find((a) => a.playerId === p.id);
+      const castMember = assignment
+        ? room.blueprint.playableCast?.find((c) => c.id === assignment.castId)
+        : undefined;
+      return {
+        id: p.id,
+        publicId: p.publicId,
+        name: p.name,
+        ...(assignment?.castId ? { castId: assignment.castId } : {}),
+        ...(castMember?.name ? { castName: castMember.name } : {}),
+        zoneId: resolvePlayerZoneId(room, p, room.pendingActions[p.id]?.nodeId),
+      };
+    });
+
     player.lastSeenAt = now;
     room.status = 'resolving';
     room.updatedAt = now;
@@ -1787,6 +1866,7 @@ export async function resolveRoomTurn(
         blueprint: room.blueprint,
         gameState: room.gameState,
         playerNames: room.players.map((p) => p.name),
+        targetPlayers,
         zoneNodeId: zonePending && zonePending.length > 0 ? zoneNodeId : undefined,
         secretRoleRoster:
           room.secretRoles && Object.keys(room.secretRoles).length > 0
@@ -1842,72 +1922,192 @@ export async function resolveRoomTurn(
       : [{ playerName: 'หมดเวลา', text: claimed.timeoutText! }];
 
   try {
-    const zoneNode = claimed.zoneNodeId
-      ? claimed.gameState.worldState.sceneMap?.nodes.find(
-          (n) => n.id === claimed.zoneNodeId
-        )
-      : undefined;
-    const effectiveGameState: GameState =
-      claimed.zoneNodeId && claimed.gameState.worldState.sceneMap
-        ? {
-            ...claimed.gameState,
-            worldState: {
-              ...claimed.gameState.worldState,
-              location: claimed.zoneNodeId,
-              ...(zoneNode?.label ? { locationLabel: zoneNode.label } : {}),
-              sceneMap: {
-                ...claimed.gameState.worldState.sceneMap,
-                currentNodeId: claimed.zoneNodeId,
-              },
+    const resolvedByPlayer = await Promise.all(
+      claimed.targetPlayers.map(async (tp) => {
+        const ownAction = claimed.submittedActions.find(
+          (a) => a.playerId === tp.id
+        );
+        const ownText =
+          ownAction?.text ??
+          claimed.timeoutText ??
+          'ยืนสังเกตสถานการณ์รอบตัว';
+
+        const coLocatedActions: RoomActionSummary[] = claimed.submittedActions
+          .filter(
+            (a) =>
+              a.playerId !== tp.id &&
+              (a.nodeId ?? tp.zoneId) === tp.zoneId
+          )
+          .map((a) => ({ playerName: a.playerName, text: a.text }));
+
+        const zoneNode = claimed.gameState.worldState.sceneMap?.nodes.find(
+          (n) => n.id === tp.zoneId
+        );
+        const effectiveGameState: GameState =
+          claimed.gameState.worldState.sceneMap && tp.zoneId !== 'global'
+            ? {
+                ...claimed.gameState,
+                worldState: {
+                  ...claimed.gameState.worldState,
+                  location: tp.zoneId,
+                  ...(zoneNode?.label ? { locationLabel: zoneNode.label } : {}),
+                  sceneMap: {
+                    ...claimed.gameState.worldState.sceneMap,
+                    currentNodeId: tp.zoneId,
+                  },
+                },
+              }
+            : claimed.gameState;
+
+        const focusZoneAnchor =
+          effectiveGameState.worldState.sceneMap && tp.zoneId !== 'global'
+            ? describeNodeSpatialAnchor(
+                effectiveGameState.worldState.sceneMap,
+                tp.zoneId
+              )?.summaryLine
+            : undefined;
+
+        const playerActions: RoomActionSummary[] = [
+          { playerName: tp.name, text: ownText },
+          ...coLocatedActions,
+        ];
+        const playerInput =
+          coLocatedActions.length > 0
+            ? `[${tp.name}]: "${ownText}"\nเพื่อนที่อยู่ห้องเดียวกันในเทิร์นนี้:\n${coLocatedActions
+                .map((a) => `- [${a.playerName}]: "${a.text}"`)
+                .join('\n')}`
+            : `[${tp.name}]: "${ownText}"`;
+
+        const playerTurn = await generateNextTurn(
+          claimed.blueprint,
+          effectiveGameState,
+          playerInput,
+          undefined,
+          claimed.playerNames,
+          claimed.secretRoleRoster,
+          claimed.accusedPlayer,
+          {
+            partyContext: {
+              actions: playerActions,
+              playerSkills: claimed.partySkills,
+              showrunnerNote: claimed.showrunnerNote,
+              focusPlayerName: tp.name,
+              focusCastName: tp.castName,
+              focusZoneAnchor,
+              coLocatedActions,
             },
           }
-        : claimed.gameState;
+        );
 
-    const turn = await generateNextTurn(
-      claimed.blueprint,
-      effectiveGameState,
-      combinedInput,
-      undefined,
-      claimed.playerNames,
-      claimed.secretRoleRoster,
-      claimed.accusedPlayer,
-      {
-        partyContext: {
-          actions: actionSummaries,
-          playerSkills: claimed.partySkills,
-          showrunnerNote: claimed.showrunnerNote,
-        },
-      }
+        return { target: tp, ownText, playerInput, turn: playerTurn };
+      })
     );
 
-    // Phase 2: Persist resolved turn via CAS (preserves any player who late-joined during LLM generation)
+    const primaryResult = resolvedByPlayer[0];
+    const turn = primaryResult.turn;
+
+    // Phase 2: Persist resolved round atomically via CAS (preserves any player who late-joined during LLM generation)
     const saved = await mutateRoom(claimed.code, (room) => {
+      // Advance turnCount & minutesLeft ONCE for the whole round using the primary turn
       const updatedState = applyTurnToGameState(
         room.gameState,
-        turn,
+        primaryResult.turn,
         combinedInput,
         { maxHistory: MAX_HISTORY_ENTRIES }
       );
 
+      // Merge state deltas from every player's personalized turn into canonical room state
+      let maxTension = updatedState.tension;
+      let anyEnded = Boolean(primaryResult.turn.ended);
+      const clueSet = new Set(updatedState.cluesFound);
+      const invSet = new Set(updatedState.worldState.inventory);
+      const nextMap = updatedState.worldState.sceneMap;
+
+      for (let i = 1; i < resolvedByPlayer.length; i += 1) {
+        const res = resolvedByPlayer[i];
+        const otherTurn = res.turn;
+        if (otherTurn.ended) anyEnded = true;
+        if (otherTurn.newClues) {
+          for (const clue of otherTurn.newClues) {
+            const clean = clue.trim();
+            if (clean && !clueSet.has(clean)) {
+              clueSet.add(clean);
+              updatedState.cluesFound.push(clean);
+            }
+          }
+        }
+        if (otherTurn.worldState?.inventory) {
+          for (const item of otherTurn.worldState.inventory) {
+            const clean = item.trim();
+            if (clean && !invSet.has(clean)) {
+              invSet.add(clean);
+              updatedState.worldState.inventory.push(clean);
+            }
+          }
+        }
+        maxTension = Math.max(
+          maxTension,
+          Math.max(0, Math.min(100, room.gameState.tension + (otherTurn.tensionDelta ?? 0)))
+        );
+        const otherMap = otherTurn.worldState?.sceneMap;
+        if (nextMap && otherMap) {
+          const movedTo = otherMap.currentNodeId;
+          if (movedTo && nextMap.nodes.some((n) => n.id === movedTo)) {
+            const destNode = nextMap.nodes.find((n) => n.id === movedTo);
+            if (destNode) destNode.status = 'visited';
+            nextMap.playerPositions = {
+              ...(nextMap.playerPositions ?? {}),
+              [res.target.name]: movedTo,
+              ...(res.target.castId ? { [res.target.castId]: movedTo } : {}),
+            };
+          }
+          if (otherMap.playerPositions) {
+            for (const [k, dest] of Object.entries(otherMap.playerPositions)) {
+              if (nextMap.nodes.some((n) => n.id === dest)) {
+                nextMap.playerPositions = {
+                  ...(nextMap.playerPositions ?? {}),
+                  [k]: dest,
+                };
+              }
+            }
+          }
+          for (const otherNode of otherMap.nodes) {
+            const targetNode = nextMap.nodes.find((n) => n.id === otherNode.id);
+            if (targetNode && otherNode.status === 'visited') {
+              targetNode.status = 'visited';
+            } else if (
+              targetNode &&
+              targetNode.status === 'hinted' &&
+              otherNode.status === 'discovered'
+            ) {
+              targetNode.status = 'discovered';
+            }
+          }
+        }
+      }
+      updatedState.tension = Math.max(0, Math.min(100, maxTension));
+      updatedState.ended = anyEnded;
+
       let resolvedWhisper: MultiplayerRoom['secretWhisper'] = null;
-      if (turn.secretWhisper) {
-        const targetNorm = turn.secretWhisper.targetPlayerName
+      const whisperTurn = resolvedByPlayer.find((r) => r.turn.secretWhisper)?.turn;
+      if (whisperTurn?.secretWhisper) {
+        const targetNorm = whisperTurn.secretWhisper.targetPlayerName
           .trim()
           .toLowerCase();
         const matchedPlayer = room.players.find(
           (p) => p.name.trim().toLowerCase() === targetNorm
         );
         const resolvedName =
-          matchedPlayer?.name ?? turn.secretWhisper.targetPlayerName.trim();
+          matchedPlayer?.name ?? whisperTurn.secretWhisper.targetPlayerName.trim();
         resolvedWhisper = {
           targetPlayerName: resolvedName,
-          text: turn.secretWhisper.text,
+          text: whisperTurn.secretWhisper.text,
           targetPublicId: matchedPlayer?.publicId ?? null,
         };
 
         const whisperHistoryEntry = {
           role: 'director' as const,
-          summary: `[กระซิบส่วนตัวถึง ${resolvedName}: ${turn.secretWhisper.text}]`,
+          summary: `[กระซิบส่วนตัวถึง ${resolvedName}: ${whisperTurn.secretWhisper.text}]`,
         };
         const appended = [...updatedState.history, whisperHistoryEntry];
         updatedState.history =
@@ -1935,10 +2135,12 @@ export async function resolveRoomTurn(
       const sanitizedTurn: DirectorTurnResponse = { ...turn };
       delete sanitizedTurn.secretWhisper;
 
-      if (turn.hpDeltaByPlayer && Object.keys(turn.hpDeltaByPlayer).length > 0) {
-        const maxHp = updatedState.worldState.maxHp ?? DEFAULT_MAX_HP;
-        const deltasByPlayerId: Record<string, number> = {};
-        for (const [key, delta] of Object.entries(turn.hpDeltaByPlayer)) {
+      // Apply per-player HP deltas from ALL players' resolved turns
+      const combinedHpDeltasByPlayerId: Record<string, number> = {};
+      for (const res of resolvedByPlayer) {
+        const deltas = res.turn.hpDeltaByPlayer;
+        if (!deltas) continue;
+        for (const [key, delta] of Object.entries(deltas)) {
           const norm = key.trim().toLowerCase();
           const matched = room.players.find(
             (p) =>
@@ -1947,20 +2149,53 @@ export async function resolveRoomTurn(
               p.name.trim().toLowerCase() === norm
           );
           if (matched) {
-            deltasByPlayerId[matched.id] = delta;
+            combinedHpDeltasByPlayerId[matched.id] =
+              (combinedHpDeltasByPlayerId[matched.id] ?? 0) + delta;
           }
         }
-        if (Object.keys(deltasByPlayerId).length > 0) {
-          const { nextHpMap } = applyPlayerHpDeltas(
-            room.playerHp,
-            deltasByPlayerId,
-            maxHp
-          );
-          room.playerHp = nextHpMap;
-          updatedState.worldState.playerHp = Object.fromEntries(
-            room.players.map((p) => [p.name, nextHpMap[p.id] ?? maxHp])
-          );
-        }
+      }
+      if (Object.keys(combinedHpDeltasByPlayerId).length > 0) {
+        const maxHp = updatedState.worldState.maxHp ?? DEFAULT_MAX_HP;
+        const { nextHpMap } = applyPlayerHpDeltas(
+          room.playerHp,
+          combinedHpDeltasByPlayerId,
+          maxHp
+        );
+        room.playerHp = nextHpMap;
+        updatedState.worldState.playerHp = Object.fromEntries(
+          room.players.map((p) => [p.name, nextHpMap[p.id] ?? maxHp])
+        );
+      }
+
+      // Persist personalized turn & transcript for each player
+      const playerTurns = (room.playerTurns ??= {});
+      const playerTranscripts = (room.playerTranscripts ??= {});
+      for (const res of resolvedByPlayer) {
+        const sanitizedPlayerTurn: DirectorTurnResponse = { ...res.turn };
+        delete sanitizedPlayerTurn.secretWhisper;
+        playerTurns[res.target.id] = sanitizedPlayerTurn;
+
+        const prevPlayerTx =
+          playerTranscripts[res.target.id] ??
+          room.zoneTranscripts?.[res.target.zoneId] ??
+          [];
+        const selfEntry: RoomTranscriptEntry = {
+          id: `p-${res.target.publicId}-v${nextVersion}-in-${Date.now()}`,
+          speakerLabel: res.target.name,
+          text: res.ownText,
+          isPlayer: true,
+          turnVersion: nextVersion,
+        };
+        const dirEntries = segmentsToTranscript(
+          room.blueprint,
+          res.turn,
+          nextVersion
+        );
+        playerTranscripts[res.target.id] = [
+          ...prevPlayerTx,
+          selfEntry,
+          ...dirEntries,
+        ].slice(-MAX_TRANSCRIPT_ENTRIES);
       }
 
       room.peakTension = Math.max(
@@ -2034,7 +2269,7 @@ export async function resolveRoomTurn(
         ...playerEntries,
         ...directorEntries,
       ].slice(-MAX_TRANSCRIPT_ENTRIES);
-      room.status = turn.ended ? 'ended' : 'playing';
+      room.status = anyEnded ? 'ended' : 'playing';
       room.updatedAt = Date.now();
 
       // Zero-LLM bot backfill progression when playableCast + sceneMap are active
@@ -2092,7 +2327,7 @@ export async function resolveRoomTurn(
         save: true,
         result: {
           view: toPublicView(room, requesterId),
-          showrunnerParams: !turn.ended
+          showrunnerParams: !anyEnded
             ? {
                 blueprint: room.blueprint,
                 state: room.gameState,
@@ -2199,40 +2434,38 @@ export async function submitRoomAction(
     byZone[zoneId] = [...existingZoneList, pendingEntry];
     room.updatedAt = now;
 
-    // Independent Clock: resolve as soon as all active human players in this zone have submitted
+    // Synchronized Round: wait until ALL active human players have submitted before resolving ONCE
     const botControlledPlayerIds = new Set(
       (room.castAssignments ?? [])
         .filter((a) => a.controller === 'bot' && a.playerId)
         .map((a) => a.playerId as string)
     );
-    const activeHumansInZone = room.players.filter(
-      (p) =>
-        !botControlledPlayerIds.has(p.id) &&
-        resolvePlayerZoneId(
-          room,
-          p,
-          p.id === player.id ? options?.nodeId : room.pendingActions[p.id]?.nodeId
-        ) === zoneId
+    const maxHp = room.gameState.worldState.maxHp ?? DEFAULT_MAX_HP;
+    const nonBotHumans = room.players.filter(
+      (p) => !botControlledPlayerIds.has(p.id)
     );
-    const zoneReady =
-      activeHumansInZone.length > 0 &&
-      activeHumansInZone.every((p) => Boolean(room.pendingActions[p.id]));
+    const aliveHumans = nonBotHumans.filter(
+      (p) => (room.playerHp?.[p.id] ?? maxHp) > 0
+    );
+    const activeHumans =
+      aliveHumans.length > 0 ? aliveHumans : nonBotHumans;
+    const allSubmitted =
+      activeHumans.length > 0 &&
+      activeHumans.every((p) => Boolean(room.pendingActions[p.id]));
 
     return {
       save: true,
       result: {
         code: room.code,
-        allSubmitted: zoneReady,
-        zoneNodeId: zoneReady ? zoneId : undefined,
+        allSubmitted,
+        zoneNodeId: undefined as string | undefined,
         view: toPublicView(room, playerId),
       },
     };
   });
 
   if (submitted.allSubmitted) {
-    const resolvedView = await resolveRoomTurn(submitted.code, playerId, {
-      zoneNodeId: submitted.zoneNodeId,
-    });
+    const resolvedView = await resolveRoomTurn(submitted.code, playerId);
     return { room: resolvedView, autoResolved: true };
   }
 

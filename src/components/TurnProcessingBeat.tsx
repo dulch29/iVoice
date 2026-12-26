@@ -42,6 +42,7 @@ export interface TurnProcessingBeatProps {
   actions?: TurnProcessingAction[];
   companionName?: string;
   locationLabel?: string;
+  reactionLine?: string | null;
 }
 
 function formatElapsed(seconds: number): string {
@@ -82,6 +83,7 @@ export function TurnProcessingBeat({
   actions,
   companionName,
   locationLabel,
+  reactionLine,
 }: TurnProcessingBeatProps) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [lineIndex, setLineIndex] = useState(0);
@@ -118,11 +120,14 @@ export function TurnProcessingBeat({
   ] as const;
 
   const activeStageLabel = stageLabels[stageIndex];
-  const activeMicroLine = microLines[lineIndex % microLines.length];
+  const activeMicroLine =
+    reactionLine && elapsedSeconds < 2
+      ? reactionLine
+      : microLines[lineIndex % microLines.length];
 
   return (
     <div
-      className="w-full space-y-3 rounded-md border border-border bg-card p-4 text-left"
+      className="w-full space-y-3 rounded-md border border-border bg-card p-3 text-left sm:p-4"
       role="status"
       aria-live="polite"
     >
@@ -166,7 +171,9 @@ export function TurnProcessingBeat({
                 <span className="shrink-0 font-medium text-zinc-200">
                   {action.playerName}:
                 </span>
-                <span className="text-zinc-300">{action.text}</span>
+                <span className="min-w-0 break-words text-zinc-300">
+                  {action.text}
+                </span>
               </li>
             ))}
           </ul>

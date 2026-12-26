@@ -253,8 +253,15 @@ export function MultiplayerStage({
   }, [room]);
 
   useEffect(() => {
+    const prev = isResolvingRef.current;
     isResolvingRef.current = isResolving;
-  }, [isResolving]);
+    if (!prev && isResolving) {
+      engineRef.current?.playMicroReaction?.(
+        isCasualTheme(blueprint.theme) ? 'casual_banter' : 'tense_default',
+        gameState.turnCount
+      );
+    }
+  }, [isResolving, engineRef, blueprint.theme, gameState.turnCount]);
 
   useEffect(() => {
     const prev = prevTurnCountForRoleRef.current;

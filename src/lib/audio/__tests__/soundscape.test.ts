@@ -1219,5 +1219,31 @@ describe('HorrorAudioEngine', () => {
 
       engine.dispose();
     });
+
+    it('synthesizes instant playMicroReaction audio across all kinds and respects muted', async () => {
+      const engine = new HorrorAudioEngine();
+      await engine.init();
+
+      const beforeOsc = activeCtx.oscillators.length;
+      const beforeSrc = activeCtx.bufferSources.length;
+      engine.playMicroReaction('physical_rush', 0);
+      engine.playMicroReaction('stealth_inspect', 0);
+      engine.playMicroReaction('intercom_talk', 0);
+      engine.playMicroReaction('urgent_panic', 0);
+      engine.playMicroReaction('casual_banter', 0);
+      engine.playMicroReaction('tense_default', 1);
+      expect(activeCtx.oscillators.length).toBeGreaterThan(beforeOsc);
+      expect(activeCtx.bufferSources.length).toBeGreaterThan(beforeSrc);
+
+      const mutedOsc = activeCtx.oscillators.length;
+      const mutedSrc = activeCtx.bufferSources.length;
+      engine.setMuted(true);
+      engine.playMicroReaction('physical_rush', 0);
+      engine.playMicroReaction('tense_default', 2);
+      expect(activeCtx.oscillators.length).toBe(mutedOsc);
+      expect(activeCtx.bufferSources.length).toBe(mutedSrc);
+
+      engine.dispose();
+    });
   });
 });

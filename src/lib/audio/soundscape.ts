@@ -1,5 +1,6 @@
 import { normalizeThaiForTts } from '@/lib/ai/thai-tts-normalize';
 import type { BackgroundFoleyCue } from '@/lib/audio/foley-triggers';
+import type { MicroReactionKind } from '@/lib/audio/micro-reactions';
 import type {
   AmbientProfile,
   MoodType,
@@ -1862,6 +1863,59 @@ export class HorrorAudioEngine {
       lfo.stop(now + 0.2);
     } catch {
       // already stopped
+    }
+  }
+
+  /** Instant <200ms diegetic micro-reaction to kill dead air while LLM + TTS load. */
+  public playMicroReaction(kind: MicroReactionKind, seed = 0): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (this.muted || !ctx || !sfxGain) return;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    switch (kind) {
+      case 'physical_rush':
+        this.playTone(now, 0.14, 'triangle', 110, 48, 0.18, 0.004, 380);
+        this.playNoiseBurst(now + 0.02, 0.24, 'bandpass', 680, 1.3, 0.1, 'pink', 0.02);
+        break;
+      case 'stealth_inspect':
+        this.playNoiseBurst(now, 0.022, 'bandpass', 2200, 2.2, 0.055, 'white', 0.002);
+        this.playNoiseBurst(now + 0.04, 0.34, 'bandpass', 620, 1.5, 0.055, 'pink', 0.1);
+        break;
+      case 'intercom_talk':
+        this.playNoiseBurst(now, 0.028, 'bandpass', 1900, 2.0, 0.06, 'white', 0.002);
+        this.playTone(now + 0.01, 0.06, 'triangle', 620, 480, 0.04, 0.004, 1600);
+        this.playNoiseBurst(now + 0.04, 0.28, 'bandpass', 1450, 1.2, 0.045, 'white', 0.03);
+        break;
+      case 'urgent_panic':
+        this.playTone(now, 0.13, 'sine', 72, 40, 0.16, 0.008, 160);
+        this.playTone(now + 0.18, 0.13, 'sine', 66, 38, 0.14, 0.008, 160);
+        this.playNoiseBurst(now + 0.05, 0.28, 'bandpass', 900, 1.6, 0.065, 'pink', 0.06);
+        break;
+      case 'casual_banter':
+        this.playTone(now, 0.09, 'sine', 440, 520, 0.055, 0.006, 2200);
+        this.playTone(now + 0.075, 0.12, 'sine', 660, 660, 0.06, 0.006, 2600);
+        break;
+      case 'tense_default':
+      default: {
+        const variant = Math.abs(seed) % 3;
+        if (variant === 0) {
+          // Subtle startled breath
+          this.playNoiseBurst(now, 0.34, 'bandpass', 740, 1.4, 0.06, 'pink', 0.08);
+        } else if (variant === 1) {
+          // Soft distant floor creak
+          this.playTone(now, 0.36, 'triangle', 290, 210, 0.035, 0.05, 920);
+        } else {
+          // Quiet room air shift + low pulse
+          this.playTone(now, 0.24, 'sine', 92, 54, 0.08, 0.02, 220);
+          this.playNoiseBurst(now, 0.28, 'bandpass', 520, 1.2, 0.04, 'brown', 0.06);
+        }
+        break;
+      }
     }
   }
 

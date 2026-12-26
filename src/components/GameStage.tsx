@@ -40,6 +40,7 @@ import {
 import { TypewriterSubtitle } from '@/components/TypewriterSubtitle';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { classifyMicroReaction } from '@/lib/audio/micro-reactions';
 import { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
@@ -126,6 +127,9 @@ export function GameStage() {
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [turnError, setTurnError] = useState('');
   const [pendingActionText, setPendingActionText] = useState<string | null>(
+    null
+  );
+  const [pendingReactionLine, setPendingReactionLine] = useState<string | null>(
     null
   );
   const [peakTension, setPeakTension] = useState(25);
@@ -780,12 +784,31 @@ export function GameStage() {
       const session = sessionRef.current;
       handleInterruptForInput();
       consecutiveSilentTimeoutsRef.current = 0;
+      const reaction = classifyMicroReaction(
+        trimmed,
+        blueprint.ambience ?? 'room',
+        isCasualTheme(blueprint.theme),
+        gameState.turnCount
+      );
       engineRef.current?.playImmediateAck(blueprint.ambience ?? 'room');
+      engineRef.current?.playMicroReaction?.(reaction.kind, gameState.turnCount);
+      if (
+        (reaction.kind === 'physical_rush' || reaction.kind === 'urgent_panic') &&
+        typeof navigator !== 'undefined' &&
+        'vibrate' in navigator
+      ) {
+        try {
+          navigator.vibrate(18);
+        } catch {
+          // ignore vibration permission errors on restricted mobile browsers
+        }
+      }
       engineRef.current?.startThinkingLoop();
       setCrisisSecondsLeft(null);
       setTurnError('');
       setInputFocusSignal(0);
       setPendingActionText(trimmed);
+      setPendingReactionLine(reaction.caption);
       isLoadingTurnRef.current = true;
       setIsLoadingTurn(true);
 
@@ -816,6 +839,7 @@ export function GameStage() {
           engineRef.current?.stopThinkingLoop();
           setNeedsPasscode(true);
           setPendingActionText(null);
+          setPendingReactionLine(null);
           isLoadingTurnRef.current = false;
           setIsLoadingTurn(false);
           return;
@@ -894,6 +918,7 @@ export function GameStage() {
               engineRef.current?.playMicClick('close');
             }
             setPendingActionText(null);
+            setPendingReactionLine(null);
             isLoadingTurnRef.current = false;
             setIsLoadingTurn(false);
             return;
@@ -937,6 +962,7 @@ export function GameStage() {
           tension: updatedState.tension,
         });
         setPendingActionText(null);
+        setPendingReactionLine(null);
         isLoadingTurnRef.current = false;
         setIsLoadingTurn(false);
 
@@ -1011,6 +1037,7 @@ export function GameStage() {
           engineRef.current?.playMicClick('close');
         }
         setPendingActionText(null);
+        setPendingReactionLine(null);
         isLoadingTurnRef.current = false;
         setIsLoadingTurn(false);
       }
@@ -1797,6 +1824,7 @@ export function GameStage() {
                       : undefined
                   }
                   locationLabel={gameState.worldState.locationLabel}
+                  reactionLine={pendingReactionLine}
                 />
               ) : activeSegment ? (
                 <div className="ivoice-subtitle-shadow w-full">

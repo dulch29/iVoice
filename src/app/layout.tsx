@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import {
   IBM_Plex_Mono,
   IBM_Plex_Sans_Thai,
@@ -28,6 +28,13 @@ const SITE_TITLE = 'iVoice — สตูดิโอสร้างเรื่�
 const SITE_DESCRIPTION =
   'สร้างเรื่องราวของคุณได้ทุกแนว เล่นเดี่ยวหรือ Co-op 2–12 คนพร้อมกัน ขับเคลื่อนด้วย AI Game Master และเสียงพากย์ไทยสด';
 
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#09090b',
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_SITE_URL || 'https://ivoice-pi.vercel.app'
@@ -35,6 +42,11 @@ export const metadata: Metadata = {
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
   manifest: '/site.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'iVoice',
+  },
   openGraph: {
     type: 'website',
     siteName: 'iVoice',
@@ -62,7 +74,7 @@ export default function RootLayout({
     >
       <body
         suppressHydrationWarning
-        className="min-h-screen bg-background text-foreground antialiased selection:bg-orange-500/30 selection:text-foreground"
+        className="min-h-dvh overflow-x-hidden bg-background text-foreground antialiased selection:bg-orange-500/30 selection:text-foreground"
       >
         {children}
       </body>

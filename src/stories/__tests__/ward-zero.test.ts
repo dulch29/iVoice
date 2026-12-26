@@ -140,6 +140,11 @@ describe('ward-zero hospital split-spawn inner-voice pilot', () => {
       );
       expect(turn.mode).toBe('demo');
       expect(turn.segments.length).toBeGreaterThan(0);
+      expect(bp.cast.tape.voiceName).toBe('Orus');
+      expect(bp.cast.tape.dspProfile).toBe('intercom');
+      expect(bp.openingTurn.segments.some((s) => s.speaker === 'mint')).toBe(true);
+      expect(bp.openingTurn.segments.some((s) => s.speaker === 'tape')).toBe(true);
+      expect(turn.segments.some((s) => s.speaker === 'mint')).toBe(true);
       state = applyTurnToGameState(
         state,
         turn,

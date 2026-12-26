@@ -1,5 +1,14 @@
 import type { BotArchetype, PvpStance } from '@/stories/types';
 
+export interface SttContextHints {
+  storyTitle?: string;
+  location?: string;
+  castNames?: string[];
+  items?: string[];
+  choices?: string[];
+  recentLine?: string;
+}
+
 const THAI_ACTION_VERBS = [
   'ต่อย',
   'ชก',
@@ -31,6 +40,50 @@ const THAI_ACTION_VERBS = [
   'ฟาด',
   'ดัน',
   'ดึง',
+  'ซ้าย',
+  'ขวา',
+  'ตรงไป',
+  'เร่ง',
+  'ชะลอ',
+  'ก้ม',
+  'หมอบ',
+  'กระโดด',
+  'แง้ม',
+  'สอดแนม',
+  'ตรวจ',
+  'สำรวจ',
+  'รักษา',
+  'พันแผล',
+  'ช่วย',
+  'พยุง',
+  'เรียก',
+  'คุย',
+  'ตอบ',
+  'บอก',
+  'ปลดล็อก',
+  'กด',
+  'แตะ',
+  'ล่อ',
+  'ปา',
+  'สาด',
+  'แปะ',
+  'จุด',
+  'ดับ',
+  'ถอย',
+  'ย่อง',
+  'หา',
+  'เก็บ',
+  'อ่านตัวเลือก',
+  'ฟังซ้ำ',
+  'ขอคำใบ้',
+  'หยุดก่อน',
+  'พักก่อน',
+  'ข้อหนึ่ง',
+  'ข้อสอง',
+  'ข้อสาม',
+  'เลือกหนึ่ง',
+  'เลือกสอง',
+  'เลือกสาม',
 ] as const;
 
 /**
@@ -49,13 +102,38 @@ const STANDALONE_ASR_CORRECTIONS: Record<string, string> = {
   ซอน: 'ซ่อน',
   ควา: 'คว้า',
   ชกมัน: 'ชกมัน',
+  รอปอพอ: 'รปภ.',
+  คีการ์ด: 'คีย์การ์ด',
+  คีย์กาด: 'คีย์การ์ด',
+  ไฟชาย: 'ไฟฉาย',
+  ฟัังซ้ำ: 'ฟังซ้ำ',
 };
+
+const THAI_GAME_TERM_REPAIRS: ReadonlyArray<[RegExp, string]> = [
+  [/รอ\s*ปอ\s*พอ|ร\.ป\.ภ\./g, 'รปภ.'],
+  [/คีย์\s*กาด|คี\s*การ์ด|คี\s*กาด/g, 'คีย์การ์ด'],
+  [/อิน\s*เตอ\s*คอม/g, 'อินเตอร์คอม'],
+  [/ไฟ\s*ชาย(?=\s|$|ไป|ส่อง|มา|ที่)/g, 'ไฟฉาย'],
+  [/ผ้า\s*พัน\s*แผ(?=\s|$|ให้|ที่)/g, 'ผ้าพันแผล'],
+  [/บัน\s*ได\s*นี\s*ไฟ/g, 'บันไดหนีไฟ'],
+  [/ขวาน\s*ดับ\s*เพิง/g, 'ขวานดับเพลิง'],
+];
+
+export function repairThaiGameTerms(text: string): string {
+  let out = text;
+  for (const [pattern, replacement] of THAI_GAME_TERM_REPAIRS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
+}
 
 /**
  * Cleans filler punctuation/whitespace from spoken or typed player input and
  * conservatively repairs standalone short Thai ASR homophone slips.
  */
-export function normalizeVoiceActionText(raw: string): string {
+export function normalizeVoiceActionText(
+  raw: string
+): string {
   const collapsed = raw
     .replace(/\s+/g, ' ')
     .replace(/^[\s"'`.,!?…-]+|[\s"'`.,…-]+$/g, '')
@@ -66,15 +144,40 @@ export function normalizeVoiceActionText(raw: string): string {
   const exactFix = STANDALONE_ASR_CORRECTIONS[collapsed];
   if (exactFix) return exactFix;
 
-  return collapsed;
+  return repairThaiGameTerms(collapsed);
+}
+
+function collectHintKeywords(hints?: SttContextHints): string[] {
+  if (!hints) return [];
+  const rawTerms = [
+    hints.location ?? '',
+    ...(hints.castNames ?? []),
+    ...(hints.items ?? []),
+    ...(hints.choices ?? []).flatMap((c) =>
+      c
+        .split(/\s+/)
+        .map((w) => w.trim())
+        .filter((w) => w.length >= 2)
+    ),
+  ];
+  return Array.from(
+    new Set(
+      rawTerms
+        .map((t) => t.replace(/[()·]/g, ' ').trim())
+        .filter((t) => t.length >= 2)
+    )
+  ).slice(0, 40);
 }
 
 /**
- * Given SpeechRecognition alternatives (top-N), prefers an alternative that
- * contains a clear Thai physical/game action verb; otherwise falls back to the
- * first non-empty alternative.
+ * Given SpeechRecognition alternatives (top-N), scores each alternative using
+ * contextual story terms (cast, items, location, choices) and Thai action verbs;
+ * breaks ties in favor of earlier (higher-confidence) alternatives.
  */
-export function pickBestSpeechAlternative(alternatives: string[]): string {
+export function pickBestSpeechAlternative(
+  alternatives: string[],
+  hints?: SttContextHints
+): string {
   const cleaned = alternatives
     .map((alt) => normalizeVoiceActionText(alt))
     .filter(Boolean);
@@ -82,16 +185,33 @@ export function pickBestSpeechAlternative(alternatives: string[]): string {
   if (cleaned.length === 0) return '';
   if (cleaned.length === 1) return cleaned[0];
 
-  const exactActionMatch = cleaned.find((candidate) =>
-    THAI_ACTION_VERBS.some((verb) => candidate === verb)
-  );
-  if (exactActionMatch) return exactActionMatch;
+  const hintKeywords = collectHintKeywords(hints);
+  let best = cleaned[0];
+  let bestScore = -1;
 
-  const actionMatch = cleaned.find((candidate) =>
-    THAI_ACTION_VERBS.some((verb) => candidate.includes(verb))
-  );
+  for (let i = 0; i < cleaned.length; i++) {
+    const candidate = cleaned[i];
+    let score = 0;
 
-  return actionMatch ?? cleaned[0];
+    for (const term of hintKeywords) {
+      if (candidate === term || candidate.includes(term)) {
+        score += 4;
+      }
+    }
+
+    if (THAI_ACTION_VERBS.some((verb) => candidate === verb)) {
+      score += 2;
+    } else if (THAI_ACTION_VERBS.some((verb) => candidate.includes(verb))) {
+      score += 1;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+
+  return best;
 }
 
 // ---------------------------------------------------------------------------

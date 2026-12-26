@@ -19,6 +19,7 @@ const RequestSchema = z.object({
   playerInput: z.string().min(1).max(500),
   choiceIndex: z.number().int().min(0).max(10).optional(),
   previousRunMemory: z.string().max(240).optional(),
+  pacingMode: z.enum(['standard', 'running']).optional(),
   customBlueprint: StoryBlueprintSchema.optional(),
   state: z.object({
     storyId: z.string(),
@@ -76,6 +77,7 @@ export async function POST(request: Request) {
       playerInput,
       choiceIndex,
       previousRunMemory,
+      pacingMode,
       customBlueprint,
     } = parsed.data;
 
@@ -120,6 +122,7 @@ export async function POST(request: Request) {
                 undefined,
                 {
                   previousRunMemory,
+                  pacingMode,
                   onFirstSegmentReady: (segment) => {
                     prewarmSegmentTts(blueprint, segment, {
                       byokElevenLabsKey,
@@ -165,6 +168,7 @@ export async function POST(request: Request) {
         undefined,
         {
           previousRunMemory,
+          pacingMode,
           onFirstSegmentReady: (segment) => {
             prewarmSegmentTts(blueprint, segment, {
               byokElevenLabsKey,

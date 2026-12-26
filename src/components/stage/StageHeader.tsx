@@ -118,7 +118,7 @@ export function StageHeader({
         setShowVolumePopover(false);
       }
     };
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (
         volumePopoverRef.current &&
         !volumePopoverRef.current.contains(e.target as Node)
@@ -127,10 +127,10 @@ export function StageHeader({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('pointerdown', onPointerDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('pointerdown', onPointerDown);
     };
   }, [showVolumePopover]);
 
@@ -154,7 +154,7 @@ export function StageHeader({
             size="sm"
             onClick={onBack}
             aria-label={backAriaLabel}
-            className="min-h-[44px] min-w-[44px] shrink-0 px-2 text-xs text-muted-foreground"
+            className="min-h-[44px] min-w-[44px] shrink-0 touch-manipulation px-2 text-xs text-muted-foreground"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">{backLabel}</span>
@@ -174,7 +174,7 @@ export function StageHeader({
             </span>
           )}
           {isInnerVoice && (
-            <span className="shrink-0 rounded-[2px] border border-border bg-[#111114] px-2 py-0.5 font-mono text-xs text-muted-foreground">
+            <span className="hidden shrink-0 rounded-[2px] border border-border bg-[#111114] px-2 py-0.5 font-mono text-xs text-muted-foreground sm:inline-flex">
               เสียงในหัว
             </span>
           )}
@@ -224,7 +224,7 @@ export function StageHeader({
               onClick={onToggleMap}
               aria-expanded={showMap}
               aria-label="เปิดหรือปิดแผนที่"
-              className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
+              className={`min-h-[44px] min-w-[44px] touch-manipulation px-2 text-xs transition-colors duration-150 ${
                 showMap ? 'text-accent' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
@@ -239,7 +239,7 @@ export function StageHeader({
             onClick={onToggleNotes}
             aria-expanded={showNotes}
             aria-label="เปิดหรือปิดบันทึกและเบาะแส"
-            className={`min-h-[44px] min-w-[44px] px-2 text-xs transition-colors duration-150 ${
+            className={`min-h-[44px] min-w-[44px] touch-manipulation px-2 text-xs transition-colors duration-150 ${
               clueFlash
                 ? 'text-red-400'
                 : showNotes

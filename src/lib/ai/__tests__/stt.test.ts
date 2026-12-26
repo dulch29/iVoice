@@ -82,6 +82,51 @@ describe('transcribeSpeech cascade', () => {
     expect(generateContentMock).toHaveBeenCalledTimes(1);
   });
 
+  it('propagates contextHints into Gemini prompt and ElevenLabs keyterms', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    generateContentMock.mockResolvedValueOnce({ text: 'คุยกับรปภ.ชัย' });
+
+    await transcribeSpeech({
+      audioBase64: sampleBase64,
+      mimeType: 'audio/webm',
+      language: 'th-TH',
+      contextHints: {
+        location: 'โถงชั้น 1',
+        castNames: ['รปภ.ชัย', 'บัว'],
+        items: ['คีย์การ์ด'],
+      },
+    });
+
+    const gemCall = generateContentMock.mock.calls[0][0];
+    expect(JSON.stringify(gemCall.contents)).toContain('รปภ.ชัย');
+    expect(JSON.stringify(gemCall.contents)).toContain('คีย์การ์ด');
+
+    delete process.env.GEMINI_API_KEY;
+    resetGeminiKeysForTests();
+    process.env.ELEVENLABS_API_KEY = 'test-el-key';
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ text: 'รปภ.ชัย' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await transcribeSpeech({
+      audioBase64: sampleBase64,
+      mimeType: 'audio/ogg',
+      contextHints: {
+        castNames: ['รปภ.ชัย'],
+        items: ['ขวานดับเพลิง'],
+      },
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const form = init.body as FormData;
+    expect(String(form.get('keyterms'))).toContain('รปภ.ชัย');
+    expect(String(form.get('keyterms'))).toContain('ขวานดับเพลิง');
+  });
+
   it('falls back to OpenAI when Gemini key is absent', async () => {
     process.env.OPENAI_API_KEY = 'test-openai-key';
     const fetchMock = vi.fn().mockResolvedValueOnce(

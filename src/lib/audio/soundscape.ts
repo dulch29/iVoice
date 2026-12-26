@@ -1,4 +1,5 @@
 import { normalizeThaiForTts } from '@/lib/ai/thai-tts-normalize';
+import type { BackgroundFoleyCue } from '@/lib/audio/foley-triggers';
 import type {
   AmbientProfile,
   MoodType,
@@ -78,16 +79,6 @@ interface CrossfadeLoopHandle {
   stop: () => void;
 }
 
-function makeSoftClipCurve(amount = 6): Float32Array<ArrayBuffer> {
-  const samples = 256;
-  const curve = new Float32Array(new ArrayBuffer(samples * 4));
-  for (let i = 0; i < samples; i++) {
-    const x = (i * 2) / samples - 1;
-    curve[i] = Math.tanh(x * amount) / Math.tanh(amount);
-  }
-  return curve;
-}
-
 function applyLoopEdgeCrossfade(data: Float32Array, crossfadeSamples: number): void {
   const n = Math.min(crossfadeSamples, Math.floor(data.length / 4));
   if (n <= 1) return;
@@ -100,6 +91,54 @@ function applyLoopEdgeCrossfade(data: Float32Array, crossfadeSamples: number): v
   }
   // Match final sample to sample 0
   data[data.length - 1] = data[0];
+}
+
+export function computeVoiceMakeupGain(
+  buffer: AudioBuffer,
+  mood: MoodType | null,
+  dspProfile: VoiceDspProfile
+): number {
+  const baseline =
+    mood === 'whisper' ? 1.28 : dspProfile === 'intercom' ? 1.25 : 1.0;
+
+  let data: Float32Array;
+  try {
+    data = buffer.getChannelData(0);
+  } catch {
+    return baseline;
+  }
+  const len = data.length;
+  if (!len) return baseline;
+
+  const step = Math.max(1, Math.floor(len / 4000));
+  let peak = 0;
+  let sumSq = 0;
+  let activeCount = 0;
+  for (let i = 0; i < len; i += step) {
+    const s = data[i];
+    const abs = Math.abs(s);
+    if (abs > peak) peak = abs;
+    if (abs > 0.004) {
+      sumSq += s * s;
+      activeCount += 1;
+    }
+  }
+
+  if (peak === 0 || activeCount === 0) {
+    return baseline;
+  }
+
+  const activeRms = Math.sqrt(sumSq / activeCount);
+  if (!Number.isFinite(activeRms) || activeRms <= 0) {
+    return baseline;
+  }
+
+  const targetRms =
+    mood === 'whisper' ? 0.155 : dspProfile === 'intercom' ? 0.19 : 0.185;
+  const rawGain = targetRms / activeRms;
+  const clamped = Math.max(0.85, Math.min(1.75, rawGain));
+  const peakSafe = 0.95 / peak;
+  return Math.max(0.85, Math.min(clamped, peakSafe));
 }
 
 /**
@@ -119,6 +158,7 @@ export class HorrorAudioEngine {
 
   private sfxBuffers = new Map<string, AudioBuffer>();
   private activeSfx = new Set<ActiveSfxEntry>();
+  private pendingFoleyTimers = new Set<ReturnType<typeof setTimeout>>();
   private activeSource: AudioBufferSourceNode | null = null;
   private activeVoiceCleanup: ((immediate?: boolean) => void) | null = null;
   private activeSpeechResolve: (() => void) | null = null;
@@ -980,8 +1020,225 @@ export class HorrorAudioEngine {
     this.syncHeartbeatSchedule();
   }
 
+  public clearPendingFoley(): void {
+    for (const timer of this.pendingFoleyTimers) {
+      clearTimeout(timer);
+    }
+    this.pendingFoleyTimers.clear();
+  }
+
+  public playBackgroundFoley(
+    cue: BackgroundFoleyCue,
+    opts?: { delayMs?: number; pan?: number; volume?: number }
+  ): () => void {
+    const runId = this.speechRunId;
+    const delayMs = Math.max(0, Math.min(15000, Math.round(opts?.delayMs ?? 0)));
+    const pan = Math.max(-1, Math.min(1, opts?.pan ?? 0));
+    const volume = Math.max(0.05, Math.min(1.0, opts?.volume ?? 0.65));
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const triggerNow = () => {
+      if (cancelled || runId !== this.speechRunId) return;
+      if (this.muted || !this.ctx || !this.sfxGain) return;
+      const ctx = this.ctx;
+      const sfxGain = this.sfxGain;
+      const now = ctx.currentTime;
+
+      const sfxUrl = (SFX_URLS as Record<string, string | undefined>)[cue];
+      if (sfxUrl) {
+        const cached = this.sfxBuffers.get(cue);
+        const playBuf = (buf: AudioBuffer) => {
+          if (cancelled || runId !== this.speechRunId || this.muted || !this.ctx || !this.sfxGain) {
+            return;
+          }
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          const panner = this.ctx.createStereoPanner();
+          panner.pan.setValueAtTime(pan, this.ctx.currentTime);
+          const gain = this.ctx.createGain();
+          gain.gain.value = volume * 0.72;
+          src.connect(panner);
+          panner.connect(gain);
+          gain.connect(this.sfxGain);
+          this.registerSfxNode(src, gain);
+          src.start(this.ctx.currentTime);
+        };
+        if (cached) {
+          playBuf(cached);
+          return;
+        }
+        // Load asynchronously in the background without blocking voice playback
+        void this.loadAudioBuffer(sfxUrl).then((buf) => {
+          if (buf) {
+            this.sfxBuffers.set(cue, buf);
+            playBuf(buf);
+          }
+        });
+        return;
+      }
+
+      const bus = ctx.createGain();
+      bus.gain.value = volume;
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, now);
+      bus.connect(panner);
+      panner.connect(sfxGain);
+
+      const playToneOn = (
+        start: number,
+        duration: number,
+        type: OscillatorType,
+        startFreq: number,
+        endFreq: number,
+        peakGain: number,
+        attack = 0.01,
+        filterFreq?: number
+      ) => {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.setValueAtTime(startFreq, start);
+        if (endFreq !== startFreq) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + duration);
+        }
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(peakGain, start + Math.min(attack, duration * 0.4));
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+        if (filterFreq) {
+          const filter = ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.value = filterFreq;
+          osc.connect(filter);
+          filter.connect(gain);
+        } else {
+          osc.connect(gain);
+        }
+        gain.connect(bus);
+        this.registerSfxNode(osc, gain);
+        osc.start(start);
+        osc.stop(start + duration + 0.02);
+      };
+
+      const playNoiseOn = (
+        start: number,
+        duration: number,
+        filterType: BiquadFilterType,
+        freq: number,
+        q: number,
+        peakGain: number,
+        color: 'white' | 'pink' | 'brown' = 'pink',
+        attack = 0.01
+      ) => {
+        const src = ctx.createBufferSource();
+        src.buffer = this.createNoiseBuffer(ctx, duration + 0.02, color);
+        const filter = ctx.createBiquadFilter();
+        filter.type = filterType;
+        filter.frequency.setValueAtTime(freq, start);
+        filter.Q.value = q;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(peakGain, start + Math.min(attack, duration * 0.4));
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(bus);
+        this.registerSfxNode(src, gain);
+        src.start(start);
+        src.stop(start + duration + 0.02);
+      };
+
+      switch (cue) {
+        case 'dragging_footsteps': {
+          // 3 slow heavy steps paired with gritty floor-drag friction sweeping across stereo field
+          const steps = [0, 0.72, 1.48];
+          steps.forEach((offset, idx) => {
+            const t = now + offset;
+            // Heavy heel thud
+            playToneOn(t, 0.14, 'triangle', 74 - idx * 3, 34, 0.22, 0.006, 260);
+            playNoiseOn(t, 0.09, 'lowpass', 320, 0.9, 0.14, 'brown', 0.006);
+            // Dragging foot scrape trailing behind
+            playNoiseOn(t + 0.14, 0.42, 'bandpass', 560 + idx * 70, 1.8, 0.13, 'pink', 0.05);
+            playNoiseOn(t + 0.18, 0.34, 'bandpass', 1120, 2.2, 0.045, 'white', 0.06);
+          });
+          panner.pan.setValueAtTime(pan, now);
+          panner.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan + 0.28)), now + 2.0);
+          break;
+        }
+        case 'gurney_creak': {
+          playToneOn(now, 0.55, 'triangle', 980, 1420, 0.045, 0.06, 2400);
+          playToneOn(now + 0.5, 0.55, 'triangle', 1420, 860, 0.04, 0.05, 2200);
+          playNoiseOn(now, 1.1, 'lowpass', 240, 1.1, 0.11, 'brown', 0.08);
+          break;
+        }
+        case 'glass_crunch': {
+          [0, 0.07, 0.16, 0.26].forEach((offset, idx) => {
+            playNoiseOn(
+              now + offset,
+              0.045,
+              'bandpass',
+              3000 + idx * 550,
+              2.6,
+              0.12 - idx * 0.015,
+              'white',
+              0.002
+            );
+          });
+          break;
+        }
+        case 'heavy_breathing': {
+          playNoiseOn(now, 0.48, 'bandpass', 620, 1.4, 0.09, 'pink', 0.14);
+          playNoiseOn(now + 0.62, 0.55, 'bandpass', 540, 1.5, 0.08, 'pink', 0.16);
+          break;
+        }
+        case 'metal_door_slam': {
+          playToneOn(now, 0.22, 'triangle', 120, 38, 0.3, 0.003, 420);
+          playToneOn(now + 0.01, 0.65, 'sine', 410, 392, 0.07, 0.004, 1600);
+          playToneOn(now + 0.01, 0.48, 'sine', 690, 665, 0.045, 0.004, 1800);
+          playNoiseOn(now, 0.18, 'bandpass', 1200, 1.5, 0.2, 'white', 0.002);
+          break;
+        }
+        case 'water_drip': {
+          playToneOn(now, 0.14, 'sine', 900, 1550, 0.07, 0.004);
+          playToneOn(now + 0.55, 0.14, 'sine', 960, 1620, 0.055, 0.004);
+          break;
+        }
+        case 'distant_scream': {
+          playToneOn(now, 0.85, 'sine', 620, 980, 0.035, 0.18, 1600);
+          playToneOn(now + 0.25, 0.8, 'sine', 980, 540, 0.025, 0.16, 1400);
+          playNoiseOn(now, 1.0, 'bandpass', 1100, 2.2, 0.03, 'pink', 0.22);
+          break;
+        }
+        default:
+          this.playSfx(cue);
+          break;
+      }
+    };
+
+    if (delayMs === 0) {
+      triggerNow();
+    } else {
+      timer = setTimeout(() => {
+        if (timer) this.pendingFoleyTimers.delete(timer);
+        triggerNow();
+      }, delayMs);
+      this.pendingFoleyTimers.add(timer);
+    }
+
+    return () => {
+      cancelled = true;
+      if (timer) {
+        clearTimeout(timer);
+        this.pendingFoleyTimers.delete(timer);
+        timer = null;
+      }
+    };
+  }
+
   public enterMenuMode(menuAmbienceEnabled: boolean): void {
     this.stopSpeech();
+    this.clearPendingFoley();
     this.stopAllSfx(80);
     this.stopHeartbeat();
     this.stopThinkingLoop();
@@ -1491,6 +1748,36 @@ export class HorrorAudioEngine {
     });
   }
 
+  public playRunnerCue(kind: 'listen' | 'sprint' | 'reward'): void {
+    const ctx = this.ctx;
+    const sfxGain = this.sfxGain;
+    if (!ctx || !sfxGain || this.muted) return;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    if (kind === 'listen') {
+      // Crisp upbeat two-note chime signaling hands-free runner mic open
+      this.playTone(now, 0.12, 'sine', 587.33, 587.33, 0.085, 0.008, 2600);
+      this.playTone(now + 0.075, 0.16, 'sine', 880, 880, 0.09, 0.008, 3000);
+      return;
+    }
+    if (kind === 'sprint') {
+      // Rhythmic low double-pulse + rising tension sweep for chase/sprint beats
+      this.playTone(now, 0.13, 'triangle', 110, 58, 0.24, 0.004, 480);
+      this.playTone(now + 0.16, 0.13, 'triangle', 124, 62, 0.26, 0.004, 520);
+      this.playTone(now + 0.04, 0.42, 'sine', 220, 440, 0.06, 0.03, 1400);
+      return;
+    }
+    // reward: bright tactile major triad flourish for clutch dodges/clues/progress
+    [523.25, 659.25, 783.99].forEach((freq, idx) => {
+      const start = now + idx * 0.065;
+      this.playTone(start, 0.22, 'sine', freq, freq, 0.075, 0.008, 3200);
+    });
+  }
+
   public playReadyChime(): void {
     const ctx = this.ctx;
     const sfxGain = this.sfxGain;
@@ -1809,6 +2096,12 @@ export class HorrorAudioEngine {
     const audioBuffer = await this.ctx.decodeAudioData(bytes.buffer.slice(0));
     if (runId !== this.speechRunId || !this.ctx || !this.voiceGain) return;
 
+    const state = this.ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      await this.ctx.resume();
+      if (runId !== this.speechRunId || !this.ctx || !this.voiceGain) return;
+    }
+
     await this.playDecodedVoiceBuffer(audioBuffer, isTapeEffect, speaker, runId, options);
   }
 
@@ -1833,15 +2126,16 @@ export class HorrorAudioEngine {
 
       const source = ctx.createBufferSource();
       source.buffer = audioBuffer;
-      source.playbackRate.value = dspProfile === 'haunted_tape' ? 0.94 : 1.0;
+      source.playbackRate.value = dspProfile === 'haunted_tape' ? 0.97 : 1.0;
       this.activeSource = source;
 
       const auxSources: AudioScheduledSourceNode[] = [];
       const auxFadeGains: GainNode[] = [];
       let feedbackDisconnect: (() => void) | null = null;
 
+      const makeupGain = computeVoiceMakeupGain(audioBuffer, mood, dspProfile);
       const voiceEnvelope = ctx.createGain();
-      voiceEnvelope.gain.setValueAtTime(1.0, now);
+      voiceEnvelope.gain.setValueAtTime(makeupGain, now);
 
       const panner = ctx.createStereoPanner();
       const clipDuration = Math.max(
@@ -1896,7 +2190,7 @@ export class HorrorAudioEngine {
         flutterLfo.type = 'sine';
         flutterLfo.frequency.value = 0.85;
         const flutterDepth = ctx.createGain();
-        flutterDepth.gain.value = 0.008;
+        flutterDepth.gain.value = 0.003;
         flutterLfo.connect(flutterDepth);
         flutterDepth.connect(source.playbackRate);
         flutterLfo.start(now);
@@ -1937,7 +2231,7 @@ export class HorrorAudioEngine {
         shadowFilter.type = 'lowpass';
         shadowFilter.frequency.value = 1500;
         const shadowGain = ctx.createGain();
-        shadowGain.gain.value = 0.2;
+        shadowGain.gain.value = 0.11;
         const shadowPan = ctx.createStereoPanner();
         shadowPan.pan.value = 0.5;
 
@@ -2021,30 +2315,25 @@ export class HorrorAudioEngine {
         auxSources.push(staticSrc);
         auxFadeGains.push(staticGain);
       } else if (dspProfile === 'intercom') {
-        // Wall-intercom bandpass (400Hz–3.4kHz) + light soft-clip compression + subtle relay click
+        // Clean wall-intercom bandpass (240Hz–3.8kHz) + gentle compression (no harsh clipping) + subtle relay click
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
-        hp.frequency.value = 400;
+        hp.frequency.value = 240;
 
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = 3400;
-
-        const shaper = ctx.createWaveShaper();
-        shaper.curve = makeSoftClipCurve(2.4);
-        shaper.oversample = '2x';
+        lp.frequency.value = 3800;
 
         const comp = ctx.createDynamicsCompressor();
         comp.threshold.value = -16;
         comp.knee.value = 12;
-        comp.ratio.value = 6;
-        comp.attack.value = 0.005;
-        comp.release.value = 0.08;
+        comp.ratio.value = 2.5;
+        comp.attack.value = 0.006;
+        comp.release.value = 0.1;
 
         source.connect(hp);
         hp.connect(lp);
-        lp.connect(shaper);
-        shaper.connect(comp);
+        lp.connect(comp);
         comp.connect(chainTail);
 
         // Subtle relay click at start
@@ -2062,6 +2351,35 @@ export class HorrorAudioEngine {
         source.connect(hp);
         hp.connect(lp);
         lp.connect(chainTail);
+      } else if (mood === 'whisper') {
+        // Natural close-mic whisper: warm proximity low-shelf + breath clarity + gentle compressor
+        const rumbleCut = ctx.createBiquadFilter();
+        rumbleCut.type = 'highpass';
+        rumbleCut.frequency.value = 75;
+
+        const warmth = ctx.createBiquadFilter();
+        warmth.type = 'lowshelf';
+        warmth.frequency.value = 200;
+        warmth.gain.value = 2.5;
+
+        const clarity = ctx.createBiquadFilter();
+        clarity.type = 'peaking';
+        clarity.frequency.value = 3200;
+        clarity.Q.value = 1.0;
+        clarity.gain.value = 2.0;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -22;
+        comp.knee.value = 12;
+        comp.ratio.value = 3;
+        comp.attack.value = 0.008;
+        comp.release.value = 0.12;
+
+        source.connect(rumbleCut);
+        rumbleCut.connect(warmth);
+        warmth.connect(clarity);
+        clarity.connect(comp);
+        comp.connect(chainTail);
       } else {
         // room_human: natural clean voice (no -5dB highshelf muffling, no 0.95x pitch slowdown)
         const rumbleCut = ctx.createBiquadFilter();
@@ -2350,21 +2668,21 @@ export class HorrorAudioEngine {
         let pitch = 1.0;
 
         if (speaker === 'narrator') {
-          rate = 0.88;
-          pitch = 0.85;
+          rate = 0.94;
+          pitch = 0.95;
         } else if (speaker === 'knight') {
-          rate = 0.9;
-          pitch = 0.82;
+          rate = 0.95;
+          pitch = 0.92;
         } else if (speaker === 'mint') {
-          rate = 1.06;
-          pitch = 1.15;
+          rate = 1.0;
+          pitch = 1.04;
         } else if (speaker === 'tape') {
-          rate = 0.82;
-          pitch = 1.15;
+          rate = 0.92;
+          pitch = 1.0;
         }
 
-        if (mood === 'panic') rate += 0.1;
-        if (mood === 'whisper') rate -= 0.1;
+        if (mood === 'panic') rate += 0.08;
+        if (mood === 'whisper') rate -= 0.04;
 
         utterance.rate = Math.max(0.65, Math.min(1.3, rate));
         utterance.pitch = Math.max(0.6, Math.min(1.4, pitch));
@@ -2433,6 +2751,7 @@ export class HorrorAudioEngine {
 
   public stopSpeech(): void {
     this.speechRunId += 1;
+    this.clearPendingFoley();
     this.clearPendingTtsTimers();
     this.stopActiveVoice(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -2449,6 +2768,7 @@ export class HorrorAudioEngine {
 
   public dispose(): void {
     this.speechRunId += 1;
+    this.clearPendingFoley();
     this.clearPendingTtsTimers();
     this.stopActiveVoice(true);
     this.stopAllSfx(10);

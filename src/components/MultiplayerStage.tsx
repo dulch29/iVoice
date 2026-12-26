@@ -7,7 +7,7 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import { ChevronRight, Eye, EyeOff, Headphones, RotateCcw } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, Headphones, Mic, RotateCcw } from 'lucide-react';
 import {
   CaseTapeSummary,
   countKeyCluesFound,
@@ -949,6 +949,18 @@ export function MultiplayerStage({
   };
 
   // Shared voice input hook (Spacebar PTT ignores interactive controls)
+  const sttContextHints = {
+    storyTitle: blueprint.title,
+    location: gameState.worldState.locationLabel,
+    castNames: [
+      ...Object.values(blueprint.cast).map((c) => c.name),
+      ...(blueprint.npcs?.map((n) => n.name) ?? []),
+    ].slice(0, 12),
+    items: (gameState.worldState.inventory ?? []).slice(0, 12),
+    choices: currentTurn.choices.map((c) => c.label).slice(0, 6),
+    recentLine: activeSegment?.text?.slice(0, 240),
+  };
+
   const voiceInput = useVoiceInput({
     engineRef,
     disabled:
@@ -965,6 +977,8 @@ export function MultiplayerStage({
       !isResolving &&
       !isRoleRevealOpen &&
       !needsPasscode,
+    preferServerStt: gameOptions.enhancedStt,
+    contextHints: sttContextHints,
     isAudioPlaying: () => isPlayingQueueRef.current,
     onBeforeStart: () => {
       interruptQueue();
@@ -1894,17 +1908,35 @@ export function MultiplayerStage({
                 : 'กำลังเล่าเรื่อง'}
             </span>
             {isPlayingQueue && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleSkipAudio}
-                aria-label="ข้ามเสียงพากย์ปัจจุบัน"
-                className="min-h-[44px] px-2 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <span>ข้าม</span>
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
+              <div className="flex shrink-0 items-center gap-1">
+                {micSupported &&
+                  !room.selfHasSubmitted &&
+                  !isResolving &&
+                  !isRoleRevealOpen && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={toggleListening}
+                      aria-label="พูดแทรกกลางประโยค"
+                      className="min-h-[44px] touch-manipulation gap-1.5 px-2.5 text-xs text-foreground hover:text-accent"
+                    >
+                      <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>พูดแทรก</span>
+                    </Button>
+                  )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleSkipAudio}
+                  aria-label="ข้ามเสียงพากย์ปัจจุบัน"
+                  className="min-h-[44px] touch-manipulation px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <span>ข้าม</span>
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
             )}
           </div>
         </section>

@@ -4,7 +4,10 @@ import {
   markElevenLabsKeyCooldown,
 } from '@/lib/ai/elevenlabs-keys';
 import { getGeminiKeyCount, runWithGeminiKeyFailover } from '@/lib/ai/gemini-keys';
-import { normalizeVoiceActionText } from '@/lib/story/action-normalizer';
+import {
+  normalizeVoiceActionText,
+  type SttContextHints,
+} from '@/lib/story/action-normalizer';
 
 export type SttProviderType = 'gemini' | 'openai' | 'elevenlabs';
 
@@ -12,6 +15,7 @@ export interface SttRequest {
   audioBase64: string;
   mimeType: string;
   language?: string;
+  contextHints?: SttContextHints;
 }
 
 export interface SttResult {
@@ -21,8 +25,26 @@ export interface SttResult {
 
 const DEFAULT_GEMINI_STT_MODEL = 'gemini-2.5-flash';
 const DEFAULT_OPENAI_STT_MODEL = 'gpt-4o-mini-transcribe';
-const DEFAULT_ELEVENLABS_STT_MODEL = 'scribe_v1';
+const DEFAULT_ELEVENLABS_STT_MODEL = 'scribe_v2';
 const STT_TIMEOUT_MS = 20_000;
+
+function collectKeyterms(hints?: SttContextHints): string[] {
+  if (!hints) return [];
+  const candidates = [
+    hints.storyTitle ?? '',
+    hints.location ?? '',
+    ...(hints.castNames ?? []),
+    ...(hints.items ?? []),
+    ...(hints.choices ?? []),
+  ];
+  return Array.from(
+    new Set(
+      candidates
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2 && s.length <= 48)
+    )
+  ).slice(0, 30);
+}
 
 const ALLOWED_BASE_MIME_TYPES = new Set([
   'audio/webm',
@@ -84,7 +106,8 @@ export function cleanTranscriptOutput(raw: string): string {
 async function callGeminiStt(
   audioBase64: string,
   mimeType: string,
-  language: string
+  language: string,
+  contextHints?: SttContextHints
 ): Promise<SttResult | null> {
   if (getGeminiKeyCount() === 0) return null;
 
@@ -93,6 +116,11 @@ async function callGeminiStt(
   const langLabel = language.toLowerCase().startsWith('th')
     ? 'ภาษาไทย (อาจมีคำอังกฤษปนได้)'
     : language;
+  const terms = collectKeyterms(contextHints);
+  const biasLine =
+    terms.length > 0
+      ? `\nคำศัพท์/ชื่อเฉพาะที่อาจปรากฏในฉากนี้ (ใช้ช่วยสะกดให้ตรงเท่านั้น ห้ามแต่งเติมคำที่ผู้เล่นไม่ได้พูด): ${terms.join(', ')}`
+      : '';
 
   try {
     const rawText = await runWithGeminiKeyFailover(async (apiKey) => {
@@ -110,7 +138,7 @@ async function callGeminiStt(
               },
             },
             {
-              text: `ถอดเสียงพูดของผู้เล่นเกมในไฟล์เสียงนี้เป็นข้อความตรงตัว (${langLabel}) ส่งกลับเฉพาะคำพูดที่ได้ยิน ห้ามเติมคำอธิบาย เครื่องหมายคำพูด หรือวงเล็บ ถ้ามีแต่เสียงรบกวนหรือไม่มีเสียงพูดให้ตอบว่างเปล่า`,
+              text: `ถอดเสียงพูดของผู้เล่นเกมในไฟล์เสียงนี้เป็นข้อความตรงตัว (${langLabel}) ส่งกลับเฉพาะคำพูดที่ได้ยิน ห้ามเติมคำอธิบาย เครื่องหมายคำพูด หรือวงเล็บ ถ้ามีแต่เสียงรบกวนหรือไม่มีเสียงพูดให้ตอบว่างเปล่า${biasLine}`,
             },
           ],
           config: {
@@ -138,7 +166,8 @@ async function callGeminiStt(
 async function callOpenAiStt(
   audioBuffer: Buffer,
   mimeType: string,
-  language: string
+  language: string,
+  contextHints?: SttContextHints
 ): Promise<SttResult | null> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
@@ -147,6 +176,7 @@ async function callOpenAiStt(
     process.env.OPENAI_STT_MODEL?.trim() || DEFAULT_OPENAI_STT_MODEL;
   const ext = MIME_TO_EXT[mimeType] ?? 'webm';
   const langCode = language.split('-')[0]?.toLowerCase() || 'th';
+  const terms = collectKeyterms(contextHints);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), STT_TIMEOUT_MS);
@@ -156,6 +186,9 @@ async function callOpenAiStt(
     formData.append('file', blob, `voice.${ext}`);
     formData.append('model', model);
     formData.append('language', langCode);
+    if (terms.length > 0) {
+      formData.append('prompt', terms.join(', '));
+    }
 
     const response = await fetch(
       'https://api.openai.com/v1/audio/transcriptions',
@@ -190,7 +223,8 @@ async function callOpenAiStt(
 async function callElevenLabsStt(
   audioBuffer: Buffer,
   mimeType: string,
-  language: string
+  language: string,
+  contextHints?: SttContextHints
 ): Promise<SttResult | null> {
   const keys = getAvailableElevenLabsKeys();
   if (keys.length === 0) return null;
@@ -199,6 +233,7 @@ async function callElevenLabsStt(
     process.env.ELEVENLABS_STT_MODEL?.trim() || DEFAULT_ELEVENLABS_STT_MODEL;
   const ext = MIME_TO_EXT[mimeType] ?? 'webm';
   const langCode = language.toLowerCase().startsWith('th') ? 'tha' : undefined;
+  const terms = collectKeyterms(contextHints);
 
   for (const apiKey of keys) {
     const controller = new AbortController();
@@ -210,6 +245,9 @@ async function callElevenLabsStt(
       formData.append('model_id', model);
       if (langCode) {
         formData.append('language_code', langCode);
+      }
+      if (terms.length > 0) {
+        formData.append('keyterms', JSON.stringify(terms));
       }
 
       const response = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
@@ -265,13 +303,28 @@ export async function transcribeSpeech(
 
   const language = request.language?.trim() || 'th-TH';
 
-  const geminiResult = await callGeminiStt(cleanBase64, normalizedMime, language);
+  const geminiResult = await callGeminiStt(
+    cleanBase64,
+    normalizedMime,
+    language,
+    request.contextHints
+  );
   if (geminiResult) return geminiResult;
 
-  const openAiResult = await callOpenAiStt(audioBuffer, normalizedMime, language);
+  const openAiResult = await callOpenAiStt(
+    audioBuffer,
+    normalizedMime,
+    language,
+    request.contextHints
+  );
   if (openAiResult) return openAiResult;
 
-  const elevenResult = await callElevenLabsStt(audioBuffer, normalizedMime, language);
+  const elevenResult = await callElevenLabsStt(
+    audioBuffer,
+    normalizedMime,
+    language,
+    request.contextHints
+  );
   if (elevenResult) return elevenResult;
 
   return null;

@@ -20,10 +20,22 @@ export const maxDuration = 30;
 const MAX_STT_BODY_BYTES = 6 * 1024 * 1024;
 const MAX_AUDIO_BASE64_LENGTH = 5_500_000;
 
+const ContextHintsSchema = z
+  .object({
+    storyTitle: z.string().trim().max(120).optional(),
+    location: z.string().trim().max(120).optional(),
+    castNames: z.array(z.string().trim().max(60)).max(12).optional(),
+    items: z.array(z.string().trim().max(60)).max(12).optional(),
+    choices: z.array(z.string().trim().max(120)).max(6).optional(),
+    recentLine: z.string().trim().max(240).optional(),
+  })
+  .optional();
+
 const SttBodySchema = z.object({
   audioBase64: z.string().min(1).max(MAX_AUDIO_BASE64_LENGTH),
   mimeType: z.string().trim().min(1).max(120),
   language: z.string().trim().max(24).optional(),
+  contextHints: ContextHintsSchema,
 });
 
 export async function POST(request: Request) {
@@ -62,6 +74,7 @@ export async function POST(request: Request) {
           audioBase64: parsed.data.audioBase64,
           mimeType: normalizedMime,
           language: parsed.data.language,
+          contextHints: parsed.data.contextHints,
         })
       )
     );

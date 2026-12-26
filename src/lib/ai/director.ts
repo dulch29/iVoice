@@ -344,6 +344,8 @@ export interface DirectorTurnOptions {
   previousRunMemory?: string;
   /** Fires as soon as `segments[0]` is complete in the Gemini JSON stream for early TTS pre-warm. */
   onFirstSegmentReady?: (segment: NarrationSegment) => void;
+  /** Pacing profile: 'running' produces shorter, kinetic lines and sprint callouts for jogging IRL. */
+  pacingMode?: 'standard' | 'running';
   /** Optional party mode actions, assigned skills, and background showrunner director note. */
   partyContext?: {
     actions: Array<{ playerName: string; text: string }>;
@@ -1086,7 +1088,8 @@ export function buildDirectorSystemPrompt(
   secretRoleRoster?: SecretRoleRosterEntry[],
   accusedPlayer?: { playerName: string; voteCount: number } | null,
   currentFrame: NarrativeFrame = 'storyline',
-  offScript?: OffScriptState
+  offScript?: OffScriptState,
+  pacingMode: 'standard' | 'running' = 'standard'
 ): string {
   const castLines = Object.values(blueprint.cast)
     .map(
@@ -1246,9 +1249,24 @@ export function buildDirectorSystemPrompt(
   const innerVoiceBlock = blueprint.innerVoiceMode
     ? `\nโหมดเสียงในหัวส่วนตัว (PRIVATE INNER-VOICE MODE — "เสียงในหัว"):
 - **พูดกับผู้เล่นคนนี้คนเดียวเท่านั้น:** ท่อน \`speaker: 'narrator'\` คือ **เสียงในหัว** มุมมองบุคคลที่ 1 ที่ดังอยู่ในความคิดของผู้เล่นในโซนนี้เท่านั้น (ห้ามบรรยายเหมือนผู้ประกาศหรือเล่าเหตุการณ์ของผู้เล่นในโซนอื่น)
+- **ห้ามกลืนเสียงตัวละครอื่นเข้า \`narrator\`:** เมื่อมีเพื่อน ผู้รอดชีวิต หรือ รปภ. อยู่ในโซนเดียวกัน ได้ยินเสียงข้ามประตู หรือพูดผ่านอินเตอร์คอม/เสียงตามสาย **ต้องแยกใช้ \`speaker\` ของตัวละครนั้นจริงเสมอ** (\`mint\` = บัว/เก่ง/เพื่อน, \`tape\` = รปภ.ชัย/เสียงตามสาย, \`knight\` = หมอโกศล/โดม) ห้ามให้ \`narrator\` พากย์แทนคำพูดของ รปภ. หรือเพื่อน!
 - **ห้ามเปิดเผยโซนอื่น (Fog of War):** ห้ามเอ่ยถึงตำแหน่ง การกระทำ หรือเบาะแสของผู้เล่นที่อยู่คนละห้อง/โซนเด็ดขาด
 - **กระชับและช่วยตัดสินใจ:** สรุปสัมผัสตรงหน้าสั้นๆ แล้วชี้นำทางเลือกที่เป็นไปได้จริงอย่างตรงไปตรงมา (1–2 ประโยค) พร้อมประเมินความเสี่ยงต่อ HP ของผู้เล่นอย่างยุติธรรม (ห้ามสั่งตายทีเดียวจาก HP เต็ม)\n`
     : '';
+
+  const funMomentsBlock = `\nจังหวะความสนุกและโมเมนต์น่าจดจำ (Fun & Thrill Moments — ตัวเกมต้องสนุกด้วยตัวเอง):
+- **ห้ามมีเทิร์นจืด (Zero Boring Turns):** ทุกเทิร์นต้องขยับเดิมพันจริงอย่างน้อย 1 อย่าง (อารมณ์ตัวละครแตก, จับโกหกได้, ของที่เก็บมาแก้เกมได้ผลหรือพัง, ภัยพุ่งเข้าใกล้ หรือแผนบ้าๆ พลิกสถานการณ์สุดขั้ว) ห้ามเขียนแนว "โอเค แล้วคุณจะทำอะไรต่อ"
+- **บทพูดคม กระชับ เหมือนคุยจริง:** เขียนท่อนสั้น 8–18 คำ เปิดด้วยผลลัพธ์/ปฏิกิริยาทันที (ห้ามเล่าซ้ำสิ่งที่ผู้เล่นเพิ่งกดหรือพูด) และปิดท้ายด้วย hook ที่บีบให้ต้องตอบทันที
+- **Improv Superpower:** หากผู้เล่นพูดหรือพิมพ์นอกกรอบแบบกวนๆ ฉลาด หรือกล้าบ้าบิ่น ให้รางวัลด้วยรีแอ็กชันสดๆ ที่ตัวละครช็อก/หลุดคาแรกเตอร์/แซวกลับ พร้อมผลกระทบจริงในเรื่อง
+- **Peaks & Valleys:** สลับจังหวะคุย/ระแวงกับจังหวะไล่ล่าเร่งฝีเท้า (\`crisis\` 10–12 วิ + SFX ฉับพลัน) เพื่อให้การเล่นมีขึ้นมีลงและน่าตื่นเต้น\n`;
+
+  const runningPacingBlock =
+    pacingMode === 'running'
+      ? `\nโหมดวิ่งออกกำลังกาย (RUNNING MODE — Hands-Free Kinetic Pacing):
+- **สั้น คม ฟังรู้เรื่องขณะวิ่ง:** เขียน 2–3 ท่อนสั้นกระชับ ท่อนละ **8–15 คำ** เน้นจังหวะเคลื่อนไหว เสียงฝีเท้า และความเร่งด่วน
+- **ตัวเลือกสั้นตะโกนสั่งได้:** เขียน \`choices\` เป็นคำสั่งสั้นกระชับ (เช่น "วิ่งเลี้ยวซ้าย", "เร่งสปีดฝ่าประตู", "ชะลอแอบฟัง")
+- **จังหวะสปรินต์ (Sprint Beats):** เมื่อ \`tension >= 50\` (หลังเทิร์น 1) ให้แทรก \`crisis\` นับถอยหลัง 10–12 วินาทีพร้อมคำเตือนสั้นเร้าใจเพื่อให้การวิ่งจริงสนุกเหมือนฉากไล่ล่า!\n`
+      : '';
 
   const narratorRule1Clause = blueprint.innerVoiceMode
     ? `ให้ **เสียงในหัว** (\`narrator\`) พูดกับผู้เล่นคนนี้คนเดียวในมุมมองบุคคลที่ 1 แบบกระชับ ตรงหน้า และห้ามกล่าวถึงเหตุการณ์ในโซนอื่น`
@@ -1279,7 +1297,7 @@ export function buildDirectorSystemPrompt(
 
 ฉากและบริบท:
 ${blueprint.setting}
-${designContractBlock}${companionBlock}${innerVoiceBlock}${beatBlock}
+${designContractBlock}${companionBlock}${innerVoiceBlock}${funMomentsBlock}${runningPacingBlock}${beatBlock}
 ${blueprint.truthSheet}
 
 ${storyDesignRules}
@@ -1575,6 +1593,59 @@ function buildGenericDemoTurn(
         ? `อย่าเพิ่งรีบร้อน! สัมผัสเมื่อกี้ทำให้คุณบาดเจ็บเล็กน้อยใน${activeZoneLabel} — ตั้งสติแล้วดูทางเลือกตรงหน้าให้ดี`
         : `เสียงในหัวกระซิบเบาๆ... คุณยังอยู่ลำพังใน${activeZoneLabel} ลองชั่งใจว่าจะสำรวจต่อ เก็บของ หรือถอยตั้งหลักก่อน`;
 
+    const currentNodeId = currentWorld.sceneMap?.currentNodeId ?? '';
+    const extraSegments: NarrationSegment[] = [];
+    if (!ended) {
+      if (
+        currentNodeId === 'er_room' ||
+        currentNodeId === 'or_room_2' ||
+        currentNodeId === 'recovery_room'
+      ) {
+        extraSegments.push({
+          speaker: 'mint',
+          mood: isHazard ? 'panic' : 'tense',
+          deliveryNote: 'บัวหรือผู้รอดชีวิตเรียกเสียงสั่นจากใกล้ตัว',
+          text:
+            currentNodeId === 'recovery_room'
+              ? 'อย่าเพิ่งทิ้งฉันไว้นะ... ฉันได้ยินเสียงศพเดินอยู่ตรงบันไดหนีไฟ พาฉันออกไปที!'
+              : 'ได้ยินเราไหม... ขาเราเจ็บมาก ระวังเสียงข้างล่างด้วยนะ อย่าเพิ่งทิ้งกันไป!',
+          spokenText:
+            currentNodeId === 'recovery_room'
+              ? '[nervous] อย่าเพิ่งทิ้งฉันไว้นะ... ฉันได้ยินเสียงศพเดินอยู่ตรงบันไดหนีไฟ พาฉันออกไปที!'
+              : '[nervous] ได้ยินเราไหม... ขาเราเจ็บมาก ระวังเสียงข้างล่างด้วยนะ อย่าเพิ่งทิ้งกันไป!',
+          pauseMs: 360,
+          sfx: 'door_creak',
+        });
+      }
+      if (
+        currentNodeId === 'stairwell' ||
+        currentNodeId === 'floor1_hall' ||
+        state.turnCount % 2 === 1
+      ) {
+        extraSegments.push({
+          speaker: 'tape',
+          mood: 'tense',
+          deliveryNote: 'รปภ.ชัยเตือนผ่านอินเตอร์คอม กระชับชัดเจน',
+          text: 'นี่รปภ.ชัยนะครับ อย่าเปิดไฟสว่างเกินไป คีย์การ์ดอยู่ในห้องหมอโกศล ส่วนบันไดหนีไฟล็อกได้แค่ครั้งเดียว!',
+          spokenText:
+            'นี่รอปอพอชัยนะครับ อย่าเปิดไฟสว่างเกินไป คีย์การ์ดอยู่ในห้องหมอโกศล ส่วนบันไดหนีไฟล็อกได้แค่ครั้งเดียว!',
+          pauseMs: 360,
+          sfx: 'intercom_buzz',
+        });
+      } else if (currentNodeId === 'dr_koson_room') {
+        extraSegments.push({
+          speaker: 'knight',
+          mood: 'eerie',
+          deliveryNote: 'บันทึกเสียงหมอโกศลเคร่งขรึมผ่านลำโพงโต๊ะ',
+          text: 'ถ้าคุณเปิดไฟล์นี้ได้ คีย์การ์ดทางออกอยู่ในลิ้นชัก... รีบออกไปก่อนระบบกักกันปิดตาย',
+          spokenText:
+            'ถ้าคุณเปิดไฟล์นี้ได้ คีย์การ์ดทางออกอยู่ในลิ้นชัก... รีบออกไปก่อนระบบกักกันปิดตาย',
+          pauseMs: 360,
+          sfx: 'tape_click',
+        });
+      }
+    }
+
     return {
       clockTime,
       currentBeat,
@@ -1595,6 +1666,7 @@ function buildGenericDemoTurn(
           pauseMs: 420,
           sfx: ended ? 'ending_sting_dark' : isHazard ? 'heartbeat_spike' : 'whisper_sting',
         },
+        ...extraSegments,
       ],
       choices: ended
         ? []
@@ -2562,7 +2634,8 @@ ${isCoop ? 'สิ่งที่ผู้เล่นทุกคนเพิ�
       secretRoleRoster,
       accusedPlayer,
       currentFrame,
-      currentOffScript
+      currentOffScript,
+      options?.pacingMode ?? 'standard'
     );
     const localParsed = hasLocalAi
       ? await callLocalOpenAiCompatible(systemInstruction, userPrompt, blueprint)

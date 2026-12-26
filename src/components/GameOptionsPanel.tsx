@@ -28,6 +28,8 @@ type SettingKey =
   | 'visual-mode'
   | 'vhs'
   | 'driving'
+  | 'running'
+  | 'enhanced-stt'
   | 'voice-only'
   | 'mic'
   | 'shortcuts';
@@ -65,6 +67,16 @@ const SETTING_INFO: Record<
     title: 'เปิดโหมดขับรถอัตโนมัติ',
     description:
       'เริ่มเล่นแบบแฮนด์ฟรีทุกครั้งในโหมด Solo (ต้องใช้เบราว์เซอร์ที่รองรับไมโครโฟน Web Speech)',
+  },
+  running: {
+    title: 'เปิดโหมดวิ่งอัตโนมัติ (Running Mode)',
+    description:
+      'เริ่มเล่นแบบแฮนด์ฟรีจังหวะกระชับ เหมาะกับใส่หูฟังวิ่ง มีเสียงเตือนไมค์ จังหวะสปรินต์ และสั่ง "อ่านตัวเลือก" / "ข้อ 1–3" ด้วยเสียงได้',
+  },
+  'enhanced-stt': {
+    title: 'โหมดจับเสียงพูดแม่นยำสูง (Enhanced STT)',
+    description:
+      'ส่งเสียงผ่านระบบตัดเสียงรบกวนและคำศัพท์เฉพาะของฉากไปยังเซิร์ฟเวอร์ STT เพื่อจับคำไทยได้ชัดขึ้น (สลับกลับ Web Speech อัตโนมัติหากไม่พร้อม)',
   },
   'voice-only': {
     title: 'โหมดพูดล้วน + แรงกดดันความเงียบ (Voice-First)',
@@ -491,6 +503,53 @@ export function GameOptionsPanel({
                   onSelect={(next) => {
                     if (next !== options.defaultDrivingMode) {
                       onToggleDriving(next);
+                    }
+                  }}
+                />
+              </div>
+
+              <div
+                onMouseEnter={() => setHoveredKey('running')}
+                onFocus={() => setHoveredKey('running')}
+                className={rowClasses('running')}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <FocusBrackets active={hoveredKey === 'running'} />
+                  <span className="truncate text-xs font-medium text-foreground">
+                    เปิดโหมดวิ่งอัตโนมัติ (Running Mode)
+                  </span>
+                </div>
+                <InlineStepper
+                  value={options.defaultRunningMode}
+                  disabled={!micSupported}
+                  ariaLabelPrefix="สลับเปิดโหมดวิ่งอัตโนมัติ"
+                  onSelect={(next) => {
+                    if (next !== options.defaultRunningMode) {
+                      onUiClick?.('select');
+                      updateGameOptions({ defaultRunningMode: next });
+                    }
+                  }}
+                />
+              </div>
+
+              <div
+                onMouseEnter={() => setHoveredKey('enhanced-stt')}
+                onFocus={() => setHoveredKey('enhanced-stt')}
+                className={rowClasses('enhanced-stt')}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <FocusBrackets active={hoveredKey === 'enhanced-stt'} />
+                  <span className="truncate text-xs font-medium text-foreground">
+                    จับเสียงพูดแม่นยำสูง (Enhanced STT)
+                  </span>
+                </div>
+                <InlineStepper
+                  value={options.enhancedStt}
+                  ariaLabelPrefix="สลับโหมดจับเสียงพูดแม่นยำสูง"
+                  onSelect={(next) => {
+                    if (next !== options.enhancedStt) {
+                      onUiClick?.('select');
+                      updateGameOptions({ enhancedStt: next });
                     }
                   }}
                 />

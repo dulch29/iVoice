@@ -3,11 +3,12 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
 } from 'react';
-import { ChevronRight, RotateCcw } from 'lucide-react';
+import { ChevronRight, Mic, RotateCcw } from 'lucide-react';
 import {
   CaseTapeSummary,
   countKeyCluesFound,
@@ -43,6 +44,7 @@ import { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import type { RoomPublicView } from '@/lib/multiplayer/types';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { buildShareText, copyText } from '@/lib/share';
+import type { SttContextHints } from '@/lib/story/action-normalizer';
 import {
   diffTurnConsequences,
   type ConsequenceItem,
@@ -119,6 +121,8 @@ export function GameStage() {
   const [shareCopied, setShareCopied] = useState(false);
   const [drivingMode, setDrivingMode] = useState(false);
   const [drivingPaused, setDrivingPaused] = useState(false);
+  const [runningMode, setRunningMode] = useState(false);
+  const [runningPaused, setRunningPaused] = useState(false);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [turnError, setTurnError] = useState('');
   const [pendingActionText, setPendingActionText] = useState<string | null>(
@@ -158,6 +162,8 @@ export function GameStage() {
 
   const drivingModeRef = useRef(drivingMode);
   const drivingPausedRef = useRef(drivingPaused);
+  const runningModeRef = useRef(runningMode);
+  const runningPausedRef = useRef(runningPaused);
   const gameEndedRef = useRef(gameState.ended);
   const blueprintRef = useRef(blueprint);
   const currentTurnRef = useRef(currentTurn);
@@ -178,6 +184,14 @@ export function GameStage() {
   useEffect(() => {
     drivingPausedRef.current = drivingPaused;
   }, [drivingPaused]);
+
+  useEffect(() => {
+    runningModeRef.current = runningMode;
+  }, [runningMode]);
+
+  useEffect(() => {
+    runningPausedRef.current = runningPaused;
+  }, [runningPaused]);
 
   useEffect(() => {
     gameEndedRef.current = gameState.ended;
@@ -251,6 +265,7 @@ export function GameStage() {
     noThaiVoice,
     skippedCurrent,
     setSkippedCurrent,
+    needsAudioTap,
     impactFlash,
     prefetchSegment,
     playQueue,
@@ -261,23 +276,26 @@ export function GameStage() {
   } = playback;
 
   const scheduleDrivingAutoListen = useCallback(() => {
-    if (
-      !drivingModeRef.current ||
-      drivingPausedRef.current ||
-      gameEndedRef.current
-    ) {
+    const isDrivingActive = drivingModeRef.current && !drivingPausedRef.current;
+    const isRunningActive = runningModeRef.current && !runningPausedRef.current;
+    if ((!isDrivingActive && !isRunningActive) || gameEndedRef.current) {
       return;
     }
     consecutiveSilentTimeoutsRef.current = 0;
-    engineRef.current?.playReadyChime();
+    if (isRunningActive) {
+      engineRef.current?.playRunnerCue('listen');
+    } else {
+      engineRef.current?.playReadyChime();
+    }
     clearAutoListenDelay();
     autoListenDelayRef.current = setTimeout(() => {
-      if (
-        drivingModeRef.current &&
-        !drivingPausedRef.current &&
-        !gameEndedRef.current
-      ) {
-        startListeningRef.current({ autoTimeoutMs: 7000, isAuto: true });
+      const stillDriving = drivingModeRef.current && !drivingPausedRef.current;
+      const stillRunning = runningModeRef.current && !runningPausedRef.current;
+      if ((stillDriving || stillRunning) && !gameEndedRef.current) {
+        startListeningRef.current({
+          autoTimeoutMs: stillRunning ? 9000 : 7000,
+          isAuto: true,
+        });
       }
     }, 280);
   }, [clearAutoListenDelay]);
@@ -302,20 +320,77 @@ export function GameStage() {
     [replayTurn, isPlayingQueueRef, scheduleDrivingAutoListen]
   );
 
+  const handleReadChoicesAloud = useCallback(async () => {
+    const choices = currentTurnRef.current.choices;
+    if (choices.length === 0 || isLoadingTurnRef.current) return;
+    const thaiNums = ['หนึ่ง', 'สอง', 'สาม'];
+    const lines = choices
+      .slice(0, 3)
+      .map((c, idx) => `ข้อ${thaiNums[idx] ?? String(idx + 1)} ${c.label}`);
+    await playQueue(
+      [
+        {
+          speaker: 'narrator',
+          mood: 'calm',
+          deliveryNote: 'อ่านตัวเลือกสั้นกระชับชัดเจน',
+          text: `ตัวเลือกตอนนี้คือ ${lines.join(' · ')}`,
+          spokenText: `ตัวเลือกตอนนี้คือ ${lines.join(' ... ')}`,
+          pauseMs: 250,
+          sfx: 'none',
+        },
+      ],
+      blueprintRef.current,
+      {
+        record: false,
+        onComplete: scheduleDrivingAutoListen,
+      }
+    );
+  }, [playQueue, scheduleDrivingAutoListen]);
+
   const handleVoiceTranscript = useCallback(
     (spoken: string) => {
       clearAutoListenDelay();
       consecutiveSilentTimeoutsRef.current = 0;
+      const isHandsFree = drivingModeRef.current || runningModeRef.current;
 
-      if (drivingModeRef.current) {
+      if (isHandsFree) {
         if (
           /^(ฟังซ้ำ|ขอฟังซ้ำ|พูดอีกที|ขอฟังอีกที|ฟังใหม่อีกที)$/.test(spoken)
         ) {
           void handleReplayTurn(true);
           return;
         }
-        if (/^(หยุดก่อน|พักก่อน|หยุดฟัง|พักโหมดขับรถ)$/.test(spoken)) {
-          setDrivingPaused(true);
+        if (
+          /^(อ่านตัวเลือก|มีอะไรให้เลือก|ตัวเลือก|บอกตัวเลือก)$/.test(spoken)
+        ) {
+          void handleReadChoicesAloud();
+          return;
+        }
+        const choiceMatch =
+          /^(?:เลือก|ข้อ|เอา)?\s*(หนึ่ง|สอง|สาม|1|2|3)$/.exec(spoken);
+        if (choiceMatch) {
+          const mapIdx: Record<string, number> = {
+            หนึ่ง: 0,
+            '1': 0,
+            สอง: 1,
+            '2': 1,
+            สาม: 2,
+            '3': 2,
+          };
+          const idx = mapIdx[choiceMatch[1]];
+          const choice =
+            idx !== undefined ? currentTurnRef.current.choices[idx] : undefined;
+          if (choice) {
+            void submitDecisionRef.current(choice.label, idx);
+            return;
+          }
+        }
+        if (/^(หยุดก่อน|พักก่อน|หยุดฟัง|พักโหมดขับรถ|พักโหมดวิ่ง)$/.test(spoken)) {
+          if (runningModeRef.current) {
+            setRunningPaused(true);
+          } else {
+            setDrivingPaused(true);
+          }
           engineRef.current?.playMicClick('close');
           return;
         }
@@ -329,13 +404,14 @@ export function GameStage() {
 
       void submitDecisionRef.current(spoken);
     },
-    [clearAutoListenDelay, handleReplayTurn]
+    [clearAutoListenDelay, handleReplayTurn, handleReadChoicesAloud]
   );
 
   const handleAutoSilentEnd = useCallback(() => {
+    const isDrivingActive = drivingModeRef.current && !drivingPausedRef.current;
+    const isRunningActive = runningModeRef.current && !runningPausedRef.current;
     if (
-      !drivingModeRef.current ||
-      drivingPausedRef.current ||
+      (!isDrivingActive && !isRunningActive) ||
       gameEndedRef.current ||
       isPlayingQueueRef.current ||
       isLoadingTurnRef.current
@@ -347,28 +423,48 @@ export function GameStage() {
       consecutiveSilentTimeoutsRef.current += 1;
       clearAutoListenDelay();
       autoListenDelayRef.current = setTimeout(() => {
+        const stillDriving = drivingModeRef.current && !drivingPausedRef.current;
+        const stillRunning = runningModeRef.current && !runningPausedRef.current;
         if (
-          drivingModeRef.current &&
-          !drivingPausedRef.current &&
+          (stillDriving || stillRunning) &&
           !gameEndedRef.current &&
           !isPlayingQueueRef.current &&
           !isLoadingTurnRef.current
         ) {
-          engineRef.current?.playReadyChime();
+          if (stillRunning) {
+            engineRef.current?.playRunnerCue('listen');
+          } else {
+            engineRef.current?.playReadyChime();
+          }
           autoListenDelayRef.current = setTimeout(() => {
-            startListeningRef.current({ autoTimeoutMs: 7000, isAuto: true });
+            startListeningRef.current({
+              autoTimeoutMs: stillRunning ? 9000 : 7000,
+              isAuto: true,
+            });
           }, 280);
         }
       }, 2200);
     } else {
-      setDrivingPaused(true);
+      if (runningModeRef.current) {
+        setRunningPaused(true);
+      } else {
+        setDrivingPaused(true);
+      }
       engineRef.current?.playMicClick('close');
     }
   }, [clearAutoListenDelay, isPlayingQueueRef]);
 
   const handleMicError = useCallback((code: string) => {
-    if (drivingModeRef.current && code !== 'aborted' && code !== 'no-speech') {
-      setDrivingPaused(true);
+    if (
+      (drivingModeRef.current || runningModeRef.current) &&
+      code !== 'aborted' &&
+      code !== 'no-speech'
+    ) {
+      if (runningModeRef.current) {
+        setRunningPaused(true);
+      } else {
+        setDrivingPaused(true);
+      }
       engineRef.current?.playMicClick('close');
     }
   }, []);
@@ -381,10 +477,36 @@ export function GameStage() {
     }
   }, []);
 
+  const sttContextHints = useMemo<SttContextHints>(() => {
+    const castNames = [
+      ...Object.values(blueprint.cast).map((c) => c.name),
+      ...(blueprint.npcs?.map((n) => n.name) ?? []),
+    ].slice(0, 12);
+    return {
+      storyTitle: blueprint.title,
+      location: gameState.worldState.locationLabel,
+      castNames,
+      items: (gameState.worldState.inventory ?? []).slice(0, 12),
+      choices: currentTurn.choices.map((c) => c.label).slice(0, 6),
+      recentLine: activeSegment?.text?.slice(0, 240),
+    };
+  }, [
+    blueprint.title,
+    blueprint.cast,
+    blueprint.npcs,
+    gameState.worldState.locationLabel,
+    gameState.worldState.inventory,
+    currentTurn.choices,
+    activeSegment?.text,
+  ]);
+
   const voiceInput = useVoiceInput({
     engineRef,
     disabled: !started || isLoadingTurn || gameState.ended || needsPasscode,
     spacePttEnabled: started && !gameState.ended && !showNotes && !needsPasscode,
+    preferServerStt: gameOptions.enhancedStt,
+    contextHints: sttContextHints,
+    vadSilenceMs: runningMode ? 1900 : 1400,
     isAudioPlaying: () => isPlayingQueueRef.current,
     onBeforeStart: handleInterruptForInput,
     onTranscript: handleVoiceTranscript,
@@ -407,12 +529,17 @@ export function GameStage() {
     startListeningRef.current = startListening;
   }, [startListening]);
 
-  // Guard Driving Mode when mic is unsupported
+  // Guard Driving/Running Modes when mic is unsupported
   const effectiveDrivingMode = drivingMode && micSupported;
+  const effectiveRunningMode = runningMode && micSupported;
 
-  // Screen Wake Lock while Driving Mode is active
+  // Screen Wake Lock while Driving or Running Mode is active
   useEffect(() => {
-    if (!started || !effectiveDrivingMode || gameState.ended) {
+    if (
+      !started ||
+      (!effectiveDrivingMode && !effectiveRunningMode) ||
+      gameState.ended
+    ) {
       if (wakeLockRef.current && !wakeLockRef.current.released) {
         void wakeLockRef.current.release().catch(() => {});
         wakeLockRef.current = null;
@@ -448,7 +575,7 @@ export function GameStage() {
         wakeLockRef.current = null;
       }
     };
-  }, [started, effectiveDrivingMode, gameState.ended]);
+  }, [started, effectiveDrivingMode, effectiveRunningMode, gameState.ended]);
 
   const triggerClueFeedback = useCallback((newestClue?: string) => {
     engineRef.current?.playClueChime();
@@ -467,11 +594,16 @@ export function GameStage() {
 
   const handleStartGame = async (
     storyBlueprint: StoryBlueprint,
-    opts?: { drivingMode?: boolean }
+    opts?: { drivingMode?: boolean; runningMode?: boolean }
   ) => {
     const freshState = createGameState(storyBlueprint);
+    const savedOpts = getGameOptions();
+    const nextRunning =
+      micSupported && (opts?.runningMode ?? savedOpts.defaultRunningMode);
     const nextDriving =
-      micSupported && (opts?.drivingMode ?? getGameOptions().defaultDrivingMode);
+      !nextRunning &&
+      micSupported &&
+      (opts?.drivingMode ?? savedOpts.defaultDrivingMode);
     sessionRef.current += 1;
     interruptQueue();
     clearPendingTranscript();
@@ -495,6 +627,8 @@ export function GameStage() {
     nudgedTurnRef.current = null;
     playerVoiceEchoClipsRef.current = [];
     voiceEchoPlayedRef.current = false;
+    setRunningMode(nextRunning);
+    setRunningPaused(false);
     setDrivingMode(nextDriving);
     setDrivingPaused(false);
     setStarted(true);
@@ -551,7 +685,7 @@ export function GameStage() {
   const handleResumeGame = async (
     run: SavedRun,
     selectedBlueprint: StoryBlueprint,
-    opts?: { drivingMode?: boolean }
+    opts?: { drivingMode?: boolean; runningMode?: boolean }
   ) => {
     const resolved =
       getStoryById(run.gameState.storyId) ??
@@ -578,9 +712,15 @@ export function GameStage() {
     setInputFocusSignal(0);
     setIdleNudge(null);
     nudgedTurnRef.current = null;
+    if (opts?.runningMode !== undefined) {
+      setRunningMode(micSupported && opts.runningMode);
+      if (opts.runningMode) setDrivingMode(false);
+    }
     if (opts?.drivingMode !== undefined) {
       setDrivingMode(micSupported && opts.drivingMode);
+      if (opts.drivingMode) setRunningMode(false);
     }
+    setRunningPaused(false);
     setDrivingPaused(false);
     setStarted(true);
 
@@ -623,6 +763,7 @@ export function GameStage() {
 
   const handleToggleMic = useCallback(() => {
     setDrivingPaused(false);
+    setRunningPaused(false);
     consecutiveSilentTimeoutsRef.current = 0;
     if (isListening) {
       stopListening();
@@ -661,6 +802,7 @@ export function GameStage() {
             storyId: gameState.storyId,
             playerInput: trimmed,
             choiceIndex,
+            pacingMode: runningModeRef.current ? 'running' : 'standard',
             state: gameState,
             ...(previousRunMemory ? { previousRunMemory } : {}),
             ...(isBuiltin ? {} : { customBlueprint: blueprint }),
@@ -800,6 +942,9 @@ export function GameStage() {
 
         const surfaceConsequences = () => {
           if (turnConsequences.length === 0) return;
+          if (turnConsequences.some((c) => c.tone === 'positive')) {
+            engineRef.current?.playRunnerCue?.('reward');
+          }
           setConsequences(turnConsequences);
           if (consequenceTimerRef.current) {
             clearTimeout(consequenceTimerRef.current);
@@ -967,7 +1112,11 @@ export function GameStage() {
       return;
     }
 
-    engineRef.current?.playSfx('crisis_alarm');
+    if (runningModeRef.current) {
+      engineRef.current?.playRunnerCue('sprint');
+    } else {
+      engineRef.current?.playSfx('crisis_alarm');
+    }
     let remaining = crisisSeconds;
     const initTimer = setTimeout(() => setCrisisSecondsLeft(remaining), 0);
     const interval = setInterval(() => {
@@ -1253,11 +1402,36 @@ export function GameStage() {
             ? formatSpeakerLabel(blueprint, activeSegment.speaker)
             : null}
       </span>
+      {gameState.tension >= 70 && !gameState.ended && (
+        <span className="rounded-[2px] border border-red-700/60 bg-red-950/30 px-2 py-0.5 font-mono text-xs text-red-300">
+          {gameState.tension >= 85 ? 'วิกฤต!' : 'ตึงเครียดสูง'}
+        </span>
+      )}
     </div>
   );
 
   const feedbackOverlays = (
     <>
+      {needsAudioTap && !gameState.ended && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() =>
+            void playQueue(currentTurn.segments, blueprint, {
+              record: false,
+              checkAudioResume: true,
+              onComplete: () => {
+                if (micSupported) scheduleDrivingAutoListen();
+              },
+            })
+          }
+          aria-label="แตะเพื่อเปิดเสียงเทป"
+          className="min-h-[44px] touch-manipulation rounded-[2px]"
+        >
+          แตะเพื่อเปิดเสียงเทป
+        </Button>
+      )}
       {currentTurn.crisis &&
         crisisSecondsLeft !== null &&
         !isPlayingQueue &&
@@ -1318,6 +1492,76 @@ export function GameStage() {
               ? 'พักโหมดขับรถแล้ว · แตะที่นี่เพื่อฟังต่อ'
               : 'โหมดขับรถเปิดอยู่ · แตะที่นี่เพื่อพูด (คำสั่ง: "ฟังซ้ำ", "หยุดก่อน", "ขอคำใบ้")'}
         </Button>
+      )}
+
+      {/* Pocket-safe Hands-Free Running Mode HUD */}
+      {effectiveRunningMode && !gameState.ended && (
+        <div
+          role="region"
+          aria-label="แผงควบคุมโหมดวิ่ง"
+          className="flex w-full max-w-md flex-col gap-2 rounded-[2px] border border-border bg-card/95 p-3 text-left"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <Badge
+              variant={crisisSecondsLeft !== null ? 'crimson' : 'muted'}
+              className="font-mono text-[11px]"
+            >
+              {crisisSecondsLeft !== null ? 'SPRINT' : 'RUNNING MODE'}
+            </Badge>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setRunningPaused((p) => {
+                    const next = !p;
+                    if (next) stopListening();
+                    return next;
+                  });
+                }}
+                className="min-h-[44px] px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                {runningPaused ? 'ฟังต่อ' : 'พักฟัง'}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setRunningMode(false);
+                  setRunningPaused(false);
+                  stopListening();
+                }}
+                className="min-h-[44px] px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                ออกโหมดวิ่ง
+              </Button>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            variant={isListening ? 'default' : 'secondary'}
+            onClick={handleToggleMic}
+            disabled={isLoadingTurn || isTranscribing}
+            aria-label="แตะพื้นที่กว้างเพื่อพูดหรือแทรกเสียงในโหมดวิ่ง"
+            className="min-h-[112px] w-full flex-col gap-1 whitespace-normal rounded-[2px] border border-border px-4 py-4 text-center text-sm font-medium"
+          >
+            <span>
+              {isTranscribing
+                ? 'กำลังแปลงเสียงเป็นข้อความ...'
+                : isListening
+                  ? 'กำลังฟังอยู่ — พูดคำสั่งได้เลย'
+                  : runningPaused
+                    ? 'พักโหมดวิ่งแล้ว — แตะเพื่อฟังต่อ'
+                    : 'แตะตรงไหนก็ได้เพื่อพูดแทรก'}
+            </span>
+            <span className="text-xs font-normal text-muted-foreground">
+              &ldquo;อ่านตัวเลือก&rdquo; · &ldquo;ข้อ 1–3&rdquo; · &ldquo;ฟังซ้ำ&rdquo; · &ldquo;พักก่อน&rdquo;
+            </span>
+          </Button>
+        </div>
       )}
     </>
   );
@@ -1580,7 +1824,7 @@ export function GameStage() {
               <div
                 role="region"
                 aria-label="ภารกิจหลัก"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-border/80 bg-[#0E0E10]/90 px-3 py-2 text-xs"
+                className="hidden flex-wrap items-center justify-between gap-2 rounded-[2px] border border-border/80 bg-[#0E0E10]/90 px-3 py-2 text-xs sm:flex"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <Badge variant="crimson" className="shrink-0 font-mono">
@@ -1621,39 +1865,54 @@ export function GameStage() {
               </p>
             )}
 
-            <div className="flex w-full items-center justify-between gap-4 border-t border-border/40 pt-2">
-              <span className="text-xs text-muted-foreground">
+            <div className="flex w-full items-center justify-between gap-2 border-t border-border/40 pt-2">
+              <span className="truncate text-xs text-muted-foreground">
                 {isLoadingTurn ? 'กำลังประมวลผลเหตุการณ์...' : 'กำลังเล่าเรื่อง'}
               </span>
               {isPlayingQueue && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleSkipAudio}
-                  aria-label="ข้ามเสียงพากย์ปัจจุบัน"
-                  className="min-h-[44px] px-2 text-xs text-muted-foreground hover:text-foreground"
-                >
-                  <span>ข้าม</span>
-                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {micSupported && !isLoadingTurn && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleToggleMic}
+                      aria-label="พูดแทรกกลางประโยค"
+                      className="min-h-[44px] touch-manipulation gap-1.5 px-2.5 text-xs text-foreground hover:text-accent"
+                    >
+                      <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>พูดแทรก</span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleSkipAudio}
+                    aria-label="ข้ามเสียงพากย์ปัจจุบัน"
+                    className="min-h-[44px] touch-manipulation px-2 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <span>ข้าม</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
               )}
             </div>
           </section>
         ) : (
           /* Beat 2: Director's Wide Stage (Left: Voice/Choices, Right: Quest + Live Zone Map) */
           <section
-            className={`relative z-20 mx-auto my-auto w-full py-4 ${
+            className={`relative z-20 mx-auto my-auto w-full py-2 sm:py-4 ${
               hasMap || blueprint.goal
-                ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start lg:gap-8'
-                : 'flex max-w-2xl flex-col gap-5'
+                ? 'grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-8'
+                : 'flex max-w-2xl flex-col gap-3.5 sm:gap-5'
             }`}
           >
             <div
               className={
                 hasMap || blueprint.goal
-                  ? 'flex flex-col gap-5 lg:col-span-7'
-                  : 'flex flex-col gap-5'
+                  ? 'flex flex-col gap-3.5 sm:gap-5 lg:col-span-7'
+                  : 'flex flex-col gap-3.5 sm:gap-5'
               }
             >
               {/* Layer 1: Character Quote Card */}

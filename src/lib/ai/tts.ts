@@ -43,23 +43,23 @@ const LOCAL_TTS_COOLDOWN_MS = 30_000;
 const DEFAULT_LOCAL_TTS_TIMEOUT_MS = 15_000;
 const FALLBACK_LOCAL_TTS_TIMEOUT_MS = 35_000;
 const ELEVENLABS_TIMEOUT_MS = 7_500;
-const GEMINI_TTS_TIMEOUT_MS = 9_500;
+const GEMINI_TTS_TIMEOUT_MS = 7_000;
 const OPENAI_TTS_TIMEOUT_MS = 7_000;
 const AZURE_TTS_TIMEOUT_MS = 5_000;
 const EDGE_TTS_TIMEOUT_MS = 6_000;
 const GTTS_TIMEOUT_MS = 5_000;
 
 const ELEVENLABS_STABILITY_BY_MOOD: Record<MoodType, number> = {
-  whisper: 0.32,
-  panic: 0.28,
-  tense: 0.4,
-  eerie: 0.42,
-  revelation: 0.45,
-  calm: 0.55,
+  whisper: 0.48,
+  panic: 0.42,
+  tense: 0.5,
+  eerie: 0.5,
+  revelation: 0.52,
+  calm: 0.58,
 };
 
 const ELEVENLABS_COMPANION_STABILITY_BY_MOOD: Record<MoodType, number> = {
-  whisper: 0.28,
+  whisper: 0.36,
   panic: 0.24,
   tense: 0.3,
   eerie: 0.32,
@@ -319,11 +319,13 @@ function shouldPrioritizeElevenLabs(
 
   // 'balanced': route consistently per character/gender across all moods so
   // narrator/knight never swap voice actors mid-scene when mood shifts.
+  const story = req.storyId ? getStoryById(req.storyId) : undefined;
   const hasTier2 =
     getGeminiKeyCount() > 0 || isOpenAiTtsConfigured() || isAzureTtsConfigured();
   if (!hasTier2) return true;
 
   return (
+    Boolean(story?.innerVoiceMode) ||
     gender === 'female' ||
     req.speaker === 'tape' ||
     isCompanionPlayfulNarrator(req)
@@ -464,7 +466,7 @@ async function synthesizeWithElevenLabs(
   const voiceSettings: Record<string, number | boolean> = {
     stability,
     similarity_boost:
-      isCompanionNarrator || themeProfile.energy !== 'horror' ? 0.8 : 0.78,
+      isCompanionNarrator || themeProfile.energy !== 'horror' ? 0.8 : 0.75,
   };
   if (!modelId.startsWith('eleven_v4')) {
     voiceSettings.style =
@@ -478,11 +480,11 @@ async function synthesizeWithElevenLabs(
             ? 0.62
             : isCompanionNarrator
               ? req.mood === 'calm'
-                ? 0.58
-                : 0.72
+                ? 0.55
+                : 0.62
               : req.mood === 'calm'
-                ? 0.25
-                : 0.52;
+                ? 0.15
+                : 0.24;
   }
 
   const byokKey = getByokElevenLabsKey();
@@ -578,7 +580,7 @@ async function synthesizeWithGemini(
     byokKey
       ? [byokKey, ...serverKeys.filter((k) => k !== byokKey)]
       : serverKeys
-  ).slice(0, 3);
+  ).slice(0, 2);
   if (keys.length === 0) {
     return { result: null, reason: 'gemini_tts_all_keys_cooldown' };
   }
@@ -872,26 +874,26 @@ function getNeuralProsody(
   }
 
   if (gender === 'female') {
-    if (mood === 'whisper') return { rate: '-14%', pitch: '-4Hz' };
+    if (mood === 'whisper') return { rate: '-5%', pitch: '-1Hz' };
     if (mood === 'panic') return { rate: '+8%', pitch: '+6Hz' };
     if (mood === 'tense') return { rate: '+1%', pitch: '+2Hz' };
     if (mood === 'eerie' || speaker === 'tape') {
-      return { rate: '-10%', pitch: '-3Hz' };
+      return { rate: '-6%', pitch: '-2Hz' };
     }
     return { rate: '-3%', pitch: '+0Hz' };
   }
 
   if (speaker === 'narrator') {
-    if (mood === 'whisper') return { rate: '-15%', pitch: '-7Hz' };
+    if (mood === 'whisper') return { rate: '-6%', pitch: '-2Hz' };
     if (mood === 'panic') return { rate: '+2%', pitch: '-2Hz' };
-    if (mood === 'tense') return { rate: '-8%', pitch: '-4Hz' };
-    return { rate: '-10%', pitch: '-5Hz' };
+    if (mood === 'tense') return { rate: '-3%', pitch: '-2Hz' };
+    return { rate: '-4%', pitch: '-2Hz' };
   }
 
   if (mood === 'panic') return { rate: '+9%', pitch: '+5Hz' };
   if (mood === 'tense') return { rate: '+2%', pitch: '+3Hz' };
-  if (mood === 'whisper') return { rate: '-12%', pitch: '-3Hz' };
-  return { rate: '-3%', pitch: '+2Hz' };
+  if (mood === 'whisper') return { rate: '-5%', pitch: '-1Hz' };
+  return { rate: '-2%', pitch: '+1Hz' };
 }
 
 async function synthesizeWithAzure(

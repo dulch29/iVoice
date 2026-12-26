@@ -10,6 +10,8 @@ export interface GameOptions {
   masterVolume: number; // 0 to 1
   vhsEffects: boolean;
   defaultDrivingMode: boolean;
+  defaultRunningMode: boolean;
+  enhancedStt: boolean;
   menuAmbience: boolean;
   visualMode: VisualMode;
   voiceOnlyMode: boolean;
@@ -19,6 +21,8 @@ const DEFAULT_OPTIONS: GameOptions = {
   masterVolume: 0.88,
   vhsEffects: false,
   defaultDrivingMode: false,
+  defaultRunningMode: false,
+  enhancedStt: false,
   menuAmbience: true,
   visualMode: 'visual-minimap',
   voiceOnlyMode: false,
@@ -59,6 +63,14 @@ export function getGameOptions(): GameOptions {
         typeof parsed.defaultDrivingMode === 'boolean'
           ? parsed.defaultDrivingMode
           : DEFAULT_OPTIONS.defaultDrivingMode,
+      defaultRunningMode:
+        typeof parsed.defaultRunningMode === 'boolean'
+          ? parsed.defaultRunningMode
+          : DEFAULT_OPTIONS.defaultRunningMode,
+      enhancedStt:
+        typeof parsed.enhancedStt === 'boolean'
+          ? parsed.enhancedStt
+          : DEFAULT_OPTIONS.enhancedStt,
       menuAmbience:
         typeof parsed.menuAmbience === 'boolean'
           ? parsed.menuAmbience

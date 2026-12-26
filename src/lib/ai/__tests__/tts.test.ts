@@ -143,7 +143,7 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       expect(body.next_text).toBe('มีคนอยู่ข้างนอก');
       expect(body.text).toContain('[whispers]');
       expect(body.text).toContain('อย่าเพิ่งกลับ...');
-      expect(body.voice_settings.stability).toBe(0.32);
+      expect(body.voice_settings.stability).toBe(0.48);
     });
 
     it('omits style and speed for eleven_v4 and eleven_v4_turbo models', async () => {
@@ -163,7 +163,7 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
       const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
       const body = JSON.parse(String(init.body));
       expect(body.model_id).toBe('eleven_v4_turbo');
-      expect(body.voice_settings.stability).toBe(0.28);
+      expect(body.voice_settings.stability).toBe(0.42);
       expect(body.voice_settings.style).toBeUndefined();
       expect(body.voice_settings.speed).toBeUndefined();
     });
@@ -266,6 +266,24 @@ describe('tts.ts & tts-cache.ts (100% mocked)', () => {
 
       expect(rCalm?.provider).toBe('gemini');
       expect(rWhisper?.provider).toBe('gemini');
+    });
+
+    it('prioritizes ElevenLabs for ward-zero innerVoiceMode narrator lines so voice matches consistently', async () => {
+      process.env.ELEVENLABS_API_KEY = 'el-key';
+      process.env.GEMINI_API_KEY = 'gem-key';
+      process.env.IVOICE_TTS_ROUTING = 'balanced';
+      fetchSpy.mockResolvedValue(makeAudioResponse());
+
+      const rWard = await synthesizeSpeech({
+        storyId: 'ward-zero',
+        speaker: 'narrator',
+        mood: 'whisper',
+        deliveryNote: 'กระซิบ',
+        text: 'ข้างผนังมีขวานดับเพลิงแขวนอยู่',
+      });
+
+      expect(rWard?.provider).toBe('elevenlabs');
+      expect(mockGenerateContent).not.toHaveBeenCalled();
     });
   });
 

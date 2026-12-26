@@ -107,7 +107,7 @@ export function StageActionBar({
                 variant="choice"
                 disabled={isDisabled}
                 onClick={() => onSelectChoice(choice, index)}
-                className="min-h-[48px] w-full justify-start gap-3 rounded-[2px] border border-border/80 bg-[#111114]/90 px-3.5 py-2.5 text-left text-sm text-foreground transition-all duration-150 hover:border-accent/80 hover:bg-[#17171c] active:scale-[0.99]"
+                className="min-h-[48px] w-full justify-start gap-3 touch-manipulation rounded-[2px] border border-border/80 bg-[#111114]/90 px-3.5 py-2.5 text-left text-sm text-foreground transition-all duration-150 hover:border-accent/80 hover:bg-[#17171c] active:scale-[0.99]"
               >
                 <kbd className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border border-border bg-[#060607] font-mono text-xs text-muted-foreground">
                   {index + 1}
@@ -190,8 +190,8 @@ export function StageActionBar({
       {/* Voice-First Dock: Dominant Crimson Mic CTA + Quiet Secondary Underline Input */}
       <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
         {showFreeformTip && !isDisabled && (
-          <p className="hidden text-xs text-muted-foreground sm:block">
-            กดเลือก 1–3 หรือพูด/พิมพ์สั่งทำนอกกรอบได้ทันที
+          <p className="text-xs text-muted-foreground">
+            พูดหรือพิมพ์แทรกนอกกรอบได้ทุกอย่าง — ขู่กลับ แกล้งหลอก หรือใช้ของในกระเป๋า
           </p>
         )}
 
@@ -212,8 +212,8 @@ export function StageActionBar({
             }
             className={
               isListening
-                ? 'min-h-[48px] w-full rounded-[2px] border border-red-600 bg-red-950/80 px-4 text-sm font-medium text-red-200 hover:bg-red-950'
-                : 'min-h-[48px] w-full rounded-[2px] border border-orange-400/30 bg-accent px-4 text-sm font-semibold text-accent-foreground hover:bg-[#FB923C]'
+                ? 'min-h-[48px] w-full touch-manipulation rounded-[2px] border border-red-600 bg-red-950/80 px-4 text-sm font-medium text-red-200 hover:bg-red-950'
+                : 'min-h-[48px] w-full touch-manipulation rounded-[2px] border border-orange-400/30 bg-accent px-4 text-sm font-semibold text-accent-foreground hover:bg-[#FB923C]'
             }
           >
             {isTranscribing ? (

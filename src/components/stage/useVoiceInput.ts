@@ -12,6 +12,7 @@ import { getApiHeaders } from '@/lib/security/client-auth';
 import {
   normalizeVoiceActionText,
   pickBestSpeechAlternative,
+  type SttContextHints,
 } from '@/lib/story/action-normalizer';
 
 interface SpeechRecognitionAlternativeLike {
@@ -131,6 +132,12 @@ export interface UseVoiceInputOptions {
   spacePttEnabled: boolean;
   /** Delay (ms) after barge-in audio cutoff before opening the mic to prevent speaker echo bleed. */
   echoGuardMs?: number;
+  /** Prefer server context-aware STT (MediaRecorder -> /api/voice/stt) when supported. */
+  preferServerStt?: boolean;
+  /** Dynamic vocabulary hints (cast, items, location, choices) to boost Thai STT accuracy. */
+  contextHints?: SttContextHints;
+  /** Silence duration (ms) after speech starts before MediaRecorder auto-stops. */
+  vadSilenceMs?: number;
   /**
    * Optional check for whether TTS/audio is currently playing at the moment mic is triggered.
    * When provided and returning `false`, SpeechRecognition starts synchronously inside the user
@@ -149,6 +156,9 @@ export function useVoiceInput({
   disabled,
   spacePttEnabled,
   echoGuardMs = MIC_ECHO_GUARD_MS,
+  preferServerStt = false,
+  contextHints,
+  vadSilenceMs = 1400,
   isAudioPlaying,
   onBeforeStart,
   onTranscript,
@@ -180,7 +190,12 @@ export function useVoiceInput({
   const disabledRef = useRef(disabled);
 
   // Server STT fallback via MediaRecorder
-  const preferServerSttRef = useRef(false);
+  const preferServerSttRef = useRef(preferServerStt);
+  const serverSttUnavailableRef = useRef(false);
+  const contextHintsRef = useRef<SttContextHints | undefined>(contextHints);
+  const vadSilenceMsRef = useRef(vadSilenceMs);
+  const vadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const vadAudioCtxRef = useRef<AudioContext | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
@@ -198,6 +213,20 @@ export function useVoiceInput({
   useEffect(() => {
     disabledRef.current = disabled;
   }, [disabled]);
+
+  useEffect(() => {
+    if (!serverSttUnavailableRef.current) {
+      preferServerSttRef.current = preferServerStt;
+    }
+  }, [preferServerStt]);
+
+  useEffect(() => {
+    contextHintsRef.current = contextHints;
+  }, [contextHints]);
+
+  useEffect(() => {
+    vadSilenceMsRef.current = vadSilenceMs;
+  }, [vadSilenceMs]);
 
   useEffect(() => {
     isAudioPlayingRef.current = isAudioPlaying;
@@ -237,7 +266,20 @@ export function useVoiceInput({
     }
   }, []);
 
+  const cleanupVad = useCallback(() => {
+    if (vadIntervalRef.current) {
+      clearInterval(vadIntervalRef.current);
+      vadIntervalRef.current = null;
+    }
+    const vadCtx = vadAudioCtxRef.current;
+    vadAudioCtxRef.current = null;
+    if (vadCtx) {
+      void vadCtx.close().catch(() => {});
+    }
+  }, []);
+
   const releaseMediaStream = useCallback(() => {
+    cleanupVad();
     const stream = mediaStreamRef.current;
     mediaStreamRef.current = null;
     if (stream) {
@@ -249,7 +291,8 @@ export function useVoiceInput({
         }
       }
     }
-  }, []);
+    void engineRef.current?.resumeWithTimeout?.(400);
+  }, [cleanupVad, engineRef]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -330,6 +373,9 @@ export function useVoiceInput({
             audioBase64,
             mimeType,
             language: 'th-TH',
+            ...(contextHintsRef.current
+              ? { contextHints: contextHintsRef.current }
+              : {}),
           }),
           signal: controller.signal,
         });
@@ -346,8 +392,12 @@ export function useVoiceInput({
             code?: string;
           };
           if (response.status === 503 || payload.code === 'stt_unavailable') {
+            if (isSpeechRecognitionSupported()) {
+              serverSttUnavailableRef.current = true;
+              preferServerSttRef.current = false;
+            }
             setMicError(
-              'เซิร์ฟเวอร์แปลงเสียงยังไม่พร้อมใช้งาน กรุณาพิมพ์โต้ตอบด้านล่างหรือเปิดใน Chrome'
+              'เซิร์ฟเวอร์แปลงเสียงยังไม่พร้อมใช้งาน สลับกลับใช้ไมค์เบราว์เซอร์หรือพิมพ์โต้ตอบได้'
             );
             onErrorRef.current?.('stt-unavailable');
             return;
@@ -423,7 +473,24 @@ export function useVoiceInput({
       engineRef.current?.setListening(true);
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          });
+        } catch (constraintErr) {
+          const name = constraintErr instanceof Error ? constraintErr.name : '';
+          if (name === 'OverconstrainedError' || name === 'TypeError') {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          } else {
+            throw constraintErr;
+          }
+        }
         if (
           !isMountedRef.current ||
           !isListeningRef.current ||
@@ -442,6 +509,67 @@ export function useVoiceInput({
           : new MediaRecorder(stream);
 
         mediaRecorderRef.current = recorder;
+
+        // Optional client-side VAD auto-stop on silence after speech starts
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext })
+              .webkitAudioContext;
+          if (AudioCtx) {
+            const vadCtx = new AudioCtx();
+            if (typeof vadCtx.createMediaStreamSource === 'function') {
+              vadAudioCtxRef.current = vadCtx;
+              const src = vadCtx.createMediaStreamSource(stream);
+              const analyser = vadCtx.createAnalyser();
+              analyser.fftSize = 512;
+              src.connect(analyser);
+              const samples = new Uint8Array(analyser.fftSize);
+              let activeMs = 0;
+              let speechDetected = false;
+              let silenceMs = 0;
+              const tickMs = 80;
+              vadIntervalRef.current = setInterval(() => {
+                if (
+                  recorderSessionIdRef.current !== sessionId ||
+                  mediaRecorderRef.current !== recorder ||
+                  recorder.state !== 'recording'
+                ) {
+                  cleanupVad();
+                  return;
+                }
+                analyser.getByteTimeDomainData(samples);
+                let sumSq = 0;
+                for (let i = 0; i < samples.length; i++) {
+                  const norm = (samples[i] - 128) / 128;
+                  sumSq += norm * norm;
+                }
+                const rms = Math.sqrt(sumSq / samples.length);
+                if (rms > 0.024) {
+                  activeMs += tickMs;
+                  silenceMs = 0;
+                  if (activeMs >= 180) {
+                    speechDetected = true;
+                  }
+                } else if (speechDetected) {
+                  silenceMs += tickMs;
+                  if (silenceMs >= vadSilenceMsRef.current) {
+                    cleanupVad();
+                    try {
+                      recorder.stop();
+                    } catch {
+                      // ignore if already stopped
+                    }
+                  }
+                }
+              }, tickMs);
+            } else {
+              void vadCtx.close().catch(() => {});
+            }
+          }
+        } catch {
+          // ignore VAD setup failures in restricted browsers / jsdom
+        }
 
         recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) {
@@ -534,7 +662,13 @@ export function useVoiceInput({
         }
       }
     },
-    [clearAutoTimeout, engineRef, releaseMediaStream, transcribeRecordedBlob]
+    [
+      clearAutoTimeout,
+      cleanupVad,
+      engineRef,
+      releaseMediaStream,
+      transcribeRecordedBlob,
+    ]
   );
 
   const startListening = useCallback(
@@ -599,7 +733,7 @@ export function useVoiceInput({
       const rec = new SpeechRec();
       rec.lang = 'th-TH';
       rec.interimResults = true;
-      rec.maxAlternatives = 3;
+      rec.maxAlternatives = 5;
 
       rec.onresult = (event) => {
         if (recognitionRef.current !== rec) return;
@@ -613,7 +747,10 @@ export function useVoiceInput({
             const alt = result?.[j]?.transcript;
             if (alt) alternatives.push(alt);
           }
-          const best = pickBestSpeechAlternative(alternatives);
+          const best = pickBestSpeechAlternative(
+            alternatives,
+            contextHintsRef.current
+          );
           if (result?.isFinal !== false) {
             finalText += (finalText && best ? ' ' : '') + best;
           } else {
@@ -722,6 +859,7 @@ export function useVoiceInput({
         setIsListening(false);
         setInterimTranscript('');
         engineRef.current?.setListening(false);
+        void engineRef.current?.resumeWithTimeout?.(400);
 
         // Commit captured interim speech if recognition ended (e.g. short Thai verb or PTT release) before isFinal fired
         const pendingInterim = normalizeVoiceActionText(

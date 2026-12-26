@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { extractTimedFoleyCues } from '@/lib/audio/foley-triggers';
 import type { HorrorAudioEngine } from '@/lib/audio/soundscape';
 import { clearStoredPasscode, getApiHeaders } from '@/lib/security/client-auth';
 import { getGameOptions } from '@/lib/storage/options';
@@ -14,9 +15,9 @@ import type {
 } from '@/stories/types';
 
 // Sound effect leads the voice line slightly, but only starts once the voice is ready
-const SFX_LEAD_MS = 260;
-const MAX_PRE_PAUSE_MS = 650;
-const MAX_POST_PAUSE_MS = 450;
+const SFX_LEAD_MS = 180;
+const MAX_PRE_PAUSE_MS = 420;
+const MAX_POST_PAUSE_MS = 260;
 const IMPACT_SFX = new Set<SfxCue>([
   'power_out',
   'knock',
@@ -213,7 +214,7 @@ export function useVoicePlayback({
 
       const castMember = storyBlueprint.cast[seg.speaker];
       const reqController = new AbortController();
-      const timeoutId = setTimeout(() => reqController.abort(), 22000);
+      const timeoutId = setTimeout(() => reqController.abort(), 26000);
 
       const promise: Promise<PrefetchedAudio> = fetch('/api/voice/tts', {
         method: 'POST',
@@ -351,53 +352,82 @@ export function useVoicePlayback({
         }
 
         const castMember = storyBlueprint.cast[seg.speaker];
-        const reqController = new AbortController();
-        const onQueueAbort = () => reqController.abort();
-        queueAbort.signal.addEventListener('abort', onQueueAbort, {
-          once: true,
-        });
-        const timeoutId = setTimeout(() => reqController.abort(), 22000);
-
         const previousText = prevSeg?.text?.trim().slice(0, 250) || undefined;
         const nextText = nextSeg?.text?.trim().slice(0, 250) || undefined;
+        const bodyPayload = JSON.stringify({
+          storyId: storyBlueprint.id,
+          ...(storyBlueprint.theme ? { theme: storyBlueprint.theme } : {}),
+          ...(storyBlueprint.customTheme
+            ? { customTheme: storyBlueprint.customTheme }
+            : {}),
+          text: seg.text,
+          spokenText: seg.spokenText,
+          speaker: seg.speaker,
+          mood: seg.mood,
+          deliveryNote: seg.deliveryNote,
+          voiceName: castMember?.voiceName,
+          gender: castMember?.gender,
+          ...(previousText ? { previousText } : {}),
+          ...(nextText ? { nextText } : {}),
+        });
 
-        return fetch('/api/voice/tts', {
-          method: 'POST',
-          headers: getApiHeaders(),
-          signal: reqController.signal,
-          body: JSON.stringify({
-            storyId: storyBlueprint.id,
-            ...(storyBlueprint.theme ? { theme: storyBlueprint.theme } : {}),
-            ...(storyBlueprint.customTheme
-              ? { customTheme: storyBlueprint.customTheme }
-              : {}),
-            text: seg.text,
-            spokenText: seg.spokenText,
-            speaker: seg.speaker,
-            mood: seg.mood,
-            deliveryNote: seg.deliveryNote,
-            voiceName: castMember?.voiceName,
-            gender: castMember?.gender,
-            ...(previousText ? { previousText } : {}),
-            ...(nextText ? { nextText } : {}),
-          }),
-        })
-          .then(async (res) => {
+        const executeFetch = async (): Promise<{
+          audio: PrefetchedAudio;
+          retryable: boolean;
+        }> => {
+          const reqController = new AbortController();
+          const onQueueAbort = () => reqController.abort();
+          queueAbort.signal.addEventListener('abort', onQueueAbort, {
+            once: true,
+          });
+          const timeoutId = setTimeout(() => reqController.abort(), 26000);
+          try {
+            const res = await fetch('/api/voice/tts', {
+              method: 'POST',
+              headers: getApiHeaders(),
+              signal: reqController.signal,
+              body: bodyPayload,
+            });
             if (res.status === 401) {
               clearStoredPasscode();
               onUnauthorizedRef.current?.();
-              return { fallback: true, provider: 'browser' as const };
+              return {
+                audio: { fallback: true, provider: 'browser' as const },
+                retryable: false,
+              };
             }
             if (!res.ok) {
-              return { fallback: true, provider: 'browser' as const };
+              return {
+                audio: { fallback: true, provider: 'browser' as const },
+                retryable: res.status >= 500 || res.status === 429,
+              };
             }
-            return (await res.json()) as PrefetchedAudio;
-          })
-          .catch(() => ({ fallback: true, provider: 'browser' as const }))
-          .finally(() => {
+            const data = (await res.json()) as PrefetchedAudio;
+            return {
+              audio: data,
+              retryable: false,
+            };
+          } catch {
+            return {
+              audio: { fallback: true, provider: 'browser' as const },
+              retryable: !queueAbort.signal.aborted,
+            };
+          } finally {
             clearTimeout(timeoutId);
             queueAbort.signal.removeEventListener('abort', onQueueAbort);
-          });
+          }
+        };
+
+        return executeFetch().then(async ({ audio, retryable }) => {
+          if (!retryable || queueAbort.signal.aborted) {
+            return audio;
+          }
+          await new Promise((r) => setTimeout(r, 350));
+          if (queueAbort.signal.aborted) {
+            return audio;
+          }
+          return (await executeFetch()).audio;
+        });
       };
 
       const prefetchPromises = new Map<number, Promise<PrefetchedAudio>>();
@@ -427,12 +457,9 @@ export function useVoicePlayback({
         return promise;
       };
 
-      // Kick off segment 0 and segment 1 concurrently on turn arrival to eliminate inter-line dead air
+      // Pre-warm only segment 0 first to avoid bursting ElevenLabs concurrency (429 cooldowns)
       if (segments.length > 0) {
         void ensurePrefetched(0);
-      }
-      if (segments.length > 1) {
-        void ensurePrefetched(1);
       }
 
       for (let i = 0; i < segments.length; i++) {
@@ -442,18 +469,15 @@ export function useVoicePlayback({
           setIsBuffering(true);
         }
         const currentAudioPromise = ensurePrefetched(i);
-        // Keep N+1 and N+2 pre-warmed in parallel while segment N plays
-        if (i + 1 < segments.length) {
-          void ensurePrefetched(i + 1);
-        }
-        if (i + 2 < segments.length) {
-          void ensurePrefetched(i + 2);
-        }
-
         const data = currentAudioPromise
           ? await currentAudioPromise
           : { fallback: true, provider: 'browser' as const };
         if (isStale()) break;
+
+        // Strictly max 1 lookahead prefetch right after segment i resolves
+        if (i + 1 < segments.length) {
+          void ensurePrefetched(i + 1);
+        }
 
         if (data.provider) {
           setVoiceProvider(data.provider);
@@ -493,6 +517,14 @@ export function useVoicePlayback({
           setSkippedCurrent(false);
           setActiveSegment(seg);
           setActiveDurationMs(durationMs);
+          // Trigger non-blocking scene-reactive background foley timed to the voice line
+          const foleyEvents = extractTimedFoleyCues(seg.text, seg.sfx);
+          for (const ev of foleyEvents) {
+            engine.playBackgroundFoley?.(ev.cue, {
+              delayMs: Math.round(durationMs * ev.delayRatio),
+              pan: ev.pan,
+            });
+          }
           if (record) {
             pendingTranscriptRef.current.segments.shift();
             onRecordTranscriptRef.current?.(

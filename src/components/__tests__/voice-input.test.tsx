@@ -306,4 +306,34 @@ describe('useVoiceInput', () => {
     expect(result.current.isTranscribing).toBe(false);
     expect(result.current.micError).toBe('');
   });
+
+  it('calls engine.resumeWithTimeout after mic capture releases when supported (iOS Safari fix)', async () => {
+    vi.useRealTimers();
+    const resumeWithTimeout = vi.fn().mockResolvedValue(true);
+    const engine = {
+      setListening: vi.fn(),
+      playMicClick: vi.fn(),
+      resumeWithTimeout,
+    } as unknown as HorrorAudioEngine;
+    const engineRef = { current: engine };
+
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        engineRef,
+        disabled: false,
+        spacePttEnabled: false,
+        isAudioPlaying: () => false,
+        onTranscript: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.startListening();
+    });
+    act(() => {
+      instances[0].onend?.();
+    });
+
+    expect(resumeWithTimeout).toHaveBeenCalledWith(400);
+  });
 });

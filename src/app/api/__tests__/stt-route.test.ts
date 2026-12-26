@@ -65,10 +65,24 @@ describe('POST /api/voice/stt', () => {
         audioBase64: Buffer.alloc(200, 1).toString('base64'),
         mimeType: 'audio/webm',
         language: 'th-TH',
+        contextHints: {
+          storyTitle: 'โรงพยาบาลร้างหลังอุบัติเหตุ',
+          location: 'ห้อง ER',
+          castNames: ['รปภ.ชัย', 'บัว'],
+          items: ['ขวานดับเพลิง'],
+        },
       })
     );
     expect(res.status).toBe(200);
     expect(res.headers.get('X-STT-Provider')).toBe('gemini');
+    expect(transcribeSpeechMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contextHints: expect.objectContaining({
+          location: 'ห้อง ER',
+          castNames: ['รปภ.ชัย', 'บัว'],
+        }),
+      })
+    );
     const json = (await res.json()) as { transcript: string; provider: string };
     expect(json).toEqual({
       transcript: 'เปิดประตู',

@@ -139,11 +139,14 @@ const TITLE_EMBERS = [
 
 export interface StartScreenProps {
   initialStoryId: string;
-  onNewGame: (blueprint: StoryBlueprint, opts?: { drivingMode?: boolean }) => void;
+  onNewGame: (
+    blueprint: StoryBlueprint,
+    opts?: { drivingMode?: boolean; runningMode?: boolean }
+  ) => void;
   onResume: (
     run: SavedRun,
     blueprint: StoryBlueprint,
-    opts?: { drivingMode?: boolean }
+    opts?: { drivingMode?: boolean; runningMode?: boolean }
   ) => void;
   onMultiplayer?: (storyId?: string) => void;
   onOpenMultiplayer?: (storyId?: string) => void;
@@ -747,6 +750,27 @@ export function StartScreen({
                         </span>
                         <span>เริ่มเล่น</span>
                       </span>
+                    </button>
+                  )}
+
+                  {micSupported && (
+                    <button
+                      type="button"
+                      aria-label="โหมดวิ่ง (Hands-Free)"
+                      onClick={() => {
+                        onUiClick?.('select');
+                        if (savedRun) {
+                          onResume(savedRun, blueprint, { runningMode: true });
+                        } else {
+                          onNewGame(blueprint, { runningMode: true });
+                        }
+                      }}
+                      className={`flex min-h-[44px] w-full max-w-sm cursor-pointer items-center justify-between gap-2 rounded-[2px] border border-border bg-card/85 px-3 py-2 text-left text-xs font-medium text-foreground transition-colors duration-150 hover:border-accent/80 hover:bg-card ${FOCUS_RING}`}
+                    >
+                      <span>โหมดวิ่ง (Hands-Free)</span>
+                      <Badge variant="spotlight" className="font-mono text-[11px]">
+                        RUN
+                      </Badge>
                     </button>
                   )}
 

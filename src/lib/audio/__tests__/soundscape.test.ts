@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HorrorAudioEngine } from '@/lib/audio/soundscape';
+import {
+  computeVoiceMakeupGain,
+  HorrorAudioEngine,
+} from '@/lib/audio/soundscape';
 import type { SfxCue, VoiceDspProfile } from '@/stories/types';
 
 type ParamCall =
@@ -798,7 +801,7 @@ describe('HorrorAudioEngine', () => {
         const panner = activeCtx.panners[pannersBefore];
 
         if (profile === 'haunted_tape') {
-          expect(voiceSrc.playbackRate.value).toBeCloseTo(0.94, 2);
+          expect(voiceSrc.playbackRate.value).toBeCloseTo(0.97, 2);
           expect(activeCtx.delays.length).toBeGreaterThan(delaysBefore);
         } else if (profile === 'digital_recorder') {
           expect(voiceSrc.playbackRate.value).toBe(1.0);
@@ -813,7 +816,7 @@ describe('HorrorAudioEngine', () => {
           expect(newSources.length).toBeGreaterThanOrEqual(2);
         } else if (profile === 'intercom') {
           expect(voiceSrc.playbackRate.value).toBe(1.0);
-          expect(activeCtx.waveShapers.length).toBeGreaterThan(shapersBefore);
+          expect(activeCtx.waveShapers.length).toBe(shapersBefore);
         } else if (profile === 'phone_call') {
           expect(voiceSrc.playbackRate.value).toBe(1.0);
           expect(panner.pan.value).toBe(0);
@@ -1136,6 +1139,83 @@ describe('HorrorAudioEngine', () => {
       const played = await engine.playPlayerVoiceEcho(validBlob, 'haunted_tape');
       expect(played).toBe(true);
       expect(activeCtx.bufferSources.length).toBe(beforeSources + 1);
+
+      engine.dispose();
+    });
+  });
+
+  describe('whisper loudness normalization, runner cues & intercom resume', () => {
+    it('boosts quiet whisper buffers safely and guards zero-filled buffers', () => {
+      const silentBuf = new MockAudioBuffer(1, 2000, 24000) as unknown as AudioBuffer;
+      expect(computeVoiceMakeupGain(silentBuf, 'whisper', 'room_human')).toBe(1.28);
+      expect(computeVoiceMakeupGain(silentBuf, 'tense', 'intercom')).toBe(1.25);
+
+      const quietBuf = new MockAudioBuffer(1, 2000, 24000);
+      const data = quietBuf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.sin(i * 0.1) * 0.05;
+      }
+      const boost = computeVoiceMakeupGain(
+        quietBuf as unknown as AudioBuffer,
+        'whisper',
+        'room_human'
+      );
+      expect(boost).toBeGreaterThan(1.5);
+      expect(boost).toBeLessThanOrEqual(1.75);
+    });
+
+    it('plays dragging_footsteps background foley asynchronously and cancels pending timers on stopSpeech', async () => {
+      vi.useFakeTimers();
+      try {
+        const engine = new HorrorAudioEngine();
+        await engine.init();
+
+        const beforeOsc = activeCtx.oscillators.length;
+        const beforeSrc = activeCtx.bufferSources.length;
+
+        engine.playBackgroundFoley('dragging_footsteps', {
+          delayMs: 0,
+          pan: -0.5,
+        });
+        expect(activeCtx.oscillators.length).toBeGreaterThan(beforeOsc);
+        expect(activeCtx.bufferSources.length).toBeGreaterThan(beforeSrc);
+
+        await vi.advanceTimersByTimeAsync(50);
+        const beforeDelayedSrc = activeCtx.bufferSources.length;
+        const beforeDelayedOsc = activeCtx.oscillators.length;
+        const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+        engine.playBackgroundFoley('metal_door_slam', {
+          delayMs: 500,
+          pan: 0.4,
+        });
+        engine.stopSpeech();
+        expect(clearSpy).toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(700);
+        expect(activeCtx.oscillators.length).toBe(beforeDelayedOsc);
+        expect(activeCtx.bufferSources.length).toBe(beforeDelayedSrc);
+
+        engine.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('synthesizes distinct playRunnerCue tones and respects muted', async () => {
+      const engine = new HorrorAudioEngine();
+      await engine.init();
+
+      const beforeOsc = activeCtx.oscillators.length;
+      engine.playRunnerCue('listen');
+      engine.playRunnerCue('sprint');
+      engine.playRunnerCue('reward');
+      expect(activeCtx.oscillators.length).toBeGreaterThan(beforeOsc + 5);
+
+      const mutedOsc = activeCtx.oscillators.length;
+      engine.setMuted(true);
+      engine.playRunnerCue('listen');
+      engine.playRunnerCue('sprint');
+      engine.playRunnerCue('reward');
+      expect(activeCtx.oscillators.length).toBe(mutedOsc);
 
       engine.dispose();
     });
